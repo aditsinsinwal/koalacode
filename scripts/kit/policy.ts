@@ -61,7 +61,7 @@ const SECRET_RULES: Rule[] = [
     pattern: new RegExp(join('\\beyJ', '[\\w-]{10,}\\.eyJ', '[\\w-]{10,}\\.')),
     message: 'looks like a JWT',
   },
-  { pattern: new RegExp(join('-----BEGIN [A-Z ]*', 'PRIVATE KEY')), message: 'private key' },
+  { pattern: new RegExp(join('-----BEGIN [A-Z ]*', 'PRIVATE KEYS')), message: 'private key' },
   {
     pattern: new RegExp(join('\\bkc', '_[A-Za-z0-9_-]{32,}')),
     message: 'looks like a koalacode room token',
