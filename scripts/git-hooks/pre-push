@@ -1,0 +1,4 @@
+#!/bin/sh
+# KC-001. Blocks pushes to main and force pushes. Installed by `scripts/kc install-hooks`.
+# No network use of its own.
+exec node "$(git rev-parse --show-toplevel)/scripts/kit/pre-push.ts"
