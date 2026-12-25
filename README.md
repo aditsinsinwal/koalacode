@@ -1,2 +1,58 @@
 # koalacode
-Multiplayer layer for Claude Code and Codex: shared project memory, roles, leases, handoffs — each person on their own subscription
+
+A multiplayer layer for Claude Code and Codex. A small team works on one project with shared
+memory, roles, file leases, approvals and handoffs, while each person stays on their own
+subscription.
+
+> **Status: early development.** Nothing here is usable yet. The plan is in
+> [docs/brief.md](docs/brief.md).
+
+koalacode works with Claude Code and Codex. It is not affiliated with or endorsed by Anthropic or
+OpenAI.
+
+## What it will do
+
+- **Shared project memory.** Every member's agent starts from the same goal, decisions, tasks and
+  handoffs.
+- **Leases.** Two agents never edit the same files at once.
+- **Roles and approvals.** Each agent is held to its member's role, and risky actions wait for
+  another member.
+- **Attribution.** Every event records who asked and which agent acted.
+- **Switching tools.** Move work from Claude Code to Codex, or back, with its context.
+
+## How it works
+
+One member runs a small room server on a private network. Each person runs their own `claude` or
+`codex`, signed in with their own account. Hooks and an MCP server connect it to the room. The room
+server coordinates. It never calls a model and never sees anyone's credentials.
+
+## Quick start
+
+Not available yet.
+
+## What it doesn't do
+
+- Run, proxy, schedule or pay for model requests.
+- Drive another member's agent. A nudge is information, never a command.
+- Replace git or code review.
+
+## Not possible
+
+- **One shared model context across people.** Personal subscriptions can't be shared or routed
+  through third-party tools.
+- **Using one person's subscription for another person's turn.**
+- **Running agents unattended on subscriptions,** or having a nudge start a turn.
+- **Preventing a member from disabling their own hooks.** koalacode can only detect it.
+
+## Security
+
+- Room members should be trusted collaborators. What they write reaches your agent.
+- Hooks are guardrails, not a security boundary.
+- Report vulnerabilities privately. See [SECURITY.md](SECURITY.md).
+
+More: [threat model](docs/threat-model.md), [privacy](docs/privacy.md),
+[contributing](CONTRIBUTING.md).
+
+## Licence
+
+[MIT](LICENSE)

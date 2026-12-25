@@ -1,0 +1,25 @@
+{
+  "name": "koalacode-workspace",
+  "private": true,
+  "description": "Workspace root for koalacode. Not published.",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "verify": "scripts/kc verify",
+    "lint": "biome ci --error-on-warnings .",
+    "format": "biome check --write .",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "node --import ./scripts/test-setup/no-network.mjs --test \"scripts/**/*.test.ts\" \"packages/*/src/**/*.test.ts\" \"packages/*/test/**/*.test.ts\""
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.12",
+    "@types/node": "22.20.8",
+    "typescript": "7.1.2"
+  }
+}

@@ -1,0 +1,3 @@
+#!/bin/sh
+# KC-001. koalacode developer toolkit. Run `scripts/kc help`.
+exec node "$(cd "$(dirname "$0")" && pwd)/kit/main.ts" "$@"
