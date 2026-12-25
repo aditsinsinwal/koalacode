@@ -1,11 +1,14 @@
 # D-002: How to update a branch that is already pushed
 
-- **Status:** Open. The default below applies until the owner and the Clients lead sign off.
+- **Status:** Decided, 2026-12-25.
+- **Decided by:** the owner, in
+  [a comment on PR #2](https://github.com/aditsinsinwal/koalacode/pull/2#issuecomment-8070302175).
+  Proposed by the Room lead. The Clients lead's sign-off is not recorded yet.
 - **Raised by:** Room lead, KC-001.
 
 ## Context
 
-The lead prompts say to rebase a finished pull request onto `main` before asking for verification. By
+The lead prompts said to rebase a finished pull request onto `main` before asking for verification. By
 then the branch is already pushed as a draft, so a rebase needs a force push. Brief §12 says the guards
 block force pushes. Both cannot hold.
 
@@ -19,5 +22,6 @@ block force pushes. Both cannot hold.
 
 ## Decision
 
-Proposed: option 1. Rebasing before the first push is still fine. A verification record names a head
-SHA, so any update after verification needs a new check of the difference.
+Option 1: merge `origin/main` into the branch, and never force push. Rebasing before the first push is
+fine. The owner squash-merges. A verification record covers one head SHA, so any later commit needs a
+check of the new difference.

@@ -1,7 +1,9 @@
 # D-001: The subscription terms allow the design
 
-- **Status:** Open. The Room lead's reading is below. It needs sign-off from the Clients lead and the
-  owner.
+- **Status:** Decided, 2026-12-25.
+- **Decided by:** the owner, in
+  [a comment on PR #2](https://github.com/aditsinsinwal/koalacode/pull/2#issuecomment-8070302175).
+  Proposed by the Room lead. The Clients lead's sign-off is not recorded yet.
 - **Checked:** 2026-12-25, by the Room lead (KC-001). Repeat before each release.
 
 This is an engineering reading of public pages, not legal advice.
@@ -60,4 +62,8 @@ does not quote:
 
 ## Decision
 
-Proposed: the terms still allow the design, so work continues.
+The terms still allow the design, so work continues. Two rules apply from now on:
+
+- Never capture agent output automatically. A handoff drafted by an agent is stored only after the
+  member approves it.
+- No published package, plugin or feature may have "Claude" in its name.
