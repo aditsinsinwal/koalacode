@@ -5,7 +5,7 @@
  * Purity: I/O. Starts child processes and reads tracked files. No network.
  */
 import { spawnSync } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { git } from './git.ts';
 import {
@@ -45,9 +45,14 @@ function runCommand(root: string, command: string, args: string[]): Omit<CheckRe
 export function repositoryFiles(root: string): SourceFile[] | undefined {
   const listed = git(['ls-files', '-z', '--cached', '--others', '--exclude-standard'], root);
   if (listed === undefined) return undefined;
-  return [...new Set(listed.split('\0'))]
-    .filter((path) => path !== '' && existsSync(join(root, path)))
-    .map((path) => ({ path, text: readFileSync(join(root, path), 'utf8') }));
+  return [...new Set(listed.split('\0'))].flatMap((path) => {
+    const full = join(root, path);
+    const stat = path === '' ? undefined : lstatSync(full, { throwIfNoEntry: false });
+    // A link is read as the path it points to, as git stores it. Following it could leave the repo.
+    if (stat?.isSymbolicLink()) return [{ path, text: readlinkSync(full) }];
+    // Deleted files and nested repositories have no text here.
+    return stat?.isFile() ? [{ path, text: readFileSync(full, 'utf8') }] : [];
+  });
 }
 
 function scanCheck(id: string, scanner: (files: SourceFile[]) => Finding[]): Check {
