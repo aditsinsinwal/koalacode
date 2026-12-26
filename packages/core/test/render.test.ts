@@ -1932,3 +1932,59 @@ test('5,000 items render quickly at any budget', () => {
     }
   }
 });
+
+test('titles are one line, and "none set" is not counted as a goal', () => {
+  const brief = renderBrief({
+    ...EMPTY,
+    tasks: [task({ title: 'One\ntwo' })],
+    decisions: [decision({ title: 'Three\n\nfour' })],
+  });
+  assert.ok(brief.text.includes('\n  | One two\n'));
+  assert.ok(brief.text.includes('\n  | Three four\n'));
+  assert.equal(brief.sections.find((one) => one.id === 'goal')?.shown, 0);
+  const goal = { ...byAna, text: 'Ship.' };
+  assert.equal(renderBrief({ ...EMPTY, goal }).sections[0]?.shown, 1);
+});
+
+test('what is empty after cleaning shows as unknown, or not at all', () => {
+  const brief = renderBrief({
+    ...EMPTY,
+    names: new Map([['m_ana', '\u200b']]),
+    leases: [anas({ globs: ['\u200b'] })],
+    handoffs: [handoff({ branch: '\u200b', commit: '', worktree: ' ' })],
+  });
+  assert.ok(brief.text.includes(`- lease l_1, unknown (codex) until ${UNTIL}\n  | unknown\n`));
+  assert.doesNotMatch(brief.text, /branch:|commit:|worktree:/);
+});
+
+test("a delta shows what the reader's own sub-agent did", () => {
+  const byChild = { actor_id: 'subagent:claude-code:s_1:sa_1', on_behalf_of: 'human:m_sam' };
+  const brief = delta({
+    tasks: [task()],
+    changes: [
+      event('task.created', { taskId: 't_1', assigneeId: null }, byChild as Partial<core.Envelope>),
+    ],
+  });
+  assert.equal(brief.sections[0]?.id, 'open-tasks');
+});
+
+test("why a lease ended counts the reader's own events, but they alone don't show it", () => {
+  const own = { actor_id: READER } as Partial<core.Envelope>;
+  const kept = event('lease.pending', { ...leaseData('l_1'), reservedFor: 'm_kim' });
+  const released = event('lease.released', leaseData('l_1'), own);
+  const both = delta({ endedLeases: [lease()], changes: [kept, released] });
+  assert.deepEqual(heads(both), ['lease l_1 ended (released)']);
+  assert.equal(delta({ endedLeases: [lease()], changes: [released] }).text, '');
+});
+
+test('ended leases are ordered together with current ones', () => {
+  const brief = delta({
+    leases: [lease({ id: 'l_old', grantedAt: at(1) }), lease({ id: 'l_new', grantedAt: at(30) })],
+    endedLeases: [lease({ id: 'l_mid', grantedAt: at(20) })],
+    changes: ['l_old', 'l_mid', 'l_new'].map((id) => event('lease.expired', leaseData(id))),
+  });
+  assert.deepEqual(
+    heads(brief).map((head) => head.split(' ')[1]),
+    ['l_new', 'l_mid', 'l_old'],
+  );
+});

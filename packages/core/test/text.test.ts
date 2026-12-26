@@ -84,6 +84,14 @@ test('two-character escapes and a lone ESC are removed', () => {
   ]);
 });
 
+test('longer escapes are removed whole', () => {
+  check([
+    ['character set', `a${ESC}(Bb`, 'ab'],
+    ['alignment test', `a${ESC}#8b`, 'ab'],
+    ['two intermediates', `a${ESC}$(Cb`, 'ab'],
+  ]);
+});
+
 test('every kind of line break becomes one line feed', () => {
   for (const br of ['\n', '\r\n', '\r', '\v', '\f', '\u0085', '\u2028', '\u2029']) {
     assert.equal(cleanText(`a${br}b`, MAX), 'a\nb', JSON.stringify(br));

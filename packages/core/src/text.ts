@@ -8,9 +8,10 @@
  * linear time.
  */
 
-/** A whole CSI sequence, a two-character escape, or the C1 form of a string's introducer. */
-// biome-ignore lint/suspicious/noControlCharactersInRegex: this is what removes them
-const ESCAPE = /(?:\u001b\[|\u009b)[0-?]*[ -/]*[@-~]|\u001b[ -~]|[\u0090\u0098\u009d-\u009f]/g;
+/** A whole CSI sequence, any other escape (`ESC ( B`), or the C1 form of a string's introducer. */
+const ESCAPE =
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: this is what removes them
+  /(?:\u001b\[|\u009b)[0-?]*[ -/]*[@-~]|\u001b[ -/]*[0-~]|[\u0090\u0098\u009d-\u009f]/g;
 /** What starts a string sequence: DCS, SOS, PM or APC. */
 // biome-ignore lint/suspicious/noControlCharactersInRegex: this is what removes them
 const STRING_START = /^(?:\u001b[PX^_]|[\u0090\u0098\u009e\u009f])$/;
