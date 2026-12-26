@@ -1,11 +1,17 @@
-/** KC-001. Tests for the guard rules. Pure: no I/O. */
+/** KC-001, KC-004. Tests for the guard rules. Pure: no I/O. */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { checkCommand, checkPushedRefs, type GuardContext, parsePrePush } from './guard.ts';
+import {
+  checkCommand,
+  checkPushedRefs,
+  type GuardContext,
+  parsePrePush,
+  parseShell,
+} from './guard.ts';
 
 const context: GuardContext = {
   cwd: '/work/repo',
-  worktreeRoots: ['/work/repo', '/work/wt/KC-001'],
+  worktreeRoots: ['/work/repo', '/work/wt/KC-001', '/work/repo/.worktrees/KC-009'],
   home: '/home/sam',
   branchOf: (dir) => (dir === '/work/repo' ? 'main' : 'room/KC-001-x'),
 };
@@ -37,6 +43,33 @@ const cases: Array<[expected: string, commands: string[]]> = [
       'echo "`git push origin main`"',
       'git push -o ci.skip origin main',
       'git push origin main 2>&1 | tail -3',
+      // A redirection is not a refspec, so these push the current branch.
+      'git push origin 2>&1',
+      'git push -u origin 2>&1',
+      'git push origin 2>&1 | tail -3',
+      'git push origin > push.log',
+      'git push origin >push.log 2>&1',
+      'git push origin >> push.log',
+      'git push origin &> push.log',
+      'git push origin &>>push.log',
+      'git push origin >| push.log',
+      'git push origin < /dev/null',
+      'git push origin <<< yes',
+      'git push origin > "push log.txt"',
+      '2>&1 git push origin main',
+      'git push origin main>log',
+      'git push origin main&>log',
+      'git push > push.log origin main',
+      'git push origin room/x > "$(git push origin main)"',
+      'diff <(git push origin main) x',
+      'git push origin heads/main',
+      'git push origin HEAD:heads/main',
+      'git push origin :',
+      "git push origin 'refs/heads/*:refs/heads/*'",
+      "git push origin 'refs/heads/ma*'",
+      'git push --al origin',
+      'timeout 60 git push origin main',
+      'git --namespace x push origin main',
     ],
   ],
   [
@@ -49,6 +82,9 @@ const cases: Array<[expected: string, commands: string[]]> = [
       'git push --force-with-lease=room/x origin room/x',
       'git push origin +room/x',
       'git push --mirror origin',
+      'git push --mirr origin',
+      'git push --force-w origin room/x',
+      'git push origin room/x --force>log',
     ],
   ],
   [
@@ -58,6 +94,8 @@ const cases: Array<[expected: string, commands: string[]]> = [
       'git reset --hard origin/main',
       'git -C /work/wt/KC-001 reset HEAD~1 --hard',
       'sudo git reset --hard',
+      'git reset --har',
+      'git reset --hard>log',
     ],
   ],
   [
@@ -81,19 +119,62 @@ const cases: Array<[expected: string, commands: string[]]> = [
       'find . -name x | xargs rm -rf',
       '/bin/rm -rf /etc',
       'rm -rf -- /etc',
+      'rm -rf /etc > /dev/null',
+      'rm -rf > /dev/null /etc',
+      'rm -rf ">/etc" /etc',
+      'rm --recur /etc',
+      'timeout 60 rm -rf /etc',
+      'pushd /etc && rm -rf x',
+      // Whole worktrees, wherever they are, and git's own data.
+      'rm -rf .worktrees',
+      'rm -rf .worktrees/',
+      'rm -rf .worktrees/KC-009',
+      'rm -rf .worktrees/KC-010', // not registered, but still a whole task folder
+      'rm -rf .worktrees/*',
+      'rm -rf .worktrees/KC-*',
+      'rm -rf .work*',
+      'rm -rf /work/repo/.worktrees/KC-009/',
+      'rm -rf .worktrees/KC-009/*',
+      'rm -rf .worktrees/KC-009/.git',
+      'rm -rf .worktrees/*/.git',
+      'cd .worktrees && rm -rf KC-009',
+      'rm -rf /work/*/src',
+      'rm -rf .*',
+      'rm -rf .g*',
+      'rm -rf .g*/objects',
+      'rm -rf .gi[t]',
+      'rm -rf .gi?',
+      'rm -rf .GIT',
+      'rm -rf .git/objects',
+      'rm -rf **',
+      'rm -rf **/.git',
+      'rm -rf ./*',
+      'rm -rf ?*',
+      'rm -rf [a-z]*',
     ],
   ],
   [
     'guardBypass',
     [
       'git push --no-verify origin room/x',
+      'git push --no-verif origin room/x',
+      'git --config-env=core.hooksPath=V push origin room/x',
       'git config core.hooksPath /dev/null',
       'git config --unset core.hooksPath',
       'git config unset core.hooksPath',
       'git -c core.hooksPath=/dev/null push origin room/x',
     ],
   ],
-  ['mergePullRequest', ['gh pr merge 3', 'gh pr merge 3 --squash', 'gh -R o/r pr merge 3']],
+  [
+    'mergePullRequest',
+    [
+      'gh pr merge 3',
+      'gh pr merge 3 --squash',
+      'gh -R o/r pr merge 3',
+      'gh pr --repo o/r merge 3',
+      'gh pr -R o/r merge 3',
+    ],
+  ],
   [
     'ok',
     [
@@ -118,6 +199,24 @@ const cases: Array<[expected: string, commands: string[]]> = [
       'grep -rn "rm -rf" . # rm -rf /',
       'gh pr view 3',
       'gh pr create --title "merge"',
+      'gh pr view merge',
+      'git push origin room/x 2>&1 | tail -3',
+      'git push origin room/x > push.log',
+      'git push origin --follow-tags room/x',
+      'cd /work/wt/KC-001 && git push origin 2>&1',
+      'rm -rf dist > /dev/null',
+      'rm -rf dist 2> /dev/null',
+      'rm -rf dist >/dev/null 2>&1',
+      'rm -rf dist &> /dev/null',
+      'rm -rf dist 2>&1 | tail -3',
+      'rm -rf .worktrees/KC-009/dist',
+      'rm -rf .worktrees/KC-009/packages/*/dist',
+      'rm -rf .cache',
+      'rm -rf dist*',
+      'rm -rf packages/*',
+      'rm -rf */dist',
+      'echo "git push > main"',
+      'echo a \\> b',
     ],
   ],
 ];
@@ -129,8 +228,43 @@ for (const [expected, commands] of cases) {
 }
 
 test('unfinished quotes and odd input never throw', () => {
-  for (const input of ['"', "'", '`', '$(', '\\', '&&', 'git', 'git -C', 'rm -rf', 'bash -c', '}{'])
+  for (const input of [
+    '"',
+    "'",
+    '`',
+    '$(',
+    '>',
+    '2>',
+    '&>',
+    '<(',
+    'rm -rf [',
+    'rm -rf x[z-a]*',
+    '\\',
+    '&&',
+    'git',
+    'git -C',
+    'rm -rf',
+    'bash -c',
+    '}{',
+  ])
     assert.doesNotThrow(() => checkCommand(input, context), input);
+});
+
+test('a redirection is dropped with its target, and quoted text is not a redirection', () => {
+  const wordsOf = (input: string) => parseShell(input).commands.map((c) => c.map((w) => w.text));
+  const cases: Array<[input: string, words: string[][]]> = [
+    ['a 2>&1 b', [['a', 'b']]],
+    ['a > x b >>y c 2>z d', [['a', 'b', 'c', 'd']]],
+    ['a &>x; b &>> y', [['a'], ['b']]],
+    ['a <x <<<y 0<&3 b', [['a', 'b']]],
+    ['a b2>x', [['a', 'b2']]],
+    ['a "2">x', [['a', '2']]],
+    [`a '>' ">x" \\> b`, [['a', '>', '>x', '>', 'b']]],
+    ['a >&2 & b', [['a'], ['b']]],
+    ['a > x\nb', [['a'], ['b']]],
+    ['a >\nb', [['a'], ['b']]],
+  ];
+  for (const [input, words] of cases) assert.deepEqual(wordsOf(input), words, input);
 });
 
 test('every denial says what to do in a sentence', () => {
