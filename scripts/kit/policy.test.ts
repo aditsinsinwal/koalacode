@@ -255,6 +255,18 @@ test('a quoted e is found as the first argument after codex', () => {
   }
 });
 
+test('a quoted e is found after options and as the value of args', () => {
+  const short = 'e';
+  for (const text of [
+    `spawn('codex', ['--full-auto', '${short}', prompt])`,
+    `spawn('codex', ['-m', 'x', '--full-auto', '${short}'])`,
+    `{ command: 'codex', args: ['${short}'] }`,
+    `{ "command": "codex", "args": ["${short}"] }`,
+  ]) {
+    assert.equal(count(scanModelCalls(file(text))), 1, text);
+  }
+});
+
 test('a quoted e further on is not a Codex run', () => {
   const short = 'e';
   for (const text of [

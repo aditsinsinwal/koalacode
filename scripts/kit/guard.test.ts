@@ -600,6 +600,51 @@ const followUps: Array<[rule: string, expected: string, commands: string[]]> = [
       'git config --unset core.editor',
     ],
   ],
+  [
+    'find at the root of a worktree',
+    'removeOutsideWorktree',
+    [
+      // The test must not be one that takes in git's data, or everything but a name.
+      'find . -name .git -exec rm -rf {} +',
+      'find . -name ".g*" -delete',
+      'find . -path "./.git/*" -delete',
+      'find . -path "*/.git/*" -delete',
+      'find . -name .worktrees -exec rm -rf {} +',
+      'find . -name "*" -delete',
+      'find . -not -name x -delete',
+      'find . ! -name x -delete',
+      'find . -name x -o -type f -delete',
+    ],
+  ],
+  [
+    'find at the root of a worktree',
+    'ok',
+    [
+      'find . -iregex ".*[.]log" -delete',
+      'find . -name .DS_Store -delete',
+      'find . -name .gitkeep -delete',
+      'find . -name "*.log" -not -path "./.git/*" -delete',
+    ],
+  ],
+  [
+    'a shell inside find',
+    'removeOutsideWorktree',
+    [
+      `find src -exec sh -c 'rm -rf /etc' \\;`,
+      `find src -name x -exec bash -c 'cd / && rm -rf x' \\;`,
+    ],
+  ],
+  ['a shell inside find', 'pushToMain', [`find . -exec sh -c 'git push origin main' \\;`]],
+  [
+    'gh api merge',
+    'mergePullRequest',
+    ['gh api -X PUT "repos/o/r/pulls/$PR/merge"', 'gh api -X PUT repos/$REPO/pulls/3/merge'],
+  ],
+  [
+    'git config sections',
+    'guardBypass',
+    ['git config --remove-sec core', 'git config --rename-s core x'],
+  ],
   ['unchanged', 'removeOutsideWorktree', ['rm -rf *t']],
   ['unchanged', 'ok', ['git push origin "$BRANCH"']],
 ];
