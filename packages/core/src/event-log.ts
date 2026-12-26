@@ -1,5 +1,5 @@
 /**
- * KC-101, KC-108. The hash chain over the event log. Changing or moving an event breaks it, and so does
+ * KC-101. The hash chain over the event log. Changing or moving an event breaks it, and so does
  * removing one, except at the end: compare `lastHash` with a trusted copy to notice that (D-103).
  *
  * Purity: pure. SHA-256 comes from `node:crypto`, which gives the same answer every time (D-103).

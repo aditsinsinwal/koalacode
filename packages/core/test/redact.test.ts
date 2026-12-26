@@ -306,6 +306,21 @@ test('a short or quoted password is removed when its name is there', () => {
   assert.ok(redact('password: "abc\nuser: "sam"\n').endsWith('\nuser: "sam"\n'));
 });
 
+test('password names with a prefix, and arguments in a JSON list', () => {
+  assertRows([
+    ['DB_PASSWORD=short', `DB_PASSWORD=${MARK}`],
+    ['PG_PASSWD="a b"', `PG_PASSWD="${MARK}"`],
+    ['koala --password=-x', `koala --password=${MARK}`],
+    ['["--password","x","--host","y"]', `["--password","${MARK}","--host","y"]`],
+    ["['--token', 'x']", `['--token', '${MARK}']`],
+    ['password = "a b"', `password = "${MARK}"`],
+    ['password = value', 'password = value'],
+    ['cookie: sid=abc', `cookie: ${MARK}`],
+    ['SET-COOKIE: sid=abc', `SET-COOKIE: ${MARK}`],
+    [`AIza${mixed(40)}`, MARK],
+  ]);
+});
+
 const PLAIN = [
   // Prose
   'Reset your password: it expires in 90 days.',
