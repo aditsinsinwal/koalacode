@@ -401,10 +401,11 @@ room footer provider are **Unknown**. Use `koala status` for room state (brief �
 
 ## Questions for the owner
 
-- **Unknown** — Are standalone identity environment variables or a stable transcript ID
-  required beyond the documented stdin fields?
-- **Unknown** — What verified mapping links nested parent sessions to registered agent IDs?
-- **Unknown** — How should permission requests without a call ID be paired with concurrent calls?
-- **Unknown** — Which tool-specific result formats establish success or failure?
-- **Unknown** — Should the CLI remain the fallback until custom slash registration and
-  dynamic status items have documented interfaces?
+The owner resolved all five questions for v1 on 2026-12-26. These decisions guide
+the adapter. Platform details marked **Unknown** above remain unverified.
+
+1. [Session identity (D-204)](../decisions/D-204-codex-session-identity.md) — Use `session_id` for the session and `turn_id` for turn tracking. Never depend on environment variables or transcript files for identity.
+2. [Sub-agent attribution (D-205)](../decisions/D-205-codex-subagent-attribution.md) — Keep a local child-to-parent map. Require a verified chain to the registered root. Apply the root member’s role and session leases. Deny gated actions with `principalUnresolved` if the chain breaks.
+3. [Permission requests (D-206)](../decisions/D-206-codex-permission-requests.md) — Gate at `PreToolUse`. At `PermissionRequest`, deny ambiguous matches. For a verified match, recheck `/v1/decide` with the original `callId`. Deny room refusals and leave native Codex approval intact on room allow.
+4. [Tool outcomes (D-207)](../decisions/D-207-codex-tool-outcomes.md) — Use documented, individually tested parsers per tool. Emit `tool.completed` or `tool.failed` only for a confirmed result. Treat ambiguity as Unknown locally and emit neither event. Propose unknown outcome reporting separately through the contract process.
+5. [Room interface (D-208)](../decisions/D-208-codex-room-interface.md) — Use the Koala CLI and MCP tools for v1. Show room state with `koala status`. Defer custom `/koala` commands and a live room footer until Codex documents those interfaces.
