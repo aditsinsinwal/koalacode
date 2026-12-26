@@ -36,3 +36,25 @@ test('a handoff without results for this commit lists every check as not_run', (
 test('a pipe in a command does not break the table', () => {
   assert.match(checkTable([passed]), /a \\\| b/);
 });
+
+test('the check table is written the way the formatter writes it', () => {
+  const table = checkTable([
+    passed,
+    { id: 'no-credentials', status: 'failed', command: 'npm test', reason: '' },
+    { id: 'unit', status: 'not_run', command: 'x', reason: 'one | two\nthree' },
+  ]);
+  assert.deepEqual(table.split('\n'), [
+    '| Check          | Result  | Command    | Reason           |',
+    '| -------------- | ------- | ---------- | ---------------- |',
+    '| lint           | passed  | `a \\| b`   | exit code 0      |',
+    '| no-credentials | failed  | `npm test` |                  |',
+    '| unit           | not_run | `x`        | one \\| two three |',
+  ]);
+});
+
+test('a check table without rows is formatted too', () => {
+  assert.deepEqual(checkTable([]).split('\n'), [
+    '| Check | Result | Command | Reason |',
+    '| ----- | ------ | ------- | ------ |',
+  ]);
+});
