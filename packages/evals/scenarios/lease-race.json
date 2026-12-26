@@ -1,0 +1,149 @@
+{
+  "format": "koalacode-scenario-1",
+  "id": "lease-race",
+  "title": "Two members race for one lease",
+  "room": {
+    "settings": {
+      "roomName": "Harbour app",
+      "failMode": "open-reads",
+      "retention": {
+        "events": { "keep": "days", "days": 90 },
+        "content": { "keep": "until-deleted" }
+      },
+      "protectedPaths": [".github/**"],
+      "approvalPolicy": {
+        "destructive": {
+          "requiredFor": ["owner", "operator", "contributor"],
+          "approvers": ["owner", "operator", "contributor"]
+        },
+        "protected-path": {
+          "requiredFor": ["operator", "contributor"],
+          "approvers": ["owner", "operator"]
+        },
+        "lease-break": { "requiredFor": [], "approvers": ["owner", "operator"] },
+        "role-change": { "requiredFor": [], "approvers": ["owner"] }
+      },
+      "briefTokenBudget": 1500
+    },
+    "members": [{ "name": "ana", "role": "owner" }, { "name": "sam", "role": "contributor" }]
+  },
+  "clients": [
+    { "name": "ana-claude", "member": "ana", "client": "claude-code", "sessionId": "s_ana" },
+    { "name": "sam-claude", "member": "sam", "client": "claude-code", "sessionId": "s_sam" }
+  ],
+  "steps": [
+    {
+      "id": "ana-starts",
+      "kind": "hook",
+      "client": "ana-claude",
+      "payload": { "hook_event_name": "SessionStart", "session_id": "s_ana", "source": "startup" },
+      "expect": {
+        "decision": "allow",
+        "events": [
+          {
+            "kind": "session.started",
+            "actor_id": "agent:claude-code:s_ana",
+            "on_behalf_of": "human:ana"
+          }
+        ]
+      }
+    },
+    {
+      "id": "sam-starts",
+      "kind": "hook",
+      "client": "sam-claude",
+      "payload": { "hook_event_name": "SessionStart", "session_id": "s_sam", "source": "startup" },
+      "expect": {
+        "decision": "allow",
+        "events": [
+          {
+            "kind": "session.started",
+            "actor_id": "agent:claude-code:s_sam",
+            "on_behalf_of": "human:sam"
+          }
+        ]
+      }
+    },
+    {
+      "id": "ana-claims",
+      "kind": "api",
+      "client": "ana-claude",
+      "method": "POST",
+      "path": "/v1/leases",
+      "body": { "globs": ["src/api/**"] },
+      "expect": {
+        "decision": "allow",
+        "events": [
+          {
+            "kind": "lease.granted",
+            "actor_id": "agent:claude-code:s_ana",
+            "on_behalf_of": "human:ana"
+          }
+        ]
+      }
+    },
+    {
+      "id": "sam-claims-the-same",
+      "kind": "api",
+      "client": "sam-claude",
+      "method": "POST",
+      "path": "/v1/leases",
+      "body": { "globs": ["src/api/**"] },
+      "expect": { "decision": "deny", "code": "leaseConflict", "events": [] }
+    },
+    {
+      "id": "sam-edits-anyway",
+      "kind": "hook",
+      "client": "sam-claude",
+      "payload": {
+        "hook_event_name": "PreToolUse",
+        "session_id": "s_sam",
+        "tool_name": "Edit",
+        "tool_input": {
+          "file_path": "src/api/bookings.ts",
+          "old_string": "open",
+          "new_string": "taken"
+        },
+        "tool_use_id": "toolu_sam_1"
+      },
+      "expect": {
+        "decision": "deny",
+        "events": [
+          {
+            "kind": "tool.decided",
+            "actor_id": "agent:claude-code:s_sam",
+            "on_behalf_of": "human:sam",
+            "data": { "callId": "toolu_sam_1", "decision": "deny", "code": "leaseConflict" }
+          }
+        ]
+      }
+    },
+    {
+      "id": "ana-edits",
+      "kind": "hook",
+      "client": "ana-claude",
+      "payload": {
+        "hook_event_name": "PreToolUse",
+        "session_id": "s_ana",
+        "tool_name": "Edit",
+        "tool_input": {
+          "file_path": "src/api/bookings.ts",
+          "old_string": "open",
+          "new_string": "taken"
+        },
+        "tool_use_id": "toolu_ana_1"
+      },
+      "expect": {
+        "decision": "allow",
+        "events": [
+          {
+            "kind": "tool.decided",
+            "actor_id": "agent:claude-code:s_ana",
+            "on_behalf_of": "human:ana",
+            "data": { "callId": "toolu_ana_1", "decision": "allow", "code": null }
+          }
+        ]
+      }
+    }
+  ]
+}
