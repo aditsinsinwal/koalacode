@@ -1,0 +1,28 @@
+# D-105: What a member sees of private activity
+
+- **Status:** Decided, 2026-12-26, by the Room lead (KC-104).
+
+## Context
+
+The brief wants one pure filter on every read path. The contract says who sees `private` items, and that
+leases and approvals are always visible. It does not say what happens to their events, or to a visible
+event whose `causation_id` names a hidden one.
+
+## Decision
+
+1. **Lease and approval events are visible to every member**, from private sessions too, like the leases
+   and approvals themselves. They hold paths, ids, times, fences and the kind of action, never text.
+2. **Handoff and nudge events follow their item.** A private `handoff.posted` or `nudge.sent` is visible to
+   the person it is addressed to.
+3. **An event is shown whole or not at all.** Removing a field would break its hash. So a visible event can
+   name a hidden one in `causation_id` or `prev_hash`. That tells members that a private event exists,
+   and nothing about it. Asking for the hidden event gives `notFound`.
+4. **Anything unclear is hidden.** An unknown role sees nothing. A channel that is not `shared` counts as
+   `private`.
+5. **Counts, `more` and cursors are worked out after filtering**, so they never include hidden items.
+
+## Considered
+
+- Hiding lease events from private sessions: the lease is visible anyway, and a log without its grant
+  would look wrong to `koala audit`.
+- Blanking `causation_id`: members could no longer check the hash of an event they can see.

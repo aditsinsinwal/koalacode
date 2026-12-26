@@ -67,7 +67,10 @@ agent session. This guards against mistakes. It is not a security boundary.
 - The same filter applies to every read, the brief and counts included. An item you can't see gives
   the same `notFound` as one that does not exist.
 - Leases and approvals are always visible to every member, even from a private session, because
-  others have to work around them. They hold paths and ids, never text.
+  others have to work around them. They hold paths and ids, never text. The same goes for their
+  events.
+- An event is shown whole or not at all, so that its hash can be checked. Its `causation_id` or
+  `prev_hash` may therefore name an event you can't see.
 
 ## Endpoints
 
