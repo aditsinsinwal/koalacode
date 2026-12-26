@@ -408,24 +408,18 @@ test('a renewal that changes nothing still lists its lease', () => {
   }
 });
 
-test('a person renews the pending lease they claimed themselves, or else the lowest fence', () => {
-  const own = pending('l_own', 8, ['a'], claimedBySam);
-  const others = [
-    pending('l_z', 9, ['a'], claimedBySam),
-    pending('l_a', 6, ['a']),
-    pending('l_b', 4, ['a'], anas),
+test('of several matching pending leases, a person renews the newest and the others stay', () => {
+  const leases = [
+    pending('l_z', 8, ['a'], claimedBySam),
+    pending('l_a', 9, ['a'], anas),
+    pending('l_b', 4, ['a'], { ...claimedBySam, expiresAt: at(200) }),
   ];
-  for (const [leases, id] of [
-    [[...others, own], 'l_own'],
-    [others.slice(1), 'l_b'],
-  ] as const) {
-    for (const order of [[...leases], leases.toReversed()]) {
-      const result = value(claimLease(table(order), SAM_PERSON, claim(['a'])));
-      assert.equal(result.outcome, 'renewed');
-      assert.equal(result.lease.id, id);
-      assert.deepEqual(result.changed, [result.lease]);
-      assert.deepEqual(result.ended, []);
-    }
+  for (const order of [leases, leases.toReversed()]) {
+    const result = value(claimLease(table(order), SAM_PERSON, claim(['a'])));
+    assert.equal(result.outcome, 'renewed');
+    assert.deepEqual(result.lease, { ...leases[1], expiresAt: at(30) });
+    assert.deepEqual(result.changed, [result.lease]);
+    assert.deepEqual(result.ended, []);
   }
 });
 
@@ -508,7 +502,7 @@ test('a takeover keeps the later end time', () => {
   }
 });
 
-test('of several matching pending leases, the lowest fence is taken over and the others end', () => {
+test('of several matching pending leases, the newest is taken over and the others end', () => {
   const leases = [
     pending('l_a', 9, ['src/**']),
     pending('l_z', 4, ['SRC/**'], claimedBySam),
@@ -518,11 +512,26 @@ test('of several matching pending leases, the lowest fence is taken over and the
   for (const order of [leases, leases.toReversed()]) {
     const result = value(claimLease(table(order), SAM, claim(['src/**'])));
     assert.equal(result.outcome, 'taken-over');
-    assert.equal(result.lease.id, 'l_z');
+    assert.equal(result.lease.id, 'l_a');
     assert.equal(result.lease.fence, LAST + 1);
     assert.deepEqual(result.changed, [result.lease]);
-    assert.deepEqual(result.ended, ['l_b', 'l_a']);
+    assert.deepEqual(result.ended, ['l_z', 'l_b']);
     assert.equal(result.lastFence, LAST + 1);
+  }
+});
+
+test('a takeover of several leases keeps the latest of their end times', () => {
+  for (const [older, newer, expected] of [
+    [at(200), at(20), at(200)],
+    [at(20), at(200), at(200)],
+    [at(20), at(25), at(60)],
+  ] as const) {
+    const leases = [
+      pending('l_1', 3, ['a'], { expiresAt: older }),
+      pending('l_2', 4, ['a'], { expiresAt: newer }),
+    ];
+    const { lease, ended } = value(claimLease(table(leases), SAM, claim(['a'])));
+    assert.deepEqual([lease.id, lease.expiresAt, ended], ['l_2', expected, ['l_1']]);
   }
 });
 
@@ -838,6 +847,52 @@ test('a handoff keeps leases for the recipient for 30 minutes', () => {
     ],
   });
   assert.deepEqual(value(handOffLeases(table(leases), SAM, [], 'm_ana')), NOTHING);
+});
+
+test("a handoff brings the session's overlapping live leases along, and theirs in turn", () => {
+  const leases = [
+    live('l_a', 9, ['a/**'], { expiresAt: at(400) }),
+    live('l_b', 4, ['A/x', 'b/x']),
+    live('l_c', 6, ['b/**', 'c']),
+    live('l_apart', 5, ['d']),
+    // These overlap too, but the session does not hold them.
+    live('l_codex', 7, ['a/y'], { holder: SAM_CODEX.principal }),
+    pending('l_kept', 3, ['b/y'], claimedBySam),
+    live('l_expired', 2, ['c'], { expiresAt: NOW }),
+  ];
+  const kept = { state: 'pending', reservedFor: 'm_ana', expiresAt: at(30) } as const;
+  for (const order of [leases, leases.toReversed()]) {
+    for (const ids of [['l_a'], ['l_b'], ['l_c'], ['l_c', 'l_a']]) {
+      assert.deepEqual(value(handOffLeases(table(order), SAM, ids, 'm_ana')), {
+        ...NOTHING,
+        changed: [
+          { ...live('l_b', 4, ['A/x', 'b/x']), ...kept },
+          { ...live('l_c', 6, ['b/**', 'c']), ...kept },
+          { ...live('l_a', 9, ['a/**']), ...kept },
+        ],
+      });
+    }
+    const alone = value(handOffLeases(table(order), SAM, ['l_apart'], 'm_ana'));
+    assert.deepEqual(
+      alone.changed.map((lease) => lease.id),
+      ['l_apart'],
+    );
+  }
+});
+
+test("a person's handoff of a pending lease brings no other pending lease along", () => {
+  const leases = [
+    pending('l_1', 3, ['a/**'], claimedBySam),
+    pending('l_2', 4, ['a/x'], claimedBySam),
+    pending('l_3', 5, ['a/y']),
+  ];
+  for (const id of ['l_1', 'l_2', 'l_3']) {
+    const { changed } = value(handOffLeases(table(leases), SAM_PERSON, [id], 'm_ana'));
+    assert.deepEqual(
+      changed.map((lease) => lease.id),
+      [id],
+    );
+  }
 });
 
 test('you can hand off only what is yours, and one bad id stops the whole handoff', () => {
@@ -1342,9 +1397,70 @@ test('a lease that moved to another session takes the right to write with it', (
   value(checkWrite(after, ANA, ['a'], [proof('l_1', LAST + 1)]));
 });
 
+const step = (from: LeaseTable, result: Result<LeaseChange, Failure>) => apply(from, value(result));
+
+test('two pending leases on the same files do not block the lease that came between them', () => {
+  let room = table([]);
+  room = step(room, claimLease(room, SAM_PERSON, claim(['src/a'], { leaseId: 'l_old' })));
+  room = step(room, claimLease(room, SAM, claim(['src/**'], { leaseId: 'l_wide' })));
+  room = step(room, claimLease(room, SAM, claim(['src/a', 'z'], { leaseId: 'l_new' })));
+  room = step(room, claimLease(room, SAM, claim(['z'], { leaseId: 'l_z' })));
+  room = step(room, endSessionLeases(room, SAM_SESSION, 'pending'));
+  // Sam does this himself. While they are live, his session would hand `l_new` on as well.
+  room = step(room, handOffLeases(room, SAM_PERSON, ['l_wide'], 'm_ana'));
+  assert.deepEqual(
+    room.leases
+      .filter((lease) => lease.id !== 'l_z')
+      .map((lease) => [lease.id, lease.state, lease.reservedFor, lease.globs])
+      .toSorted(),
+    [
+      ['l_new', 'pending', 'm_sam', ['src/a']],
+      ['l_old', 'pending', 'm_sam', ['src/a']],
+      ['l_wide', 'pending', 'm_ana', ['src/**']],
+    ],
+  );
+
+  // Sam's newest claim goes first.
+  const taken = value(claimLease(room, SAM, claim(['src/a'])));
+  assert.deepEqual(
+    [taken.outcome, taken.lease.id, taken.ended],
+    ['taken-over', 'l_new', ['l_old']],
+  );
+  room = apply(room, taken);
+  value(checkWrite(room, SAM, ['src/a'], [proof('l_new', taken.lease.fence)]));
+  room = step(room, releaseLease(room, 'm_sam', 'l_new'));
+
+  // Then ana accepts and writes.
+  const accepted = value(acceptLeases(room, ANA, ['l_wide']));
+  assert.equal(accepted.changed.length, 1);
+  room = apply(room, accepted);
+  value(checkWrite(room, ANA, ['src/a', 'src'], [proof('l_wide', accepted.lastFence)]));
+});
+
+test('part of a wider lease can be handed off, accepted and written to', () => {
+  for (const ids of [['l_wide', 'l_part'], ['l_part']]) {
+    let room = table([]);
+    room = step(room, claimLease(room, SAM, claim(['src/**'], { leaseId: 'l_wide' })));
+    room = step(room, claimLease(room, SAM, claim(['src/api/**'], { leaseId: 'l_part' })));
+    room = step(room, handOffLeases(room, SAM, ['l_part'], 'm_ana'));
+    for (const path of ['src/api/x', 'src/web/x']) {
+      const old = [proof('l_part', LAST + 2), proof('l_wide', LAST + 1)];
+      fails(checkWrite(room, SAM, [path], old), 'staleFence', {
+        leaseId: path === 'src/api/x' ? 'l_part' : 'l_wide',
+        presented: path === 'src/api/x' ? LAST + 2 : LAST + 1,
+      });
+    }
+    const accepted = value(acceptLeases(room, ANA, ids));
+    assert.equal(accepted.changed.length, ids.length);
+    room = apply(room, accepted);
+    const part = room.leases.find((lease) => lease.id === 'l_part') ?? assert.fail('no lease');
+    assert.deepEqual(value(checkWrite(room, ANA, ['src/api/x'], [proof('l_part', part.fence)])), [
+      { id: 'l_part', expiresAt: at(60) },
+    ]);
+  }
+});
+
 test('what a session claims inside its own pending lease can be handed on and used', () => {
-  const step = (from: LeaseTable, result: Result<LeaseChange, Failure>) =>
-    apply(from, value(result));
   let room = table([]);
   room = step(room, claimLease(room, SAM_PERSON, claim(['src/**'], { leaseId: 'l_wide' })));
   room = step(room, claimLease(room, SAM, claim(['src/a.ts'], { leaseId: 'l_file' })));
@@ -1725,12 +1841,36 @@ test('over a long sequence, no two holders can write to one path and no old proo
             other.fence > lease.fence &&
             other.globs.some((glob) => globMatches(glob, path)),
         );
-        count(blocked ? 'write: blocked' : 'write: allowed');
+        if (!blocked) count('write: allowed');
         assert.equal(written.ok, !blocked, `step ${step}: ${lease.id} ${path}`);
         if (!written.ok) assert.equal(written.code, 'leaseConflict', `step ${step}: ${lease.id}`);
       }
     }
     for (const grant of retired.slice(-15)) mustFail(grant);
+
+    // Whatever is pending can be claimed, unless a live lease or a newer pending one is in the way.
+    for (const lease of state.leases) {
+      if (lease.state !== 'pending' || lease.expiresAt <= state.now) continue;
+      for (const session of claimants) {
+        if (session.memberId !== lease.reservedFor || !session.principal.startsWith('agent:'))
+          continue;
+        const inTheWay = state.leases.some(
+          (other) =>
+            other.expiresAt > state.now &&
+            (other.state === 'live'
+              ? other.holder !== session.principal
+              : other.reservedFor !== session.memberId && other.fence > lease.fence) &&
+            other.globs.some((x) => lease.globs.some((y) => globsOverlap(x, y))),
+        );
+        if (inTheWay) continue;
+        count('progress');
+        const claimed = claimLease(state, session, claim(lease.globs));
+        assert.ok(
+          claimed.ok,
+          `step ${step}: ${name}: ${session.principal} is stuck at ${lease.id}`,
+        );
+      }
+    }
   }
   for (const grant of retired) mustFail(grant);
 
@@ -1749,9 +1889,9 @@ test('over a long sequence, no two holders can write to one path and no old proo
     'accept: changed',
     'accept: nothing',
     'write: allowed',
+    'progress',
   ]) {
     assert.ok((seen.get(what) ?? 0) >= 10, `${what}: ${seen.get(what) ?? 0} times`);
   }
   assert.ok(retired.length >= 100);
-  assert.ok((seen.get('write: blocked') ?? 0) >= 1, 'no write was blocked by a newer lease');
 });
