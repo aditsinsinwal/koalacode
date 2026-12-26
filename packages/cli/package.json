@@ -1,0 +1,21 @@
+{
+  "name": "koalacode",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The koala command.",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "bin": {
+    "koala": "./src/main.ts",
+    "koalacode": "./src/main.ts"
+  },
+  "exports": {
+    "./client": "./src/client/index.ts"
+  },
+  "dependencies": {
+    "@koalacode/core": "0.0.0"
+  }
+}
