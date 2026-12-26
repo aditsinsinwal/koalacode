@@ -1,0 +1,9 @@
+{
+  "session_id": "example-session-01",
+  "transcript_path": "/tmp/example/transcript.jsonl",
+  "cwd": "/tmp/example/repo",
+  "hook_event_name": "UserPromptSubmit",
+  "prompt_id": "550e8400-e29b-41d4-a716-446655440000",
+  "permission_mode": "default",
+  "prompt": "Add a test for double booking"
+}
