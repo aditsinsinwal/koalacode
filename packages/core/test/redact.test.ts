@@ -39,6 +39,9 @@ test('the words around a credential stay', () => {
       ],
     ),
     [`token=${roomToken()}`, `token=${MARK}`],
+    [`{"password": "${value}"}`, `{"password": "${MARK}"}`],
+    // When a value looks like a hash but is called a token, removing it is the safe mistake.
+    [`token: sha256:${'0a'.repeat(32)}`, `token: ${MARK}`],
   ];
   for (const [text, expected] of rows) assert.equal(redact(text), expected);
 });
@@ -48,7 +51,7 @@ test('a name and password in a URL are removed, and the scheme and host stay', (
     const text = redact(`clone ${scheme}://someone:${'hunter'}2@git.example.test:8080/a.git now`);
     assert.ok(text.startsWith(`clone ${scheme}://`), text);
     assert.ok(text.endsWith('git.example.test:8080/a.git now'), text);
-    assert.ok(text.includes(MARK), text);
+    assert.ok(text.includes(`://${MARK}@git`), text);
     assert.doesNotMatch(text, /someone|hunter/);
   }
 });
@@ -70,6 +73,7 @@ const HARMLESS = [
   `hmac-sha256:${'0a'.repeat(32)}`,
   'agent:claude-code:s_1',
   'kc_example',
+  'Bearer kc_example',
   roomToken(31),
   'npm_config_cache',
   'https://git.example.test:8080/a@b/c:d',

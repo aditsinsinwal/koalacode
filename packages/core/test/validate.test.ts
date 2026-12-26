@@ -181,7 +181,18 @@ const BAD_PATHS = [
 const BAD_GLOBS = [...BAD_PATHS, 'src/**x', 'a**/b', 'src/**.ts', '***'];
 const BAD_IDS = ['', 'a b', 'a.b', 'a/b', 'é', 'a\n', '../a'];
 const BAD_CODES = ['', 'a b', 'a/b', 'a+b', 'é', 'a\n'];
-const BAD_LINES = ['a\nb', 'a\rb', 'a\tb', 'a\u0000', 'a\u001b[1m', 'a\u007f', 'a\u0085', '\udc00'];
+const BAD_LINES = [
+  'a\nb',
+  'a\rb',
+  'a\tb',
+  'a\u0000',
+  'a\u001b[1m',
+  'a\u007f',
+  'a\u0085',
+  'a\u2028b',
+  'a\u2029b',
+  '\udc00',
+];
 const BLANK = ['', ' ', '   '];
 const BAD_TIMES = [
   '',
@@ -221,16 +232,17 @@ const REFUSED: Partial<Record<InputProblem, Row[]>> = {
       `${HASH}0`,
       HASH.replace('hmac-', ''),
       HASH.replace('0a', '0g'),
+      HASH.replaceAll('0a', '0A'),
       `${HASH}\n`,
     ]),
     ...each('POST /v1/handoffs', 'commit', ['', 'abc123', 'ABCDEF1', 'abcdefg', 'abcdef1\n']),
-    ...each('POST /v1/handoffs', 'worktree', ['a/b', '/a', 'a\\b', 'a\nb']),
+    ...each('POST /v1/handoffs', 'worktree', [...BLANK, '.', '..', 'a/b', '/a', 'a\\b', 'a\nb']),
     ...each('POST /v1/events', `${EVENT}.data.occurredAt`, BAD_TIMES),
     ...each('POST /v1/decide', 'toolName', [...BLANK, ...BAD_LINES]),
     ...each('POST /v1/tasks', 'title', [...BLANK, ...BAD_LINES]),
     ...each('PATCH /v1/settings', 'roomName', [...BLANK, ...BAD_LINES]),
-    ...each('POST /v1/sessions', 'model', BAD_LINES),
-    ...each('POST /v1/sessions', 'branch', BAD_LINES),
+    ...each('POST /v1/sessions', 'model', [...BLANK, ...BAD_LINES]),
+    ...each('POST /v1/sessions', 'branch', [...BLANK, ...BAD_LINES]),
     ...each('PUT /v1/goal', 'text', [...BLANK, 'a\u0000', 'a\u001b[1m', '\ud800']),
     ...each('POST /v1/nudges', 'text', [...BLANK, 'a\u0000', 'a\u001b[1m', '\ud800']),
     ...(['POST /v1/decisions', 'POST /v1/tasks', 'PATCH /v1/tasks/{id}'] as const).flatMap(
@@ -243,7 +255,7 @@ const REFUSED: Partial<Record<InputProblem, Row[]>> = {
   'not-allowed': [
     ...each('POST /v1/decide', 'action', ['', 'delete', 'Write', 'constructor', '__proto__']),
     ['POST /v1/decide', 'destructive', 'drop-table'],
-    ...each('POST /v1/decide', 'leases[0].fence', [-1, 1.5, Number.POSITIVE_INFINITY]),
+    ...each('POST /v1/decide', 'leases[0].fence', [0, -1, 1.5, Number.POSITIVE_INFINITY]),
     ...each('POST /v1/sessions', 'client', ['cli', 'dashboard', 'server', 'unknown']),
     ['POST /v1/sessions', 'channel', 'public'],
     ['POST /v1/sessions/{id}/end', 'leases', 'keep'],
@@ -253,7 +265,7 @@ const REFUSED: Partial<Record<InputProblem, Row[]>> = {
     ['POST /v1/handoffs', 'confirmedByMember', false],
     ['POST /v1/handoffs', 'to.client', 'cli'],
     ['POST /v1/members', 'role', 'admin'],
-    ...each('POST /v1/leases', 'minutes', [-1, 1.5, LIMITS.leaseMinutes.max + 1]),
+    ...each('POST /v1/leases', 'minutes', [0, -1, 1.5, LIMITS.leaseMinutes.max + 1]),
     ['POST /v1/leases', 'globs', []],
     ...each('PATCH /v1/members/{id}', 'caps', [-1, 0.5, LIMITS.capPerDay + 1]).map(
       ([endpoint, path, value]): Row => [
@@ -308,8 +320,7 @@ const REFUSED: Partial<Record<InputProblem, Row[]>> = {
     ['POST /v1/nudges/read', 'nudgeIds', repeat(LIMITS.nudgeIds + 1, 'n_1')],
     ['PATCH /v1/settings', 'protectedPaths', repeat(LIMITS.protectedPaths + 1, 'a')],
     ['POST /v1/events', 'events', repeat(LIMITS.eventsPerBatch + 1, {})],
-    // Whether a task's limit is that of a lease (50) or of a tool call (200) is not written down.
-    ['POST /v1/tasks', 'globs', repeat(LIMITS.paths + 1, 'a')],
+    ['POST /v1/tasks', 'globs', repeat(LIMITS.leaseGlobs + 1, 'a')],
   ],
 };
 
@@ -354,7 +365,12 @@ const ACCEPTED: Row[] = [
   ...each('POST /v1/decide', 'callId', ['a', 'aZ09_-', 'a'.repeat(64)]),
   ['POST /v1/members', 'name', 'a'.repeat(LIMITS.memberName)],
   ['POST /v1/members', 'caps', { toolCallsPerDay: LIMITS.capPerDay, approvalsPerDay: null }],
-  ['POST /v1/leases', 'minutes', LIMITS.leaseMinutes.max],
+  ...each('POST /v1/leases', 'minutes', [1, LIMITS.leaseMinutes.max]),
+  ['POST /v1/members', 'caps', { toolCallsPerDay: 0, approvalsPerDay: 0 }],
+  ['POST /v1/decide', 'leases[0].fence', 1],
+  ...(['PUT /v1/goal', 'POST /v1/nudges'] as const).flatMap((endpoint) =>
+    each(endpoint, 'text', ['one\n\ttwo', 'one\r\ntwo']),
+  ),
   ...each('PATCH /v1/settings', 'retention.events.days', [1, 3_650]),
   ...each('PATCH /v1/settings', 'briefTokenBudget', [200, 20_000]),
   ['POST /v1/events', `${EVENT}.data.occurredAt`, '2028-02-29T23:59:59.999Z'],
@@ -399,19 +415,17 @@ test('retention that is kept until deleted has no number of days', () => {
 });
 
 test('over-long ids and commits, and repeated roles, are refused', () => {
-  // The contract does not say which of these problems, or which entry, so both are accepted.
   const roles = ['owner', 'operator', 'owner'];
-  const rows: [Endpoint, string, unknown, InputProblem[]][] = [
-    ['POST /v1/decide', 'callId', 'a'.repeat(65), ['bad-format', 'too-long']],
-    ['POST /v1/handoffs', 'commit', 'a'.repeat(65), ['bad-format', 'too-long']],
-    ['POST /v1/room', `${RULE}.approvers`, roles, ['not-allowed']],
-    ['POST /v1/room', `${RULE}.requiredFor`, roles, ['not-allowed']],
+  const rows: [Endpoint, string, unknown, InputProblem, string?][] = [
+    ['POST /v1/decide', 'callId', 'a'.repeat(65), 'too-long'],
+    ['POST /v1/handoffs', 'commit', 'a'.repeat(65), 'too-long'],
+    ['POST /v1/tasks', 'title', '\n'.repeat(LIMITS.title + 1), 'too-long'],
+    ['POST /v1/room', `${RULE}.approvers`, roles, 'not-allowed', `${RULE}.approvers[2]`],
+    ['POST /v1/room', `${RULE}.requiredFor`, roles, 'not-allowed', `${RULE}.requiredFor[2]`],
   ];
-  for (const [endpoint, path, value, problems] of rows) {
+  for (const [endpoint, path, value, problem, field = path] of rows) {
     const result = parseRequest(endpoint, withField(EXAMPLES[endpoint].request, path, value));
-    assert.ok(!result.ok && result.code === 'invalidInput', path);
-    assert.ok(problems.includes(result.params.problem), `${path}: ${result.params.problem}`);
-    assert.ok([path, `${path}[2]`].includes(String(result.params.field)), path);
+    assert.deepEqual(result, refused(field, problem), path);
   }
 });
 
@@ -623,7 +637,7 @@ test('a path id is checked like any other id', () => {
     assert.deepEqual(parseId('id', id), refused('id', 'wrong-type'), show(id));
   }
   assert.deepEqual(parseId('id', undefined), refused('id', 'missing'));
-  assert.equal(parseId('id', 'a'.repeat(65)).ok, false);
+  assert.deepEqual(parseId('id', 'a'.repeat(65)), refused('id', 'too-long'));
 });
 
 const person = { 'koala-version': '1.0', 'koala-client': 'cli' };

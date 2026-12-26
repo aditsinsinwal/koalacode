@@ -108,8 +108,8 @@ test('a key with half a character is refused, and not repeated', () => {
 test('64 levels are accepted, and very deep input is refused without throwing', () => {
   const nested = (depth: number) => '['.repeat(depth) + ']'.repeat(depth);
   assert.deepEqual(canonicalJson(JSON.parse(nested(64))), { ok: true, value: nested(64) });
-  // Whether the root counts as a level is not written down, so 65 is left out.
-  for (const depth of [66, 100_000]) {
+  // The root is the first level.
+  for (const depth of [65, 100_000]) {
     const result = canonicalJson(JSON.parse(nested(depth)));
     assert.ok(!result.ok, String(depth));
     assert.equal(result.params.problem, 'too-large');
