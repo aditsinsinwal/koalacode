@@ -301,23 +301,54 @@ test('of several conflicts, the lowest fence is reported', () => {
   }
 });
 
-test('a conflict also stops a renewal and a takeover', () => {
-  const blocker = pending('l_1', 2, ['src/**'], claimedByAna);
-  const params: ErrorParams['leaseConflict'] = {
-    globs: ['src/**'],
-    holderName: 'ana',
-    holderClient: null,
-    expiresAt: at(20),
-  };
-  const mine = live('l_2', 3, ['src/a.ts']);
-  const kept = pending('l_2', 3, ['src/a.ts']);
-  fails(claimLease(table([blocker, mine]), SAM, claim(['src/a.ts'])), 'leaseConflict', params);
-  fails(claimLease(table([blocker, kept]), SAM, claim(['src/a.ts'])), 'leaseConflict', params);
-  fails(
-    claimLease(table([blocker, kept]), SAM_PERSON, claim(['src/a.ts'])),
-    'leaseConflict',
-    params,
-  );
+/** Ana's claim on the whole of `src`, pending with this fence. */
+const anasPending = (fence: number) => pending('l_ana', fence, ['src/**'], claimedByAna);
+const ANAS_PENDING: ErrorParams['leaseConflict'] = {
+  globs: ['src/**'],
+  holderName: 'ana',
+  holderClient: null,
+  expiresAt: at(20),
+};
+
+test('a pending lease of another member stops a renewal or takeover only if it is newer', () => {
+  const rows: [name: string, lease: Lease, claimant: Claimant, outcome: string][] = [
+    ['a renewal', live('l_1', 5, ['src/a.ts']), SAM, 'renewed'],
+    ['a takeover', pending('l_1', 5, ['src/a.ts']), SAM, 'taken-over'],
+    ['a renewal by a person', pending('l_1', 5, ['src/a.ts'], claimedBySam), SAM_PERSON, 'renewed'],
+    ['a person extending a handoff', pending('l_1', 5, ['src/a.ts'], anas), SAM_PERSON, 'renewed'],
+  ];
+  for (const [name, lease, claimant, outcome] of rows) {
+    const ask = (fence: number) =>
+      claimLease(table([anasPending(fence), lease]), claimant, claim(['src/a.ts']));
+    assert.equal(value(ask(4)).outcome, outcome, name);
+    // Newer than the lease had before the change, although the takeover would get a higher fence.
+    fails(ask(6), 'leaseConflict', ANAS_PENDING, name);
+  }
+});
+
+test('a new lease conflicts with every pending lease of another member, older or newer', () => {
+  for (const fence of [2, 6]) {
+    const leases = [anasPending(fence), live('l_1', 5, ['src/a.ts', 'src/b.ts'])];
+    // Taking one glob out of a lease you hold makes a new lease too.
+    for (const globs of [['src/c.ts'], ['src/a.ts']]) {
+      fails(claimLease(table(leases), SAM, claim(globs)), 'leaseConflict', ANAS_PENDING);
+    }
+  }
+});
+
+test("another holder's live lease stops a renewal and a takeover, older or newer", () => {
+  for (const fence of [4, 6]) {
+    const blocker = live('l_ana', fence, ['src/**'], anas);
+    const params = { ...ANAS_PENDING, holderClient: 'codex' } as const;
+    for (const [lease, claimant] of [
+      [live('l_1', 5, ['src/a.ts']), SAM],
+      [pending('l_1', 5, ['src/a.ts']), SAM],
+      [pending('l_1', 5, ['src/a.ts']), SAM_PERSON],
+    ] as const) {
+      const result = claimLease(table([blocker, lease]), claimant, claim(['src/a.ts']));
+      fails(result, 'leaseConflict', params);
+    }
+  }
 });
 
 // Claiming: renewing.
@@ -358,6 +389,43 @@ test('a renewal keeps the later end time, and changes the task only if one is se
     );
     assert.deepEqual(moved.lease, { ...mine, expiresAt: expected, taskId: 't_2' });
     assert.equal(moved.outcome, 'renewed');
+  }
+});
+
+test('a renewal that changes nothing still lists its lease', () => {
+  const rows: [Claimant, Lease][] = [
+    [SAM, live('l_1', 3, ['a'], { expiresAt: at(200) })],
+    [SAM_PERSON, pending('l_1', 3, ['a'], { ...claimedBySam, expiresAt: at(200) })],
+  ];
+  for (const [claimant, mine] of rows) {
+    assert.deepEqual(value(claimLease(table([mine]), claimant, claim(['a']))), {
+      changed: [mine],
+      ended: [],
+      lastFence: LAST,
+      lease: mine,
+      outcome: 'renewed',
+    });
+  }
+});
+
+test('a person renews the pending lease they claimed themselves, or else the lowest fence', () => {
+  const own = pending('l_own', 8, ['a'], claimedBySam);
+  const others = [
+    pending('l_z', 9, ['a'], claimedBySam),
+    pending('l_a', 6, ['a']),
+    pending('l_b', 4, ['a'], anas),
+  ];
+  for (const [leases, id] of [
+    [[...others, own], 'l_own'],
+    [others.slice(1), 'l_b'],
+  ] as const) {
+    for (const order of [[...leases], leases.toReversed()]) {
+      const result = value(claimLease(table(order), SAM_PERSON, claim(['a'])));
+      assert.equal(result.outcome, 'renewed');
+      assert.equal(result.lease.id, id);
+      assert.deepEqual(result.changed, [result.lease]);
+      assert.deepEqual(result.ended, []);
+    }
   }
 });
 
@@ -424,6 +492,19 @@ test('an agent takes over a pending lease with exactly the same globs, with a ne
       claimLease(table([left]), SAM, claim(['a', 'src/api/**'], { minutes: 45, taskId: 't_2' })),
     );
     assert.deepEqual(sent.lease, { ...lease, expiresAt: at(45), taskId: 't_2' });
+  }
+});
+
+test('a takeover keeps the later end time', () => {
+  for (const [expiresAt, minutes, expected] of [
+    [at(200), 30, at(200)],
+    [at(30, 1), 30, at(30, 1)],
+    [at(29, 59_999), 30, at(30)],
+  ] as const) {
+    const left = pending('l_1', 3, ['a'], { ...claimedBySam, expiresAt });
+    const result = value(claimLease(table([left]), SAM, claim(['a'], { minutes })));
+    assert.equal(result.outcome, 'taken-over');
+    assert.equal(result.lease.expiresAt, expected);
   }
 });
 
@@ -837,9 +918,7 @@ test('a person who accepts gets a new fence, and the lease waits for their sessi
   assert.deepEqual(change.ended, []);
   assert.equal(change.lastFence, LAST + 1);
   assert.equal(change.changed.length, 1);
-  // `grantedAt` is left out: the specification does not say whether it changes here.
-  const { grantedAt: _, ...lease } = change.changed[0] ?? assert.fail('no lease');
-  assert.deepEqual(lease, {
+  assert.deepEqual(change.changed[0], {
     id: 'l_1',
     globs: ['a'],
     state: 'pending',
@@ -848,8 +927,41 @@ test('a person who accepts gets a new fence, and the lease waits for their sessi
     reservedFor: 'm_ana',
     fence: LAST + 1,
     taskId: 't_1',
+    grantedAt: NOW,
     expiresAt: at(30),
   });
+});
+
+test('accepting keeps the later end time', () => {
+  for (const [claimant, usual] of [
+    [ANA, at(60)],
+    [ANA_PERSON, at(30)],
+  ] as const) {
+    for (const [expiresAt, expected] of [
+      [at(5), usual],
+      [at(200), at(200)],
+    ] as const) {
+      const left = pending('l_1', 3, ['a'], { reservedFor: 'm_ana', expiresAt });
+      const { changed } = value(acceptLeases(table([left]), claimant, ['l_1']));
+      assert.deepEqual(
+        changed.map((lease) => lease.expiresAt),
+        [expected],
+      );
+    }
+  }
+});
+
+test('a pending lease of another member stops an accept only if it is newer', () => {
+  const left = pending('l_1', 5, ['src/a.ts'], { ...anas, reservedFor: 'm_sam' });
+  for (const claimant of [SAM, SAM_PERSON]) {
+    const accept = (fence: number) =>
+      value(acceptLeases(table([anasPending(fence), left]), claimant, ['l_1', 'l_ana']));
+    assert.deepEqual(
+      accept(4).changed.map((lease) => [lease.id, lease.fence]),
+      [['l_1', LAST + 1]],
+    );
+    assert.deepEqual(accept(6), NOTHING);
+  }
 });
 
 test('leases that cannot be accepted are left out without an error', () => {
@@ -877,23 +989,98 @@ test('leases that cannot be accepted are left out without an error', () => {
   assert.deepEqual(value(acceptLeases(table(leases), ANA, [])), NOTHING);
 });
 
-test('accepting never leaves one glob in two live leases', () => {
-  // The specification does not say which lease gives way. Brief section 5 allows only one.
-  const tables = [
-    [live('l_1', 3, ['a', 'x'], anas), pending('l_2', 4, ['A', 'b'], { reservedFor: 'm_ana' })],
-    [
-      pending('l_1', 3, ['a', 'x'], { reservedFor: 'm_ana' }),
-      pending('l_2', 4, ['A', 'b'], { reservedFor: 'm_ana' }),
-    ],
+/** The parts of a change that show where the globs went. */
+const placed = ({ changed, ended, lastFence }: LeaseChange) => ({
+  changed: changed.map((lease) => [lease.id, lease.fence, lease.globs]),
+  ended,
+  lastFence,
+});
+
+test('an accepted lease takes its globs from the live leases the session holds', () => {
+  const left = pending('l_new', 6, ['A', 'b', 'c/**'], { reservedFor: 'm_ana' });
+  const leases = [
+    live('l_part', 8, ['x', 'a', 'c/d'], anas),
+    live('l_whole', 3, ['B'], anas),
+    live('l_other', 4, ['y'], anas),
+    left,
   ];
-  for (const leases of tables) {
-    const before = table(leases);
-    const after = apply(before, value(acceptLeases(before, ANA, ['l_1', 'l_2'])));
-    const keys = after.leases
-      .filter((lease) => lease.state === 'live')
-      .flatMap((lease) => lease.globs.map(globKey));
-    assert.deepEqual(keys, [...new Set(keys)]);
+  for (const order of [leases, leases.toReversed()]) {
+    const change = value(acceptLeases(table(order), ANA, ['l_new']));
+    assert.deepEqual(placed(change), {
+      changed: [
+        ['l_new', LAST + 1, ['A', 'b', 'c/**']],
+        // `c/d` only overlaps, so it stays.
+        ['l_part', 8, ['x', 'c/d']],
+      ],
+      ended: ['l_whole'],
+      lastFence: LAST + 1,
+    });
+    assert.deepEqual(change.changed[1], { ...leases[0], globs: ['x', 'c/d'] });
   }
+});
+
+test('of two leases accepted together, the one with the later fence takes the shared globs', () => {
+  const leases = [
+    pending('l_1', 3, ['a', 'x'], { reservedFor: 'm_ana' }),
+    pending('l_2', 4, ['A', 'b'], { reservedFor: 'm_ana' }),
+    pending('l_3', 5, ['X'], { reservedFor: 'm_ana' }),
+  ];
+  for (const ids of [
+    ['l_1', 'l_2'],
+    ['l_2', 'l_1'],
+  ]) {
+    assert.deepEqual(placed(value(acceptLeases(table(leases), ANA, ids))), {
+      changed: [
+        ['l_1', LAST + 1, ['x']],
+        ['l_2', LAST + 2, ['A', 'b']],
+      ],
+      ended: [],
+      lastFence: LAST + 2,
+    });
+  }
+  // With nothing left, the first one has been accepted and has ended at once.
+  assert.deepEqual(placed(value(acceptLeases(table(leases), ANA, ['l_3', 'l_2', 'l_1']))), {
+    changed: [
+      ['l_2', LAST + 2, ['A', 'b']],
+      ['l_3', LAST + 3, ['X']],
+    ],
+    ended: ['l_1'],
+    lastFence: LAST + 3,
+  });
+});
+
+test('an accepted lease ends no sooner than the leases its globs came from', () => {
+  const held = [
+    live('l_1', 3, ['a'], { ...anas, expiresAt: at(200) }),
+    pending('l_2', 4, ['a', 'b'], { reservedFor: 'm_ana' }),
+  ];
+  const together = [
+    pending('l_1', 3, ['a'], { reservedFor: 'm_ana', expiresAt: at(200) }),
+    pending('l_2', 4, ['a', 'b'], { reservedFor: 'm_ana' }),
+  ];
+  for (const leases of [held, together]) {
+    const { changed, ended } = value(acceptLeases(table(leases), ANA, ['l_1', 'l_2']));
+    assert.deepEqual(ended, ['l_1']);
+    assert.deepEqual(
+      changed.map((lease) => [lease.id, lease.expiresAt]),
+      [['l_2', at(200)]],
+    );
+  }
+});
+
+test('no glob moves when a person accepts', () => {
+  const leases = [
+    pending('l_1', 3, ['a', 'x'], { reservedFor: 'm_ana' }),
+    pending('l_2', 4, ['a', 'b'], { reservedFor: 'm_ana' }),
+  ];
+  assert.deepEqual(placed(value(acceptLeases(table(leases), ANA_PERSON, ['l_1', 'l_2']))), {
+    changed: [
+      ['l_1', LAST + 1, ['a', 'x']],
+      ['l_2', LAST + 2, ['a', 'b']],
+    ],
+    ended: [],
+    lastFence: LAST + 2,
+  });
 });
 
 // Writing.
@@ -933,6 +1120,7 @@ test('a write without a relevant proof needs a lease', () => {
       [proof('l_1', 7)],
       ['z.ts', 'b.ts', 'a.ts'],
     ],
+    ['paths that differ only in case', ['a.ts', 'A.ts', 'a.ts'], [], ['a.ts', 'A.ts']],
   ];
   for (const [name, paths, proofs, missing] of rows) {
     fails(checkWrite(table([mine]), SAM, paths, proofs), 'leaseRequired', { paths: missing }, name);
@@ -995,6 +1183,7 @@ test("a write inside or above another's lease conflicts", () => {
     ['src/api/v1', ['src/api/v1/**']],
     ['src/api/v1/x.css', ['src/api/v1/**', '**/*.css']],
     ['src/web/a.ts', ['SRC/web/*.ts']],
+    ['src/web', ['SRC/web/*.ts']],
     ['docs', ['docs/a.md']],
     ['docs/a.md', ['docs/a.md']],
   ];
@@ -1022,7 +1211,7 @@ test("a write inside or above another's lease conflicts", () => {
   });
 });
 
-test("another's lease stops a covered write too, and the lowest fence is reported", () => {
+test("another's live lease stops a covered write too, and the lowest fence is reported", () => {
   const leases = [
     live('l_mine', 1, ['src']),
     live('l_a', 9, ['src/a/**'], anas),
@@ -1036,6 +1225,59 @@ test("another's lease stops a covered write too, and the lowest fence is reporte
       expiresAt: at(9),
     });
   }
+});
+
+test('a pending lease of another member stops a covered write only if it is newer', () => {
+  const mine = live('l_1', 5, ['src/a.ts']);
+  const write = (fence: number, proofs: LeaseProof[]) =>
+    checkWrite(table([anasPending(fence), mine]), SAM, ['src/a.ts'], proofs);
+  assert.deepEqual(value(write(4, [proof('l_1', 5)])), [{ id: 'l_1', expiresAt: at(20) }]);
+  fails(write(6, [proof('l_1', 5)]), 'leaseConflict', ANAS_PENDING);
+  // Without a lease that covers the path, an older one stops the write as well.
+  fails(write(4, []), 'leaseConflict', ANAS_PENDING);
+});
+
+test("a covered write to a folder conflicts with any lease of another's below it", () => {
+  for (const fence of [4, 6]) {
+    for (const over of [anas, claimedByAna]) {
+      const below = live('l_ana', fence, ['src/api/*.ts'], {
+        ...over,
+        state: over === anas ? 'live' : 'pending',
+      });
+      const leases = [live('l_1', 5, ['src', 'src/api']), below];
+      for (const path of ['src', 'src/api']) {
+        fails(checkWrite(table(leases), SAM, [path], [proof('l_1', 5)]), 'leaseConflict', {
+          globs: ['src/api/*.ts'],
+          holderName: 'ana',
+          holderClient: over === anas ? 'codex' : null,
+          expiresAt: at(20),
+        });
+      }
+    }
+  }
+});
+
+test('of several leases that cover a path, the one with the highest fence counts', () => {
+  const [wide, narrow] = [live('l_1', 3, ['src/**']), live('l_2', 8, ['src/a.ts'])];
+  const [low, high] = [proof('l_1', 3), proof('l_2', 8)];
+  const between = pending('l_ana', 5, ['src/a.ts'], claimedByAna);
+  const write = (leases: Lease[], ...proofs: LeaseProof[]) =>
+    checkWrite(table(leases), SAM, ['src/a.ts'], proofs);
+  const used = (id: Id) => [{ id, expiresAt: at(20) }];
+
+  assert.deepEqual(value(write([wide, narrow], low, high)), used('l_2'));
+  assert.deepEqual(value(write([narrow, wide], high, low)), used('l_2'));
+  // Only a lease with a good proof counts.
+  assert.deepEqual(value(write([wide, narrow], low)), used('l_1'));
+  assert.deepEqual(value(write([wide, narrow], low, proof('l_2', 9))), used('l_1'));
+
+  assert.deepEqual(value(write([wide, narrow, between], low, high)), used('l_2'));
+  fails(write([wide, narrow, between], low), 'leaseConflict', {
+    globs: ['src/a.ts'],
+    holderName: 'ana',
+    holderClient: null,
+    expiresAt: at(20),
+  });
 });
 
 test('for one path, a stale fence comes before a conflict', () => {
@@ -1098,6 +1340,45 @@ test('a lease that moved to another session takes the right to write with it', (
     presented: 3,
   });
   value(checkWrite(after, ANA, ['a'], [proof('l_1', LAST + 1)]));
+});
+
+test('what a session claims inside its own pending lease can be handed on and used', () => {
+  const step = (from: LeaseTable, result: Result<LeaseChange, Failure>) =>
+    apply(from, value(result));
+  let room = table([]);
+  room = step(room, claimLease(room, SAM_PERSON, claim(['src/**'], { leaseId: 'l_wide' })));
+  room = step(room, claimLease(room, SAM, claim(['src/a.ts'], { leaseId: 'l_file' })));
+  room = step(room, handOffLeases(room, SAM, ['l_file'], 'm_ana'));
+
+  // While it waits for ana, sam can neither take his wide claim over nor start a new one there.
+  const waiting = { globs: ['src/a.ts'], holderName: 'ana', holderClient: null, expiresAt: at(30) };
+  for (const globs of [['src/**'], ['src/a.ts']]) {
+    fails(claimLease(room, SAM, claim(globs)), 'leaseConflict', waiting);
+  }
+  assert.equal(value(claimLease(room, ANA, claim(['src/a.ts']))).outcome, 'taken-over');
+
+  room = step(room, acceptLeases(room, ANA, ['l_file']));
+  const file = room.leases.find((lease) => lease.id === 'l_file') ?? assert.fail('no lease');
+  assert.deepEqual([file.state, file.holder, file.fence], ['live', ANA.principal, LAST + 3]);
+  const anasProof = [proof('l_file', LAST + 3)];
+  assert.deepEqual(value(checkWrite(room, ANA, ['src/a.ts'], anasProof)), [
+    { id: 'l_file', expiresAt: at(60) },
+  ]);
+  assert.equal(value(claimLease(room, ANA, claim(['src/a.ts']))).outcome, 'renewed');
+
+  const held = { ...waiting, holderClient: 'codex', expiresAt: at(60) } as const;
+  for (const globs of [['src/**'], ['src/a.ts']]) {
+    fails(claimLease(room, SAM, claim(globs)), 'leaseConflict', held);
+  }
+  fails(checkWrite(room, SAM, ['src/a.ts'], []), 'leaseConflict', held);
+  fails(checkWrite(room, SAM, ['src/a.ts'], [proof('l_file', LAST + 2)]), 'staleFence', {
+    leaseId: 'l_file',
+    presented: LAST + 2,
+  });
+
+  // Once ana is done, sam's wide claim is his to use again.
+  room = step(room, releaseLease(room, 'm_ana', 'l_file'));
+  assert.equal(value(claimLease(room, SAM, claim(['src/**']))).outcome, 'taken-over');
 });
 
 // Tasks.
@@ -1389,6 +1670,9 @@ test('over a long sequence, no two holders can write to one path and no old proo
       let highest = state.lastFence;
       for (const lease of change.changed) {
         const old = state.leases.find(({ id }) => id === lease.id);
+        if (old !== undefined && old.expiresAt > state.now && ['claim', 'accept'].includes(name)) {
+          assert.ok(lease.expiresAt >= old.expiresAt, `step ${step}: ${lease.id} was cut short`);
+        }
         const newHolder =
           lease.state === 'live' && (old?.state !== 'live' || old.holder !== lease.holder);
         if (old?.fence === lease.fence) {
@@ -1432,8 +1716,18 @@ test('over a long sequence, no two holders can write to one path and no old proo
       current.set(`${lease.id} ${lease.fence}`, grant);
       for (const path of grant.paths) {
         const written = checkWrite(state, holder, [path], [grant.proof]);
-        // Something kept for another member may still be in the way, but the proof is good.
-        assert.ok(written.ok || written.code === 'leaseConflict', `step ${step}: ${lease.id}`);
+        // Only something newer that is kept for another member may be in the way.
+        const blocked = state.leases.some(
+          (other) =>
+            other.state === 'pending' &&
+            other.expiresAt > state.now &&
+            other.reservedFor !== lease.memberId &&
+            other.fence > lease.fence &&
+            other.globs.some((glob) => globMatches(glob, path)),
+        );
+        count(blocked ? 'write: blocked' : 'write: allowed');
+        assert.equal(written.ok, !blocked, `step ${step}: ${lease.id} ${path}`);
+        if (!written.ok) assert.equal(written.code, 'leaseConflict', `step ${step}: ${lease.id}`);
       }
     }
     for (const grant of retired.slice(-15)) mustFail(grant);
@@ -1454,8 +1748,10 @@ test('over a long sequence, no two holders can write to one path and no old proo
     'hand off: notFound',
     'accept: changed',
     'accept: nothing',
+    'write: allowed',
   ]) {
     assert.ok((seen.get(what) ?? 0) >= 10, `${what}: ${seen.get(what) ?? 0} times`);
   }
   assert.ok(retired.length >= 100);
+  assert.ok((seen.get('write: blocked') ?? 0) >= 1, 'no write was blocked by a newer lease');
 });

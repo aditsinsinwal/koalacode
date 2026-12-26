@@ -245,6 +245,12 @@ test('isAbove', () => {
     ['src/api', 'src/api/v1/**', true],
     ['SRC', 'src/Api/**', true],
     [E_DECOMPOSED, `${E_CAPITAL}/api/**`, true],
+    // The folder right above a part with a star.
+    ['src/api', 'src/api/*.ts', true],
+    ['src/api', 'src/api/**', true],
+    ['SRC/api', 'src/API/*/a.ts', true],
+    ['src', 'src/*', true],
+    ['src', 'src/**/a.ts', true],
     // The same path is not above itself.
     ['src', 'src', false],
     ['src/a.ts', 'src/a.ts', false],
@@ -256,6 +262,9 @@ test('isAbove', () => {
     ['src/ap', 'src/api/v1/**', false],
     // Nothing is known from the first part with a star on.
     ['docs', '**/*.md', false],
+    ['docs', '**', false],
+    ['docs', '*', false],
+    ['src/api/v1', 'src/api/*.ts', false],
     ['src', '*/api/a.ts', false],
     ['src', 's*/api/a.ts', false],
     ['src/api', 'src/*/a.ts', false],
