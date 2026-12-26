@@ -41,6 +41,16 @@ block someone for no reason.
     person hands off, that goes for all their sessions. While the sender still
     held `src/**`, the recipient could never accept `src/api/**`. The sender can claim the rest again.
 
+## Known limits
+
+- **A pending lease can still block for up to 30 minutes.** It takes two sessions of one member with
+  overlapping leases, of which only the older is handed off. Everyone gets a clear refusal, and it ends when
+  the pending lease does.
+- **The server must not let time go back** (for the store in M3). A lease that expired would count again. The
+  store ends expired leases in the same transaction as the next change.
+- **Very long globs full of `*` are slow to compare**, about 20 ms for each pair of 1,024 characters. The limits on
+  a claim have to become tighter before the server accepts one. This is a follow-up to KC-101.
+
 ## Considered
 
 - Exact, case-sensitive paths: two agents on macOS could edit one file through two spellings.
