@@ -457,6 +457,8 @@ More rules:
 - Asking again with the same `callId` is decided afresh but counted once. A client may have to ask
   twice for one call.
 - An approval is used up by the first call it allows. The same `callId` may use it again.
+- A call that is destructive and touches a protected path needs an approval for each. Both are used up
+  when it is allowed, and `approvalId` names the destructive one.
 - A denied call still counts toward the cap.
 
 Request:
@@ -808,7 +810,9 @@ Response:
 Approves or denies. The policy says which roles may.
 
 - Nobody decides their own request: `roleDenied` with `reason: "own-request"`. The exception is a
-  room with exactly one person who has a role. That is recorded as `soleHumanSelfApproval`.
+  room with exactly one active member. They may decide whatever the policy says, and an approval is
+  recorded as `soleHumanSelfApproval`.
+- Inside an agent, `/koala approve` sends the person to the dashboard or to their own terminal.
 - The first decision wins.
 
 Errors: `notFound`, `alreadyDecided`.
