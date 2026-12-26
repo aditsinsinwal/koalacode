@@ -6,9 +6,11 @@
  */
 export * from './api.ts';
 export * from './approvals.ts';
+export * from './arbiter.ts';
 export * from './brief.ts';
 export * from './errors.ts';
 export * from './events.ts';
+export * from './glob.ts';
 export * from './ids.ts';
 export * from './leases.ts';
 export * from './memory.ts';
