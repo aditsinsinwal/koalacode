@@ -199,3 +199,37 @@ test('a field added by a later version is part of the hash', () => {
   const { added: _added, ...without } = later as RoomEvent & { added: string };
   assert.deepEqual(verifyChain([without], null), broken(0, 'e_1', 'hash'));
 });
+
+test('something that is not a list of events is a broken chain, and is not thrown', () => {
+  const fail = (): never => {
+    throw new Error('unreadable');
+  };
+  const revoked = Proxy.revocable([], {});
+  revoked.revoke();
+  const rows: [string, unknown][] = [
+    ['null', null],
+    ['undefined', undefined],
+    ['an object', {}],
+    ['an object like a list', { length: 0 }],
+    ['an object with entries', { length: 0, entries: () => [] }],
+    ['a set', new Set()],
+    ['a map', new Map()],
+    ['a string', 'text'],
+    ['an empty string', ''],
+    ['a number', 5],
+    ['a function', () => []],
+    ['one event', chain(1)[0]],
+    ['a proxy that throws', new Proxy([], { get: fail })],
+    ['an object proxy that throws', new Proxy({}, { get: fail, getPrototypeOf: fail })],
+    ['a revoked proxy', revoked.proxy],
+  ];
+  for (const [label, events] of rows) {
+    for (const start of [null, VECTORS[0]]) {
+      assert.deepEqual(
+        verifyChain(events as RoomEvent[], start),
+        { ok: false, code: 'chainBroken', index: 0, eventId: null, problem: 'hash' },
+        label,
+      );
+    }
+  }
+});
