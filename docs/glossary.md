@@ -33,10 +33,11 @@ only.
 - **Lease:** a temporary hold on some files, so that two agents don't edit them at once. You need one
   to edit. It lasts 60 minutes unless you ask otherwise, and at most 8 hours.
 - **Claim:** to take a lease. Releasing gives it back.
-- **Pending lease:** a lease kept for one member while work changes hands. Nobody can edit those
-  files until that member takes it over or it expires.
-- **Fence:** a number that goes up each time a lease is granted. An edit that shows an old number is
-  refused, so an agent that lost its lease can't carry on writing.
+- **Pending lease:** a lease kept for one member while work changes hands. The server refuses
+  other members' edits to those files until that member takes it over or it expires.
+- **Fence:** a number that goes up each time a lease is granted. When a hook asks about an
+  edit that shows an old number, the server refuses it. Some shell commands, a switched-off hook or
+  the `open` failMode can get past this: see [what it cannot do](how-it-works.md#what-it-cannot-do).
 - **Path pattern (glob):** a way to name many files, such as `src/api/**` for everything under
   `src/api`.
 - **Protected paths:** files the owner has marked as needing care, such as CI settings.

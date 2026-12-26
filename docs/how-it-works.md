@@ -37,12 +37,16 @@ makes, forwards or schedules a model request, and never reads or stores your Cla
 login. Room notes shown to your agent become part of its context, so your model provider receives
 them with your requests.
 
-## What stays on your machine
+## What koalacode never sends to the room server
 
 - Your Claude or ChatGPT login.
 - The text of your prompts.
-- The commands your agent runs, what goes into its tools and what comes out.
+- The text of the commands your agent runs, what goes into its tools and what comes out. File paths,
+  what you write with the room tools, and a keyed fingerprint (hash) of each tool call are sent.
 - The contents of your files.
+
+Your own `claude` or `codex` still sends your prompts, and what your agent reads, to your model
+provider, as it does without koalacode.
 
 ## What goes to the room server
 
