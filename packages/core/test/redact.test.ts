@@ -312,6 +312,12 @@ test('a credential after an escaped line break or tab is removed', () => {
   }
 });
 
+test('a JSON Web Token after an escaped line break is removed', () => {
+  for (const space of ['\\n', '\\r\\n', '\\t']) {
+    assert.equal(redact(`a${space}${jwt} b`), `a${space}${MARK} b`);
+  }
+});
+
 test('a text too large for the patterns is removed whole instead of throwing', () => {
   const huge = `password="${'\\a'.repeat(8_000_000)}`;
   assert.ok(redact(huge).length < 100);
@@ -331,6 +337,9 @@ test('a longer rule does not take the name that another rule needs', () => {
       [`--${name} : ${secret}`, `--${name} : ${MARK}`],
       [`--${name} = "${secret}"`, `--${name} = "${MARK}"`],
     ]);
+    // A token runs into a name, whose value holds the name that counts.
+    const inner = `xoxb-${mixed(12)}token: a1b2c3--${name} : ${secret}`;
+    assert.ok(!redact(inner).includes(secret), name);
     // A token of a newer kind runs into the name.
     assert.ok(!redact(`glpat-${mixed(20)}${name}=${secret}`).includes(secret), name);
     // The name ends one line, and the secret starts the next.
