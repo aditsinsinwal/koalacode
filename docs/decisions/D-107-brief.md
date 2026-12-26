@@ -22,7 +22,8 @@ asked which nudges a delta shows, and what marks them read.
    each item has a length limit.
 5. **A decision that a newer one replaces is left out.**
 6. **A delta shows the present state of what changed**, once per item, and leaves out changes the reading session
-   made itself. Renewed leases are not news.
+   made itself. What its sub-agents did is shown, because the main session may not know. Renewed leases are
+   not news.
 7. **The text holds no current time.** The same room state always gives the same text, which keeps the start
    of a session's context stable.
 

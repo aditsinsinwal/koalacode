@@ -23,7 +23,7 @@ export interface BriefSection {
   /** The rendered section, already cleaned and wrapped as data. */
   text: string;
   shown: number;
-  /** Left out to stay under the budget. */
+  /** Left out to stay under the budget, or older than the last few that a section shows. */
   omitted: number;
   /** How to see what was left out. `null` when nothing was. */
   fetch: string | null;
