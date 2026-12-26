@@ -1,0 +1,41 @@
+# D-104: How contested claims are decided
+
+- **Status:** Decided, 2026-12-26, by the Room lead (KC-103).
+
+## Context
+
+The contract says that overlapping leases conflict, that a claim is all or nothing, and that a stale
+fence is refused. It leaves some cases open. Each one could let two agents edit the same file, or
+block someone for no reason.
+
+## Decision
+
+1. **Paths that differ only in case or in Unicode form are the same path.** macOS and Windows usually
+   store them as one file. On Linux this can refuse two claims that would not have clashed. That is the
+   safer mistake.
+2. **`src/**` also covers `src` itself**, so deleting the whole folder needs the same lease as editing in
+   it.
+3. **A write to a folder conflicts with a lease below it.** The server can't tell a folder from a file, so
+   it compares the path with the leading parts of each glob that have no `*`. Writing `src` conflicts
+   with someone's `src/api/**`, but not with their `**/*.md`. `koala audit` finds what this misses.
+4. **A claim never shortens what you hold.** Renewing keeps the later of the two end times.
+5. **Claiming only some globs of a lease you hold moves those globs to the new lease.** The old lease
+   keeps the rest and its fence, and ends when nothing is left. So each glob is in one live lease, as
+   brief §5 requires.
+6. **A lease that is pending for you never blocks you.** Claiming exactly its globs takes it over. It
+   blocks everyone else.
+7. **A claim from the CLI stays pending for 30 minutes**, or for as many minutes as the person asks for.
+8. **A stale fence matters only when nothing else covers the path.** A leftover proof does not block a
+   write that a current lease allows. When the server no longer knows the lease, it counts as stale for
+   every path that is not covered.
+9. **When several leases conflict, the one with the lowest fence is reported**, so the answer is always the
+   same.
+10. **The current time and new ids are arguments.** Core has no clock and no randomness. A time that is not
+    valid is refused.
+
+## Considered
+
+- Exact, case-sensitive paths: two agents on macOS could edit one file through two spellings.
+- Treating every written path as a folder: `**/*.md` would then conflict with every write.
+- Refusing a claim that partly overlaps your own lease: an agent would have to release files first, and
+  someone else could take them in between.
