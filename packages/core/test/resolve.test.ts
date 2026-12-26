@@ -133,6 +133,7 @@ for (const [name, who, subagents, reason] of [
   ['a cycle as long as the limit', claim('s_1', 'c_1'), chain(8, 'c_1'), 'cycle'],
   ['a cycle longer than the limit', claim('s_1', 'c_1'), chain(9, 'c_1'), 'too-deep'],
   ['a chain one over the limit', claim('s_1', 'c_1'), chain(9), 'too-deep'],
+  ['an unknown parent past the limit', claim('s_1', 'c_1'), chain(8, 'sa_none'), 'too-deep'],
   ['a very long chain', claim('s_1', 'c_1'), chain(20_000), 'too-deep'],
 ] as const) {
   test(`refuses ${name}: ${reason}`, () => {
