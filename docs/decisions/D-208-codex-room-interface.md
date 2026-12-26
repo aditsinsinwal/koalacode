@@ -1,8 +1,8 @@
 # D-208 — Codex room interface
 
-**Status** Decided for v1
+**Status** Proposed
 
-**Decided by** Project owner, 2026-12-26 (KC-204)
+**Proposed by** Clients lane (KC-204). The owner has not approved it.
 
 ## Context
 
@@ -14,6 +14,6 @@ See [Codex platform notes](../platform/codex.md) for sources and [API v1](../api
 
 Ship CLI and MCP access now or wait for native extensions.
 
-## Decision
+## Proposed decision
 
-Use the Koala CLI and MCP tools for v1. Show room state with `koala status`. Defer custom `/koala` commands and a live room footer until Codex documents those interfaces.
+Use the Koala CLI and MCP tools for v1. The member shows room state with `koala status` in their own terminal. The agent uses the MCP tools, and an agent-run `koala` command refuses. The MCP server refuses `post_handoff` under Codex, so an agent-drafted handoff has no path in v1. Defer custom `/koala` commands and a live room footer until Codex documents those interfaces.

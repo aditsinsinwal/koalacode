@@ -1,19 +1,19 @@
 # D-206 — Codex permission requests
 
-**Status** Decided for v1
+**Status** Proposed
 
-**Decided by** Project owner, 2026-12-26 (KC-204)
+**Proposed by** Clients lane (KC-204). The owner has not approved it.
 
 ## Context
 
-`PermissionRequest` lacks a documented tool call ID. Concurrent requests can look identical.
+`PermissionRequest` has no tool call id, so no request can be paired with its `PreToolUse` call by any documented means.
 
 See [Codex platform notes](../platform/codex.md) for sources and [API v1](../api-v1.md) for the room contract.
 
 ## Options
 
-Require reliable pairing or guess by arrival order.
+Deny every unpaired request (which denies them all), guess the pairing by arrival order, or let the native prompt run.
 
-## Decision
+## Proposed decision
 
-Gate at `PreToolUse`. At `PermissionRequest`, deny ambiguous matches. For a verified match, recheck `/v1/decide` with the original `callId`. Deny room refusals and leave native Codex approval intact on room allow.
+Gate at `PreToolUse`. At `PermissionRequest`, abstain so the native Codex prompt runs. Deny only when the room explicitly refuses, or when it is unreachable and `failMode` requires denial. Never deny just because the request cannot be paired, and never return `allow`.

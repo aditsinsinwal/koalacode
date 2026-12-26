@@ -1,19 +1,19 @@
 # D-205 — Codex sub-agent attribution
 
-**Status** Decided for v1
+**Status** Proposed
 
-**Decided by** Project owner, 2026-12-26 (KC-204)
+**Proposed by** Clients lane (KC-204). The owner has not approved it.
 
 ## Context
 
-Nested parent sessions may be hard to link to registered agents.
+Sub-agent hooks carry the parent session id and an `agent_id`. No SubagentStart field says whether a child is nested. `agent_id` is optional on PreToolUse.
 
 See [Codex platform notes](../platform/codex.md) for sources and [API v1](../api-v1.md) for the room contract.
 
 ## Options
 
-Require a verified chain or infer parentage from timing.
+Register every sub-agent under the hook's session with a null parent, or infer nesting from timing.
 
-## Decision
+## Proposed decision
 
-Keep a local child-to-parent map. Require a verified chain to the registered root. Apply the root member’s role and session leases. Deny gated actions with `principalUnresolved` if the chain breaks.
+Register each sub-agent with `parentSubagentId: null`, which the contract defines as started by the session or unknown, and never infer nesting. The session's role and leases apply. If a call names an `agent_id` that cannot be registered, deny gated actions with `principalUnresolved`.
