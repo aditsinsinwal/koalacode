@@ -5,7 +5,7 @@
  * Reads: only what it makes.
  */
 import assert from 'node:assert/strict';
-import { mkdirSync, symlinkSync } from 'node:fs';
+import { existsSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { setup } from './support.ts';
@@ -32,6 +32,17 @@ test('destructive commands are recognised', async (t) => {
     ['git rebase main', 'history-rewrite'],
     ['git commit --amend', 'history-rewrite'],
     ['git branch -D old', 'history-rewrite'],
+    ['git branch -fD old', 'history-rewrite'],
+    ['git -C "my dir" push --force', 'force-push'],
+    ["git -C 'my dir' reset --hard", 'history-rewrite'],
+    ['git -C my\\ dir rebase main', 'history-rewrite'],
+    ['git -c user.name="A B" push -f', 'force-push'],
+    ['git --git-dir="my dir/.git" reset --hard', 'history-rewrite'],
+    ['echo "$(git -C "my dir" push --force)"', 'force-push'],
+    ['bash -c "git -C \'my dir\' push --force"', 'force-push'],
+    ['echo ) ; git -C "my dir" rebase main', 'history-rewrite'],
+    ['git -C "my dir" push --force', 'force-push', 'PowerShell'],
+    ['git -C "my dir" push origin main', null],
     ['Remove-Item -Recurse -Force build', 'recursive-delete', 'PowerShell'],
     ['del a.txt', 'delete-files', 'PowerShell'],
     ['rm -rf build', 'recursive-delete', 'Monitor'],
@@ -65,6 +76,19 @@ test('a command names paths only when it is one plain rm', async (t) => {
       command,
     );
   }
+});
+
+test('rm names a file as the disk spells it', async (t) => {
+  const s = await setup(t);
+  writeFileSync(join(s.repo, 'package-lock.json'), '{}');
+  writeFileSync(join(s.repo, 'src', 'a.ts'), '');
+  // On a case-sensitive disk the other spelling is another file, and is reported as written.
+  const folds = existsSync(join(s.repo, 'PACKAGE-LOCK.JSON'));
+  await s.run('PreToolUse/bash', { tool_input: { command: 'rm PACKAGE-LOCK.JSON SRC/A.TS' } });
+  assert.deepEqual(
+    s.bodies('POST /v1/decide')[0].paths,
+    folds ? ['package-lock.json', 'src/a.ts'] : ['PACKAGE-LOCK.JSON', 'SRC/A.TS'],
+  );
 });
 
 test('links and .. cannot move a path into or out of the repository', async (t) => {

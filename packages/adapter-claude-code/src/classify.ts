@@ -76,7 +76,7 @@ function git(args: readonly string[]): { found?: DestructiveOperation; quiet: bo
     case 'grep':
       return { quiet: true };
     case 'branch':
-      return has(rest, /^(-D|-M|-f|--force)$/) ? rewrite : { quiet: false };
+      return has(rest, /^(-[A-Za-z]*[DMf][A-Za-z]*|--force)$/) ? rewrite : { quiet: false };
     case 'update-ref':
     case 'reflog':
       return has(rest, /^(-d|delete|expire)$/) ? rewrite : { quiet: false };
@@ -96,13 +96,85 @@ function git(args: readonly string[]): { found?: DestructiveOperation; quiet: bo
   }
 }
 
+/** Programs whose quoted argument is itself a command line. */
+const RUNNERS = ['bash', 'sh', 'zsh', 'dash', 'ksh', 'eval', 'ssh', 'su', 'pwsh', 'powershell'];
+
+/**
+ * The commands in a line, each as its words, the way a shell reads quotes and escapes. A quoted
+ * argument stays one word, and `$(…)` is read as a command even inside double quotes.
+ */
+function quoted(text: string, powershell: boolean): string[][] {
+  const escaper = powershell ? '`' : '\\';
+  const commands: string[][] = [];
+  /** Reads from `at` up to `close`, and returns where it stopped. */
+  const scan = (at: number, close: string): number => {
+    let words: string[] = [];
+    let word: string | undefined;
+    const add = (part: string) => {
+      word = (word ?? '') + part;
+    };
+    const endWord = () => {
+      if (word !== undefined) words.push(word);
+      word = undefined;
+    };
+    const endCommand = () => {
+      endWord();
+      if (words.length > 0) commands.push(words);
+      words = [];
+    };
+    let i = at;
+    for (; i < text.length && text[i] !== close; i += 1) {
+      const c = text[i] as string;
+      if (c === escaper) {
+        i += 1;
+        if (text[i] === '\r') i += 1;
+        if (text[i] !== '\n') add(text[i] ?? '');
+      } else if (c === "'") {
+        const end = text.indexOf("'", i + 1);
+        add(text.slice(i + 1, end < 0 ? text.length : end));
+        i = end < 0 ? text.length : end;
+      } else if (c === '"') {
+        add('');
+        for (i += 1; i < text.length && text[i] !== '"'; i += 1) {
+          if (text[i] === escaper && /["\\$`\n]/.test(text[i + 1] ?? '')) {
+            i += 1;
+            if (text[i] !== '\n') add(text[i] as string);
+          } else if (text.startsWith('$(', i)) {
+            i = scan(i + 2, ')');
+          } else if (text[i] === '`' && !powershell) {
+            i = scan(i + 1, '`');
+          } else add(text[i] as string);
+        }
+      } else if (c === '(') {
+        endCommand();
+        i = scan(i + 1, ')');
+      } else if (/[;&|\n){}<>`]/.test(c)) endCommand();
+      else if (/\s/.test(c)) endWord();
+      else add(c);
+    }
+    endCommand();
+    return i;
+  };
+  // A stray `)` ends one pass early, so carry on after it.
+  for (let at = 0; at < text.length; at = scan(at, ')') + 1);
+  return commands;
+}
+
+/** The same line with quotes and escapes dropped, so `bash -c "rm -rf x"` and `r''m` are seen. */
+function unquoted(text: string, powershell: boolean): string[][] {
+  return text
+    .replace(/\\\r?\n/g, ' ')
+    .replace(powershell ? /["'`]/g : /["'\\]/g, '')
+    .split(/[;&|\n(){}<>`]+/)
+    .map((segment) => segment.split(/\s+/).filter((word) => word !== ''));
+}
+
 export function destructiveIn(command: string, powershell: boolean): DestructiveOperation | null {
-  // Quotes and escapes are dropped, so `bash -c "rm -rf x"` and `r''m` are still seen.
-  const text = command.replace(/\\\r?\n/g, ' ').replace(powershell ? /["'`]/g : /["'\\]/g, '');
   const deletes = powershell ? POWERSHELL_DELETE : POSIX_DELETE;
   const found = new Set<DestructiveOperation>();
-  for (const segment of text.split(/[;&|\n(){}<>`]+/)) {
-    const words = segment.split(/\s+/).filter((word) => word !== '');
+  const inspect = (words: readonly string[]) => {
+    // Once is enough: a later runner in the same command has the same arguments after it.
+    let ran = false;
     for (const [index, word] of words.entries()) {
       const name = word.slice(word.lastIndexOf('/') + 1).toLowerCase();
       const args = words.slice(index + 1);
@@ -117,9 +189,16 @@ export function destructiveIn(command: string, powershell: boolean): Destructive
         found.add('recursive-delete');
       } else if (name === 'rsync' && has(args, /^--delete/)) {
         found.add('delete-files');
+      } else if (!ran && RUNNERS.includes(name)) {
+        ran = true;
+        for (const line of args.filter((arg) => /\s/.test(arg))) {
+          quoted(line, powershell).forEach(inspect);
+        }
       }
     }
-  }
+  };
+  // Both readings, because each sees what the other misses. Erring towards asking.
+  [...quoted(command, powershell), ...unquoted(command, powershell)].forEach(inspect);
   return SEVERITY.find((operation) => found.has(operation)) ?? null;
 }
 

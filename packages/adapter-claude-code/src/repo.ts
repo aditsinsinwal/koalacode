@@ -4,9 +4,29 @@
  * Purity: I/O. Reads the file system and changes nothing.
  * Reads: links and folder names along a path, and the repository's `.git` entry and `HEAD`.
  */
-import { existsSync, lstatSync, readFileSync, readlinkSync, realpathSync } from 'node:fs';
+import {
+  existsSync,
+  lstatSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  realpathSync,
+  type Stats,
+} from 'node:fs';
 import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path';
 import type { Place } from './classify.ts';
+
+/** The name as the disk has it. A case-insensitive disk also answers to other spellings. */
+function diskName(folder: string, name: string, stat: Stats): string {
+  const names = readdirSync(folder);
+  if (names.includes(name)) return name;
+  const fold = (text: string) => text.normalize().toLowerCase();
+  const same = (other: string) => {
+    const found = lstatSync(join(folder, other));
+    return found.ino === stat.ino && found.dev === stat.dev;
+  };
+  return names.find((other) => fold(other) === fold(name)) ?? names.find(same) ?? name;
+}
 
 /**
  * Walks an absolute path the way the system does: `..` applies after links are followed.
@@ -26,7 +46,7 @@ function real(path: string, followLast: boolean, depth = 0): string {
     const stat = lstatSync(next, { throwIfNoEntry: false });
     const last = index === parts.length - 1;
     if (!stat || (last && !followLast)) {
-      at = next;
+      at = stat ? join(at, diskName(at, part, stat)) : next;
       continue;
     }
     try {

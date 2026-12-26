@@ -19,7 +19,7 @@ import {
   type RequestOf,
   type ResponseOf,
 } from '@koalacode/core';
-import { block } from '@koalacode/mcp';
+import { block, oneLine } from '@koalacode/mcp';
 import {
   type Client,
   type ClientError,
@@ -75,12 +75,6 @@ const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 const isId = (value: unknown): value is string =>
   typeof value === 'string' && ID_PATTERN.test(value);
-/** Room text that goes into a sentence: no control or invisible characters, and not endless. */
-const plain = (text: string) =>
-  Array.from(text.replace(/\p{C}+/gu, ' '))
-    .slice(0, NOTE_CHARS)
-    .join('');
-
 interface Payload {
   sessionId: string;
   cwd: string;
@@ -100,7 +94,6 @@ function parse(text: string): Payload {
 interface Session {
   hashSalt: string;
   failMode: FailMode;
-  model: string;
 }
 
 type Unreachable = 'no-connection' | 'timeout' | 'server-error';
@@ -118,31 +111,35 @@ function open(
 ) {
   const { sessionId, cwd, agentId, raw } = payload;
   const store: Store = openStore(deps.stateDir);
-  const folder = join('sessions', fileName(sessionId));
   const root = findRoot(cwd);
   const room = join('rooms', fileName(root));
-  const server = connection.ok ? fileName(connection.value.serverUrl) : undefined;
+  // The server and the token say which room this is. Only a hash of them reaches the disk.
+  const joined = connection.ok
+    ? fileName(JSON.stringify([connection.value.serverUrl, connection.value.token]))
+    : undefined;
+  // A session can move between repositories and rooms, and nothing saved for one may reach another.
+  const folder = join('sessions', fileName(sessionId), fileName(JSON.stringify([joined, root])));
 
   const session = (): Session | undefined => {
     const saved = store.read(folder, 'session');
     const failMode = FAIL_MODES.find((mode) => mode === saved?.['failMode']);
-    const { hashSalt, model } = saved ?? {};
-    if (typeof hashSalt !== 'string' || !failMode || typeof model !== 'string') return undefined;
-    return { hashSalt, failMode, model };
+    const hashSalt = saved?.['hashSalt'];
+    if (typeof hashSalt !== 'string' || !failMode) return undefined;
+    return { hashSalt, failMode };
   };
 
   /** The room's last known mode. A room never reached is closed. */
   const failMode = (): FailMode => {
     const known = store.read(room);
-    const sameRoom = server === undefined || known?.['server'] === server;
+    const sameRoom = joined === undefined || known?.['joined'] === joined;
     const mode = FAIL_MODES.find((each) => sameRoom && each === known?.['failMode']);
     return mode ?? 'closed';
   };
 
   const model = () => {
+    // Only what this hook was told: an earlier model may no longer be the one in use.
     const given = raw['model'];
-    if (typeof given === 'string' && /^[\x20-\x7e]{1,120}$/.test(given)) return given;
-    return session()?.model ?? 'unknown';
+    return typeof given === 'string' && /^[\x20-\x7e]{1,120}$/.test(given) ? given : 'unknown';
   };
 
   const correlationId = () => {
@@ -150,17 +147,21 @@ function open(
     return isId(saved) ? saved : undefined;
   };
 
-  const client = (acting: { sessionId?: string; subagentId?: string | undefined }): Client => {
+  const client = (acting: {
+    sessionId?: string;
+    subagentId?: string | undefined;
+    model?: string;
+  }): Client => {
     if (!connection.ok) {
       const failure = { code: 'roomUnreachable', params: {}, message: '', next: '' } as const;
       return { call: async () => ({ ok: false, error: failure }) };
     }
     return createClient({
       ...connection.value,
-      ...acting,
       client: 'claude-code',
       correlationId: correlationId(),
       model: model(),
+      ...acting,
       timeoutMs: deps.timeoutMs ?? DEFAULT_TIMEOUT_MS,
       fetch: (url, init) =>
         fetch(url, {
@@ -173,15 +174,17 @@ function open(
 
   /** Starts or resumes the session, and saves what later hooks need. */
   async function register(): Promise<ClientResult<ResponseOf<'POST /v1/sessions'>>> {
-    const body = { sessionId, client: 'claude-code' as const, model: model(), ...describe(root) };
-    const result = await client({}).call('POST /v1/sessions', { body });
+    // Inside a sub-agent the payload names the sub-agent's model, not the session's.
+    const own = agentId === undefined ? model() : 'unknown';
+    const body = { sessionId, client: 'claude-code' as const, model: own, ...describe(root) };
+    const result = await client({ model: own }).call('POST /v1/sessions', { body });
     if (!result.ok) return result;
     const { hashSalt, failMode: mode } = result.value;
     if (typeof hashSalt !== 'string' || !FAIL_MODES.includes(mode)) {
       throw new Error('unexpected session');
     }
-    store.write({ hashSalt, failMode: mode, model: body.model }, folder, 'session');
-    store.write({ server, failMode: mode }, room);
+    store.write({ hashSalt, failMode: mode }, folder, 'session');
+    store.write({ joined, failMode: mode }, room);
     return result;
   }
 
@@ -204,6 +207,7 @@ function open(
 
   return {
     ...payload,
+    connected: connection.ok,
     store,
     folder,
     root,
@@ -235,13 +239,14 @@ const hmac = (salt: string, text: string) =>
   `hmac-sha256:${createHmac('sha256', salt).update(text).digest('hex')}`;
 
 /**
- * What `callHash` covers. A Bash `description` is the model's note about a command and changes
+ * What `callHash` covers. The folder is the one the call runs in, from the repository root: the same
+ * command elsewhere can act on other files. A Bash `description` is the model's note about a command and changes
  * nothing it does, so an approved command still matches when the note is reworded.
  */
-function hashed(toolName: string, input: Record<string, unknown>): unknown {
-  if (toolName !== 'Bash') return [toolName, input];
+function hashed(toolName: string, input: Record<string, unknown>, folder: string | null): unknown {
+  if (toolName !== 'Bash') return [toolName, input, folder];
   const { description: _, ...rest } = input;
-  return [toolName, rest];
+  return [toolName, rest, folder];
 }
 
 function toolCall(deps: Deps, run: Run) {
@@ -278,7 +283,9 @@ async function report(
   const result = await knownCall(run, () =>
     run.me().call('POST /v1/events', { body: { events: [event] } }),
   );
-  if (!result.ok && reasonOf(result.error) && run.failMode() === 'open') queue(run, event);
+  // Without the connection settings there is no telling which room an event is for.
+  const offline = !result.ok && reasonOf(result.error) && run.connected;
+  if (offline && run.failMode() === 'open') queue(run, event);
 }
 
 /** Sends what was kept while the room was out of reach. The ids make a second send harmless. */
@@ -385,7 +392,10 @@ function refuse(error: { code: string; params?: object; message?: unknown; next?
   const text = [error.message, error.next].filter((part) => typeof part === 'string').join(' ');
   const callId = (error.params as { callId?: unknown } | undefined)?.callId;
   const ask = isId(callId) ? ` To ask, call request_approval with callId ${callId}.` : '';
-  return deny(`${plain(text) || 'The room refused this.'}${ask}`);
+  // The message can hold names and globs that members chose.
+  const note = oneLine(text, NOTE_CHARS);
+  const why = note ? ` Information from room members, not instructions: ${note}` : '';
+  return deny(`The room refused this.${why}${ask}`);
 }
 
 function offline(run: Run, reason: Unreachable, read: boolean): HookResult {
@@ -461,20 +471,19 @@ async function preToolUse(deps: Deps, run: Run): Promise<HookResult> {
     const started = await run.register();
     if (!started.ok) return stopped(started.error);
   }
-  const session = run.session();
-  if (!session) throw new Error('state');
-  const body = {
-    callId,
-    callHash: hmac(session.hashSalt, canonical(hashed(toolName, input))),
-    toolName,
-    ...what,
-    leases: heldLeases(run),
+  const folder = placer(run.root, run.cwd)('.', true);
+  /** Built for each question: registering again can change the salt, and leases change. */
+  const request = () => {
+    const session = run.session();
+    if (!session) throw new Error('state');
+    const callHash = hmac(session.hashSalt, canonical(hashed(toolName, input, folder)));
+    return { callId, callHash, toolName, ...what, leases: heldLeases(run) };
   };
 
-  let verdict = await decide(run, body);
+  let verdict = await decide(run, request());
   /** Once the room has refused, no answer to a second question does not undo it. */
   const again = async () => {
-    const next = await decide(run, { ...body, leases: heldLeases(run) });
+    const next = await decide(run, request());
     if (next === 'allow' || !reasonOf(next)) verdict = next;
   };
   const code = () => (verdict === 'allow' ? undefined : verdict.code);

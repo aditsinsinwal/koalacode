@@ -4,5 +4,5 @@
  * Purity: re-exports only.
  * Reads: nothing.
  */
-export { block } from './render.ts';
+export { block, oneLine } from './render.ts';
 export { type Connect, type ConnectionSettings, runServer, type ServerOptions } from './server.ts';
