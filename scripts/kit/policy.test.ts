@@ -1,5 +1,6 @@
-/** KC-001, KC-004. Tests for the policy scanners. Bad samples are assembled so this file stays clean. */
+/** KC-001, KC-004, KC-109. Tests for the policy scanners. Bad samples are assembled so this file stays clean. */
 import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { type Finding, scanCredentials, scanModelCalls, scanWorkflows } from './policy.ts';
 
@@ -211,5 +212,282 @@ for (const [name, from, to] of [
   test(`workflow rule: ${name}`, () => {
     assert.ok(workflow.includes(from));
     assert.equal(count(check(workflow.replace(from, to))), 1);
+  });
+}
+
+// KC-109. What the verification of KC-001 and KC-004 left open.
+
+test('a quoted --print with a value is found', () => {
+  const print = `${'-'}-print`;
+  for (const text of [
+    `spawn('claude', ['${print}=x'])`,
+    `spawn("claude", ["--model", "x", "${print}=hi there"])`,
+    `spawn('claude', ['${print}='])`,
+    `spawn('claude', [\`${print}=\${prompt}\`])`,
+    `spawn(\n  '/usr/local/bin/claude',\n  [\n    '${print}=x',\n  ],\n)`,
+  ]) {
+    assert.deepEqual(
+      scanModelCalls(file(text)).map((f) => f.message),
+      ['runs Claude Code unattended'],
+      text,
+    );
+  }
+  assert.deepEqual(scanModelCalls(file(`spawn('claude', ['${print}er'])`)), []);
+});
+
+test('a quoted e is found as the first argument after codex', () => {
+  const short = 'e';
+  for (const text of [
+    `spawn('codex', ['${short}', prompt])`,
+    `spawn("codex", ["${short}"])`,
+    `spawn('codex', ["${short}"])`,
+    `spawn('codex',['${short}'])`,
+    `spawn(\n  'codex',\n  [\n    '${short}',\n    prompt,\n  ],\n)`,
+    `spawn('/usr/local/bin/codex', ['${short}'])`,
+    `spawn('codex.cmd', ['${short}'])`,
+    `const run = ['codex', '${short}', prompt];`,
+  ]) {
+    assert.deepEqual(
+      scanModelCalls(file(text)).map((f) => f.message),
+      ['runs Codex unattended'],
+      text,
+    );
+  }
+});
+
+test('a quoted e further on is not a Codex run', () => {
+  const short = 'e';
+  for (const text of [
+    `const clients = ['claude', 'codex']; const key = '${short}';`,
+    `const clients = ['claude', 'codex']\nconst key = '${short}'`,
+    `['claude', 'codex'].map((c) => c + '${short}')`,
+    `['claude', 'codex', 'x'].map((c) => c + '${short}')`,
+    `['claude', 'codex', 'x', '${short}']`,
+    `if (client === 'codex' && key === '${short}') stop();`,
+  ]) {
+    assert.deepEqual(scanModelCalls(file(text)), [], text);
+  }
+});
+
+test('the long form is still found after other arguments', () => {
+  const run = 'exec';
+  for (const text of [
+    `spawn('codex', ['--full-auto', '-m', 'x', '${run}', prompt])`,
+    `{ command: 'codex', args: ['${run}'] }`,
+  ]) {
+    assert.equal(count(scanModelCalls(file(text))), 1, text);
+  }
+});
+
+for (const [name, text] of [
+  ['many programs', `'claude', 'codex', `.repeat(20_000)],
+  ['many unfinished values', `'claude', '${'-'}-print=x `.repeat(20_000)],
+  ['one unfinished value', `'claude', '${'-'}-print=${'x'.repeat(200_000)}`],
+  ['a long gap', `'codex'${', ['.repeat(100_000)}`],
+  ['many long gaps', `'codex'${' '.repeat(2_000)}`.repeat(200)],
+  ['many slashes', `'${'/'.repeat(200_000)}`],
+] as const) {
+  test(`scanning a long line for quoted runs stays fast: ${name}`, () => {
+    const started = performance.now();
+    scanModelCalls(file(text));
+    assert.ok(performance.now() - started < 2_000);
+  });
+}
+
+const sha = 'a'.repeat(40);
+const replaced = (from: string, to: string) => {
+  assert.ok(workflow.includes(from), from);
+  return workflow.replace(from, to);
+};
+const PERMISSIONS = '  contents: read\n';
+const JOB = workflow.slice(workflow.indexOf('  one:\n'));
+const STEP = `- uses: actions/checkout@${sha} # v7`;
+const TIMEOUT = '    timeout-minutes: 5\n';
+/** The sample's jobs, indented twice as far. */
+const wide = (text: string) => text.replace(/^ +/gm, (spaces) => spaces + spaces);
+
+const reported: Array<[name: string, message: RegExp, text: string]> = [
+  // Top-level permissions
+  ...(
+    [
+      ['a write after a blank line', '\n  issues: write\n'],
+      ['a write after a line of spaces', '  \n  issues: write\n'],
+      ['a write after a comment', '  # note\n  issues: write\n'],
+      ['a write after a comment at the margin', '# note\n  issues: write\n'],
+      ['a write after blank lines and comments', '\n  # note\n\n# note\n  issues: write\n'],
+      ['a quoted write after a blank line', '\n  "issues": write\n'],
+      ['another read after a blank line', '\n  issues: read\n'],
+      ['another key after a comment', '  # note\n  id-token: none\n'],
+    ] as const
+  ).map(([name, more]): [string, RegExp, string] => [
+    `permissions, ${name}`,
+    /permissions/,
+    replaced(PERMISSIONS, PERMISSIONS + more),
+  ]),
+  [
+    'permissions in flow style with a write',
+    /permissions/,
+    replaced(`permissions:\n${PERMISSIONS}`, 'permissions: { contents: read, issues: write }\n'),
+  ],
+  [
+    'permissions: write-all',
+    /permissions/,
+    replaced(`permissions:\n${PERMISSIONS}`, 'permissions: write-all\n'),
+  ],
+  // Jobs without a timeout
+  [
+    'no timeout, wide indentation',
+    /timeout-minutes/,
+    replaced(JOB, wide(JOB.replace(TIMEOUT, ''))),
+  ],
+  [
+    'no timeout, one space',
+    /timeout-minutes/,
+    replaced(JOB, JOB.replace(TIMEOUT, '').replace(/^ {2}/gm, ' ')),
+  ],
+  [
+    'no timeout, double-quoted id',
+    /timeout-minutes/,
+    replaced(JOB, JOB.replace(TIMEOUT, '').replace('one:', '"one":')),
+  ],
+  [
+    'no timeout, single-quoted id',
+    /timeout-minutes/,
+    replaced(JOB, JOB.replace(TIMEOUT, '').replace('one:', "'one':")),
+  ],
+  [
+    'no timeout in the second of two wide jobs',
+    /timeout-minutes/,
+    replaced(JOB, wide(JOB + JOB.replace('one:', 'two:').replace(TIMEOUT, ''))),
+  ],
+  [
+    'no timeout in a quoted job after a plain one',
+    /timeout-minutes/,
+    replaced(JOB, JOB + JOB.replace('one:', '"two":').replace(TIMEOUT, '')),
+  ],
+  [
+    'a timeout on a step only',
+    /timeout-minutes/,
+    replaced(TIMEOUT, '').replace(STEP, `${STEP}\n        timeout-minutes: 5`),
+  ],
+  [
+    'a timeout on a step only, wide indentation',
+    /timeout-minutes/,
+    replaced(
+      JOB,
+      wide(JOB.replace(TIMEOUT, '').replace(STEP, `${STEP}\n        timeout-minutes: 5`)),
+    ),
+  ],
+  // Actions that are not pinned
+  ...[
+    '- { uses: a/b@v1 }',
+    '- {uses: a/b@v1}',
+    '- { name: x, uses: a/b@v1 }',
+    '- { uses: a/b@v1, with: { x: 1 } }',
+    '- { "uses": "a/b@v1" }',
+    "- { 'uses': 'a/b@v1' }",
+    '- "uses": a/b@v1',
+    "- 'uses': a/b@v1",
+    '- "uses": "a/b@v1"',
+    '- uses: "a/b@v1"',
+    "- uses: 'a/b@v1'",
+    '- name: x\n        "uses": a/b@v1',
+    `- { uses: a/b@${sha} }\n      - { uses: a/b@v1 }`,
+  ].map((step): [string, RegExp, string] => [
+    `not pinned: ${step}`,
+    /not pinned/,
+    replaced(STEP, step),
+  ]),
+  [
+    'not pinned: a list of steps in flow style',
+    /not pinned/,
+    replaced(`steps:\n      ${STEP}`, `steps: [{ uses: a/b@${sha} }, { uses: a/b@v1 }]`),
+  ],
+  // Secrets
+  ...[
+    'Secrets.X',
+    'SECRETS.X',
+    "SECRETS['X']",
+    'toJSON(secrets)',
+    'toJSON(SECRETS)',
+    'tojson(Secrets)',
+  ].map((use): [string, RegExp, string] => [
+    `secret: ${use}`,
+    /secret/,
+    replaced('ubuntu-latest', `\${{ ${use} }}`),
+  ]),
+  // Not readable line by line
+  ['unreadable: a job in flow style', /./, replaced(JOB, `  one: { runs-on: x, steps: [] }\n`)],
+  [
+    'unreadable: all jobs in flow style',
+    /./,
+    replaced(`jobs:\n${JOB}`, 'jobs: { one: { runs-on: x, steps: [] } }\n'),
+  ],
+  [
+    'unreadable: a quoted jobs key and no timeout',
+    /./,
+    replaced(`jobs:\n${JOB}`, `"jobs":\n${JOB.replace(TIMEOUT, '')}`),
+  ],
+  ['unreadable: an action on the next line', /./, replaced(STEP, '- uses:\n          a/b@v1')],
+  ['unreadable: a space before the colon', /./, replaced(STEP, '- uses : a/b@v1')],
+];
+
+for (const [name, message, text] of reported) {
+  test(`workflow reported: ${name}`, () => {
+    const messages = check(text).map((f) => f.message);
+    assert.ok(
+      messages.some((m) => message.test(m)),
+      `${JSON.stringify(messages)}\n${text}`,
+    );
+  });
+}
+
+for (const [name, text] of [
+  [
+    'blank lines and comments after the permissions',
+    replaced(PERMISSIONS, `${PERMISSIONS}\n  # a\n# b\n`),
+  ],
+  ['wide indentation', replaced(JOB, wide(JOB))],
+  ['a quoted job id', replaced('  one:', '  "one":')],
+  ['two jobs', replaced(JOB, JOB + JOB.replace('one:', 'two:'))],
+  ['a pinned action in flow style', replaced(STEP, `- { uses: a/b@${sha} }`)],
+  ['a pinned action under a quoted key', replaced(STEP, `- "uses": a/b@${sha}`)],
+  ['a pinned action in quotes', replaced(STEP, `- uses: "a/b@${sha}"`)],
+  [
+    'a comment about actions and secrets',
+    replaced(STEP, `${STEP}\n      # { uses: a/b@v1 } SECRETS`),
+  ],
+] as const) {
+  test(`workflow clean: ${name}`, () => assert.deepEqual(check(text), []));
+}
+
+test("the repository's own workflows are clean", () => {
+  const folder = new URL('../../.github/workflows/', import.meta.url);
+  const files = readdirSync(folder).map((name) => ({
+    path: `.github/workflows/${name}`,
+    text: readFileSync(new URL(name, folder), 'utf8'),
+  }));
+  assert.ok(files.length > 0);
+  assert.deepEqual(scanWorkflows(files), []);
+});
+
+for (const [name, line] of [
+  ['spaces', `${' '.repeat(100_000)}x`],
+  ['open braces', '{ '.repeat(50_000)],
+  ['uses in flow style', '{ uses: '.repeat(25_000)],
+  ['quotes', `"uses"'`.repeat(25_000)],
+  ['quoted keys', `"uses" `.repeat(25_000)],
+  ['hashes', ' #'.repeat(50_000)],
+  ['blank lines', '\n'.repeat(100_000)],
+] as const) {
+  test(`scanning a long workflow stays fast: ${name}`, () => {
+    for (const text of [
+      replaced(PERMISSIONS, `${PERMISSIONS}${line}\n`),
+      replaced(STEP, `${STEP}\n      ${line}`),
+    ]) {
+      const started = performance.now();
+      check(text);
+      assert.ok(performance.now() - started < 2_000);
+    }
   });
 }
