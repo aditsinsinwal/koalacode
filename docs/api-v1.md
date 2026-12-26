@@ -1139,6 +1139,8 @@ Stores a handoff to another member, or to yourself in another client.
 - `confirmedByMember` must be `true`: the member has read this exact text and agreed to store it.
   Never set it for a draft they have not seen.
 - The leases in `leaseIds` become `pending` for the recipient for 30 minutes.
+- The session's live leases that overlap one of them go too, or the recipient could not accept. The
+  `leaseIds` in the response lists every lease that moved.
 
 Errors: `notFound`.
 
