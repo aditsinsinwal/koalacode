@@ -5,7 +5,8 @@
 ## Context
 
 The brief wants one pure filter on every read path. The contract says who sees `private` items, and that
-leases and approvals are always visible. It does not say what happens to their events, or to a visible
+leases and approvals are always visible. Brief §3 is shorter: it names only the member, owners and
+operators. This record follows the contract. It does not say what happens to their events, or to a visible
 event whose `causation_id` names a hidden one.
 
 ## Decision
@@ -13,7 +14,8 @@ event whose `causation_id` names a hidden one.
 1. **Lease and approval events are visible to every member**, from private sessions too, like the leases
    and approvals themselves. They hold paths, ids, times, fences and the kind of action, never text.
 2. **Handoff and nudge events follow their item.** A private `handoff.posted` or `nudge.sent` is visible to
-   the person it is addressed to.
+   the person it is addressed to. A private `handoff.accepted` or `nudge.read` does not name the sender,
+   so the sender sees that state on the item instead of in the log.
 3. **An event is shown whole or not at all.** Removing a field would break its hash. So a visible event can
    name a hidden one in `causation_id` or `prev_hash`. That tells members that a private event exists,
    and nothing about it. Asking for the hidden event gives `notFound`.
