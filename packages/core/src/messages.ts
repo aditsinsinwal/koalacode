@@ -111,7 +111,37 @@ const RESTART = 'Start a new session in this folder, then try again.';
 const REJOIN = 'Ask the room owner for a new invite link, then run `koala join <invite-link>`.';
 const NO_APPROVERS = 'Ask the room owner to choose who can approve this.';
 
-const PROBLEMS: Record<InputProblem, (field: string | null) => Message> = {
+const PATH_HINT =
+  'Write it from the top of the repository, with `/` between the parts and no `.` or `..`.';
+const NAME_HINT = 'Use lower-case letters, digits and `-`.';
+const COPY_HINT = 'Copy it again, all of it.';
+
+/** What a value has to look like, by the field names in `validate.ts`. */
+const FORMAT_HINTS: Readonly<Record<string, string>> = {
+  globs: PATH_HINT,
+  paths: PATH_HINT,
+  protectedPaths: PATH_HINT,
+  name: NAME_HINT,
+  ownerName: NAME_HINT,
+  commit: "Use the commit's hash, 7 to 64 characters of 0-9 and a-f.",
+  branch: 'Give the branch name on one line.',
+  worktree: "Give the folder's name, not its path.",
+  setupCode: COPY_HINT,
+  inviteCode: COPY_HINT,
+  cursor: COPY_HINT,
+  since: COPY_HINT,
+};
+
+/** The hint for the last name in a path such as `changes.globs[3]`. */
+function formatHint(path: unknown): string {
+  const last = typeof path === 'string' ? path.slice(path.lastIndexOf('.') + 1) : '';
+  const name = last.replace(/\[\d+\]$/, '');
+  if (name.endsWith('At')) return 'Use a UTC time such as 2027-03-04T10:00:00.000Z.';
+  return pick(FORMAT_HINTS, name) ?? 'Correct it and try again.';
+}
+
+/** `field` is ready to be shown, and `path` is what the failure held. */
+const PROBLEMS: Record<InputProblem, (field: string | null, path: unknown) => Message> = {
   'not-json': () => ({
     message: 'The room server could not read the request.',
     next: 'Run `koala doctor` to check that your koalacode is up to date.',
@@ -134,9 +164,9 @@ const PROBLEMS: Record<InputProblem, (field: string | null) => Message> = {
         : `${field} has the wrong type of value.`,
     next: 'Correct it and try again.',
   }),
-  'bad-format': (field) => ({
+  'bad-format': (field, path) => ({
     message: `${field ?? 'A value'} is not in the expected format.`,
-    next: 'Correct it and try again.',
+    next: formatHint(path),
   }),
   'not-allowed': (field) => ({
     message:
@@ -352,7 +382,7 @@ const CATALOGUE: Catalogue = {
     const name = clean(p.field);
     const field = name === '' ? null : `\`${name}\``;
     return (
-      pick(PROBLEMS, p.problem)?.(field) ?? {
+      pick(PROBLEMS, p.problem)?.(field, p.field) ?? {
         message: `The room server did not accept ${field ?? 'the request'}.`,
         next: COMPARE,
       }
@@ -398,19 +428,32 @@ const UNKNOWN: Message = {
   next: COMPARE,
 };
 
-/** The sentence and next step for a failure, whatever it holds. */
+/** Shows a time with the caller's formatter, or in UTC when that is missing or does not work. */
+function timeWriter(options: MessageOptions | null | undefined): (at: unknown) => string {
+  return (at) => {
+    if (!isTime(at)) return 'an unknown time';
+    try {
+      const format: unknown = options?.formatTime;
+      const shown: unknown = typeof format === 'function' ? format(at) : undefined;
+      if (typeof shown === 'string') return shown;
+    } catch {
+      // The caller's formatter threw.
+    }
+    return utc(at);
+  };
+}
+
+/** The sentence and next step for a failure, whatever it holds. Never throws. */
 export function describeFailure(failure: Failure, options: MessageOptions = {}): Message {
-  const { code, params }: { code: unknown; params: unknown } = failure;
   // Which parameters belong to which code no longer matters: each entry checks what it uses.
   type Entry = (params: object, time: (at: unknown) => string) => Message;
-  const write = pick<Entry>(CATALOGUE, code);
-  if (write === undefined) return UNKNOWN;
-  const format = options.formatTime ?? utc;
-  const time = (at: unknown) => (isTime(at) ? format(at) : 'an unknown time');
   try {
-    return write(typeof params === 'object' && params !== null ? params : {}, time);
+    const { code, params }: { code: unknown; params: unknown } = failure;
+    const write = pick<Entry>(CATALOGUE, code);
+    if (write === undefined) return UNKNOWN;
+    return write(typeof params === 'object' && params !== null ? params : {}, timeWriter(options));
   } catch {
-    // A getter or proxy in the parameters threw.
+    // It is null or undefined, or a getter or proxy in it threw.
     return UNKNOWN;
   }
 }
