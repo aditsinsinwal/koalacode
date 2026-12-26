@@ -10,8 +10,10 @@ import {
   type Endpoint,
   ERROR_CODES,
   type Failure,
+  HEADERS,
   HTTP_STATUS,
   LIMITS,
+  REPORTABLE_KINDS,
 } from '../src/index.ts';
 import { ERROR_EXAMPLES, EXAMPLES } from './api-examples.ts';
 
@@ -83,4 +85,34 @@ test('the page states the current version and limits', () => {
   for (const value of values) {
     assert.match(rows, new RegExp(`\\b${value.toLocaleString('en-US')}\\b`), String(value));
   }
+});
+
+/** Every `name` in backticks. */
+const names = (text: string) => [...text.matchAll(/`([^`]+)`/g)].map((match) => match[1] ?? '');
+
+test('an endpoint lists only errors that are in the catalogue', () => {
+  const known = new Set<string>(ERROR_CODES);
+  let lines = 0;
+  for (const endpoint of endpoints) {
+    for (const [, listed = ''] of section(endpoint).matchAll(/^Errors:([\s\S]*?)\n\n/gm)) {
+      lines += 1;
+      assert.ok(names(listed).length > 0, endpoint);
+      for (const code of names(listed)) assert.ok(known.has(code), `${endpoint}: ${code}`);
+    }
+  }
+  assert.ok(lines > 0);
+  assert.equal(lines, doc.match(/^Errors:/gm)?.length);
+});
+
+test('the headers table lists exactly the headers in the types', () => {
+  const table = doc.split(/^## /m).find((part) => part.startsWith('Headers\n')) ?? '';
+  const shown = [...table.matchAll(/^\| `([^`]+)`/gm)].map((match) => match[1]);
+  assert.deepEqual(shown.sort(), ['Authorization', ...Object.values(HEADERS)].sort());
+});
+
+test('the page lists exactly the kinds a client may send', () => {
+  const sentence = /A client may send only ([\s\S]*?)\. The server/.exec(
+    section('POST /v1/events'),
+  );
+  assert.deepEqual(names(sentence?.[1] ?? '').sort(), [...REPORTABLE_KINDS].sort());
 });
