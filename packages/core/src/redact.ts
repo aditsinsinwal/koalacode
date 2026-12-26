@@ -43,7 +43,7 @@ const URL_LOGIN = /(?<=:\/\/)[^\s/"@:]*:[^\s/"]*@/g;
 
 /** Credentials that their first characters give away. */
 const KNOWN_TOKEN = new RegExp(
-  `(?<![A-Za-z0-9])(?:${[
+  `(?:(?<![A-Za-z0-9])|(?<=\\\\[nrt]))(?:${[
     'sk-(?:ant|proj|svcacct|admin)-[\\w-]{16,}',
     'sk-[A-Za-z0-9]{20,}',
     'gh[pousr]_\\w{20,}',
@@ -62,8 +62,8 @@ const KNOWN_TOKEN = new RegExp(
   'g',
 );
 
-/** The lookbehind lets it start only once in a run of these characters. */
-const JWT = /(?<![\w-])eyJ[\w-]{10,}\.[\w-]*(?:\.[\w-]+){0,3}/g;
+/** The first lookbehind lets it start only once in a run of these characters. */
+const JWT = /(?:(?<![\w-])|(?<=\\[nrt]))eyJ[\w-]{10,}\.[\w-]*(?:\.[\w-]+){0,3}/g;
 
 const BEARER = /(\bbearer[ \t]+)[\w.~+/=-]{20,}/gi;
 

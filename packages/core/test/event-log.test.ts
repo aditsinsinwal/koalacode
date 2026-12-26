@@ -112,6 +112,9 @@ test('a previous hash that is not a hash is refused', () => {
   for (const hash of bad) {
     assert.deepEqual(sealEvent(created, hash), refused('prev_hash', 'bad-format'), hash);
   }
+  for (const hash of [undefined, 5, {}, Symbol('hash'), [good]]) {
+    assert.deepEqual(sealEvent(created, hash as never), refused('prev_hash', 'bad-format'));
+  }
 });
 
 test('an event that JSON cannot hold is refused, not thrown', () => {

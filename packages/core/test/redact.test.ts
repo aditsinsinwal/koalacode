@@ -321,6 +321,21 @@ test('password names with a prefix, and arguments in a JSON list', () => {
   ]);
 });
 
+test('a credential after an escaped line break or tab is removed', () => {
+  for (const [name, secret] of Object.entries(SECRETS)) {
+    for (const space of ['\n', '\r\n', '\t']) {
+      const text = redact(escaped(`a${space}${secret}${space}b`));
+      assert.ok(!text.includes(escaped(secret)), name);
+      assert.ok(text.startsWith(escaped(`a${space}`)), name);
+    }
+  }
+});
+
+test('a text too large for the patterns is removed whole instead of throwing', () => {
+  const huge = `password="${'\\a'.repeat(8_000_000)}`;
+  assert.ok(redact(huge).length < 100);
+});
+
 const PLAIN = [
   // Prose
   'Reset your password: it expires in 90 days.',
