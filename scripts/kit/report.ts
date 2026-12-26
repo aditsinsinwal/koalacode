@@ -7,12 +7,16 @@ import type { CheckResult } from './checks.ts';
 
 const cell = (text: string) => text.replaceAll('|', '\\|').replaceAll('\n', ' ');
 
+/** Pads every column to one width, as the formatter does. Widths are right for ASCII only. */
 export function checkTable(results: readonly CheckResult[]): string {
-  return [
-    '| Check | Result | Command | Reason |',
-    '| --- | --- | --- | --- |',
-    ...results.map((r) => `| ${r.id} | ${r.status} | \`${cell(r.command)}\` | ${cell(r.reason)} |`),
-  ].join('\n');
+  const header = ['Check', 'Result', 'Command', 'Reason'];
+  const rows = results.map((r) => [r.id, r.status, `\`${cell(r.command)}\``, cell(r.reason)]);
+  const widths = header.map((title, column) =>
+    Math.max(title.length, ...rows.map((row) => row[column]?.length ?? 0)),
+  );
+  const line = (cells: readonly string[]) =>
+    `| ${widths.map((width, column) => (cells[column] ?? '').padEnd(width)).join(' | ')} |`;
+  return [header, widths.map((width) => '-'.repeat(width)), ...rows].map(line).join('\n');
 }
 
 export interface RecordInput {
