@@ -1,0 +1,14 @@
+{
+  "session_id": "example-session-01",
+  "transcript_path": "/tmp/example/transcript.jsonl",
+  "cwd": "/tmp/example/repo",
+  "hook_event_name": "SubagentStop",
+  "agent_id": "agent-example01",
+  "agent_type": "Explore",
+  "permission_mode": "default",
+  "stop_hook_active": false,
+  "agent_transcript_path": "/tmp/example/subagents/agent-example01.jsonl",
+  "last_assistant_message": "Analysis complete.",
+  "background_tasks": [],
+  "session_crons": []
+}
