@@ -34,7 +34,10 @@ export interface ServerDriver {
     room: ScenarioRoom,
     clients: readonly ScenarioClient[],
   ): Promise<Answer<{ memberIds: Record<string, string> }>>;
-  /** `code` is `null` on success, otherwise the error code. */
+  /**
+   * `code` is `null` on HTTP 200, otherwise the error code. `POST /v1/decide` denies with HTTP 200,
+   * so the runner reads that decision from the body itself.
+   */
   request(
     as: Caller,
     request: Pick<ApiStep, 'method' | 'path' | 'body'>,
@@ -105,6 +108,25 @@ function checkAnswer(
   }
 }
 
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/** What an API answer decided. `POST /v1/decide` says it in the body (api-v1). */
+function decided(
+  path: string,
+  answer: { code: string | null; body: unknown },
+): { decision: Decision; code: string | null } {
+  if (answer.code !== null) return { decision: 'deny', code: answer.code };
+  if (path !== '/v1/decide') return { decision: 'allow', code: null };
+  const body = isRecord(answer.body) ? answer.body : {};
+  if (body['decision'] === 'allow') return { decision: 'allow', code: null };
+  const error = body['error'];
+  if (body['decision'] === 'deny' && isRecord(error) && typeof error['code'] === 'string') {
+    return { decision: 'deny', code: error['code'] };
+  }
+  return fail('POST /v1/decide answered without a readable decision');
+}
+
 async function act(step: Step, scenario: Scenario, drivers: Drivers): Promise<void> {
   const client = (name: string) => scenario.clients.find((c) => c.name === name) as ScenarioClient;
   if (step.kind === 'hook') {
@@ -122,8 +144,7 @@ async function act(step: Step, scenario: Scenario, drivers: Drivers): Promise<vo
     const { method, path, body } = step;
     const request = body === undefined ? { method, path } : { method, path, body };
     const answer = ran(await drivers.server.request(caller, request));
-    const decision = answer.code === null ? 'allow' : 'deny';
-    checkAnswer(step.expect, { decision, code: answer.code }, JSON.stringify(answer.body) ?? '');
+    checkAnswer(step.expect, decided(path, answer), JSON.stringify(answer.body) ?? '');
   } else {
     await control(step, drivers.server);
   }

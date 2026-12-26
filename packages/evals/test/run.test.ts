@@ -143,9 +143,15 @@ test('a hook that crashes, times out or grants permission itself fails', async (
     [0, '{"continue":false}'],
   ] as const) {
     const f = fakes(scenario);
-    f.client.hook = async () => ({ ran: true, exitCode, stdout, stderr: '' });
+    const record = f.client.hook;
+    // The expected event is recorded, so only the reading of the result can fail the step.
+    f.client.hook = async (...args) => {
+      await record(...args);
+      return { ran: true, exitCode, stdout, stderr: '' };
+    };
     const report = await runScenario(scenario, f);
     assert.equal(report.steps[0]?.status, 'failed', `${exitCode} ${stdout}`);
+    assert.match(report.steps[0]?.reason ?? '', /hookError/, `${exitCode} ${stdout}`);
   }
 });
 
@@ -257,6 +263,77 @@ test('control steps need a server that can do them', async () => {
   const report = await runScenario(outage, f);
   assert.equal(report.status, 'passed', report.reason);
   assert.deepEqual(done, ['advance 3601', 'stop', 'start']);
+});
+
+test('a denial from /v1/decide arrives with HTTP 200 and is still a denial', async () => {
+  const decide = (decision: 'allow' | 'deny'): Loose => {
+    const one: Loose = structuredClone(scenario);
+    const expect = { decision, events: [], ...(decision === 'deny' && { code: 'leaseConflict' }) };
+    one.steps = [
+      { id: 'd', kind: 'api', method: 'POST', path: '/v1/decide', member: 'sam', expect },
+    ];
+    return one;
+  };
+  const answering = async (expected: 'allow' | 'deny', body: unknown) => {
+    const one = decide(expected);
+    const f = fakes(one);
+    f.server.request = async () => ({ ran: true, code: null, body });
+    return runScenario(one, f);
+  };
+  const denial = { decision: 'deny', error: { code: 'leaseConflict' } };
+  assert.equal((await answering('deny', denial)).status, 'passed');
+  assert.match((await answering('allow', denial)).reason, /got deny leaseConflict/);
+  assert.equal((await answering('allow', { decision: 'allow' })).status, 'passed');
+  for (const body of [{}, null, { decision: 'deny' }, { decision: 'yes' }]) {
+    assert.match((await answering('allow', body)).reason, /readable decision/);
+  }
+});
+
+/** One control step after the server, if `before` says so, was stopped. */
+function controlled(control: string, before: string[] = []) {
+  const one: Loose = structuredClone(scenario);
+  one.steps = [...before, control].map((name, i) => ({
+    id: `c${i}`,
+    kind: 'control',
+    control: name,
+    ...(name === 'advance-time' && { seconds: 1 }),
+    expect: { events: [] },
+  }));
+  const f = fakes(one);
+  f.server.advanceTime = async () => ({ ran: true });
+  f.server.stop = async () => ({ ran: true });
+  f.server.start = async () => ({ ran: true });
+  return { one: one as Scenario, f };
+}
+
+test('a control action that is missing or did not run is not passed', async () => {
+  for (const [method, control, before] of [
+    ['advanceTime', 'advance-time', []],
+    ['stop', 'stop-server', []],
+    ['start', 'start-server', ['stop-server']],
+  ] as const) {
+    const missing = controlled(control, [...before]);
+    delete missing.f.server[method];
+    assert.equal((await runScenario(missing.one, missing.f)).status, 'not_run', `no ${method}`);
+
+    const refused = controlled(control, [...before]);
+    refused.f.server[method] = async () => off;
+    assert.equal((await runScenario(refused.one, refused.f)).status, 'not_run', `${method} off`);
+  }
+});
+
+test('events are compared again once the server is back', async () => {
+  const { one, f } = controlled('start-server', ['stop-server']);
+  let started = false;
+  f.server.start = async () => {
+    started = true;
+    return { ran: true };
+  };
+  f.server.events = async () => ({
+    ran: true,
+    events: started ? [{ event_id: 'e_1', kind: 'lease.expired' } as RoomEvent] : [],
+  });
+  assert.match((await runScenario(one, f)).reason, /c1: expected 0 events, got 1/);
 });
 
 test('a driver that throws, or cannot close, fails the scenario without throwing', async () => {
