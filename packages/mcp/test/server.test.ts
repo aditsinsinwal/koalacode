@@ -79,10 +79,14 @@ interface Message {
   error?: { code: number };
 }
 
+interface Schema {
+  properties: Record<string, { pattern?: string; maxLength?: number; maxItems?: number }>;
+}
+
 interface Listed {
   name: string;
   description: string;
-  inputSchema: { additionalProperties: boolean };
+  inputSchema: Schema & { additionalProperties: boolean };
   _meta?: object;
 }
 
@@ -347,6 +351,170 @@ describe('member text', () => {
     for (const { text } of [briefed, await server.call('set_goal')]) {
       assert.doesNotMatch(text.replaceAll('\n', ''), /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u);
     }
+  });
+});
+
+describe('input the contract refuses', () => {
+  const handoff = VALID['post_handoff'];
+  const BAD: [string, string, Record<string, unknown>][] = [
+    ['a budget under 200', 'room_brief', { budget: 199 }],
+    ['a budget over 20,000', 'room_brief', { budget: 20_001 }],
+    ['a cursor with a space', 'room_brief', { since: 'b 4' }],
+    ['a long cursor', 'list_tasks', { cursor: 'c'.repeat(257) }],
+    ['a parent folder', 'claim_paths', { globs: ['src/../x'] }],
+    ['an absolute path', 'claim_paths', { globs: ['/src'] }],
+    ['a partial **', 'claim_paths', { globs: ['src/a**'] }],
+    ['a task glob with a backslash', 'create_task', { title: 't', globs: ['a\\b'] }],
+    ['a blank title', 'create_task', { title: '  ' }],
+    ['a two-line title', 'record_decision', { title: 'a\nb', text: 'x' }],
+    ['a blank goal', 'set_goal', { text: ' \n' }],
+    ['a blank nudge', 'send_nudge', { toMemberId: 'm_sam', text: '' }],
+    ['a control character', 'post_handoff', { ...handoff, done: 'a\u0000' }],
+    ['an upper case commit', 'post_handoff', { ...handoff, commit: '3F2A9C1' }],
+    ['a short commit', 'post_handoff', { ...handoff, commit: '3f2a9c' }],
+    ['a blank branch', 'post_handoff', { ...handoff, branch: ' ' }],
+    ['a worktree path', 'post_handoff', { ...handoff, worktree: 'a/b' }],
+  ];
+  for (const [what, name, args] of BAD) {
+    test(`${what} is refused and not sent`, async () => {
+      const result = await start().call(name, args);
+      assert.equal(result.isError, true);
+      assert.match(result.text, /invalidInput/);
+      assert.ok(stub.seen.every((r) => r.endpoint === 'GET /v1/status'));
+    });
+  }
+
+  test('values at the limits are sent', async () => {
+    const server = start();
+    for (const [name, args] of [
+      ['room_brief', { budget: 200 }],
+      ['room_brief', { budget: 20_000 }],
+      ['list_tasks', { cursor: 'c'.repeat(256) }],
+      [
+        'post_handoff',
+        {
+          ...handoff,
+          branch: 'b'.repeat(255),
+          commit: 'a'.repeat(64),
+          worktree: 'w'.repeat(255),
+          leaseIds: Array.from({ length: 200 }, (_, i) => `l_${i}`),
+        },
+      ],
+    ] as const) {
+      const result = await server.call(name, args);
+      assert.equal(result.isError, false, `${name}: ${result.text}`);
+    }
+  });
+
+  test('the tool list states the limits', async () => {
+    const tools = await start().tools();
+    const property = (name: string, key: string) =>
+      (tools.find((t) => t.name === name)?.inputSchema as Schema | undefined)?.properties[key];
+    assert.deepEqual(property('room_brief', 'budget'), {
+      type: 'integer',
+      minimum: 200,
+      maximum: 20_000,
+    });
+    assert.equal(property('post_handoff', 'commit')?.pattern, '^[0-9a-f]{7,}$');
+    assert.equal(property('post_handoff', 'commit')?.maxLength, 64);
+    assert.equal(property('post_handoff', 'branch')?.maxLength, 255);
+    assert.equal(property('post_handoff', 'leaseIds')?.maxItems, 200);
+    assert.equal(property('set_goal', 'text')?.pattern, '\\S');
+    assert.equal(property('list_tasks', 'cursor')?.maxLength, 256);
+    assert.equal(property('room_brief', 'since')?.maxLength, 256);
+  });
+});
+
+describe('the brief', () => {
+  test('keeps all of the largest one, delimited once', async () => {
+    const text = `${'x'.repeat(79_990)}THE END`;
+    const reply = { ...EXAMPLES['GET /v1/brief'].response, text };
+    stub.replies.set('GET /v1/brief', { body: reply });
+    const result = await start().call('room_brief');
+    assert.ok(result.text.includes('THE END'));
+    assert.equal(result.text.split('\n').filter((line) => line === END).length, 1);
+  });
+});
+
+describe('replies that cannot be read', () => {
+  const ENDPOINT: Record<string, string> = {
+    room_brief: 'GET /v1/brief',
+    room_status: 'GET /v1/status',
+    claim_paths: 'POST /v1/leases',
+    request_approval: 'POST /v1/approvals',
+    approval_status: 'GET /v1/approvals/{id}',
+    post_handoff: 'POST /v1/handoffs',
+    read_handoffs: 'GET /v1/handoffs',
+    send_nudge: 'POST /v1/nudges',
+    list_events: 'GET /v1/events',
+    list_tasks: 'GET /v1/tasks',
+    create_task: 'POST /v1/tasks',
+    assign_task: 'PATCH /v1/tasks/{id}',
+    record_decision: 'POST /v1/decisions',
+    set_goal: 'PUT /v1/goal',
+  };
+  for (const [name, endpoint] of Object.entries(ENDPOINT)) {
+    test(`${name} does not report {} as a success`, async () => {
+      stub.replies.set(endpoint, { body: {} });
+      const result = await start().call(name);
+      assert.equal(result.isError, true, result.text);
+      assert.match(result.text, /roomUnreachable/);
+    });
+  }
+
+  test('releasing, whose result is {}, is done', async () => {
+    stub.replies.set('DELETE /v1/leases/{id}', { body: {} });
+    assert.equal((await start().call('release_paths')).text, 'Done.');
+  });
+
+  test('a status without members stops a write before it is sent', async () => {
+    const { members: _members, ...status } = EXAMPLES['GET /v1/status'].response;
+    stub.replies.set('GET /v1/status', { body: status });
+    assert.equal((await start().call('create_task')).isError, true);
+    assert.equal(changes().length, 0);
+  });
+});
+
+describe('a connection that never loads', () => {
+  test('is given up on, and the next message is answered', async (context) => {
+    context.mock.timers.enable({ apis: ['setTimeout'] });
+    let asked = () => {};
+    const connecting = new Promise<void>((resolve) => {
+      asked = resolve;
+    });
+    const server = start(ENV, () => {
+      asked();
+      return new Promise(() => {});
+    });
+    let answered = false;
+    const call = server.call('room_status').then((result) => {
+      answered = true;
+      return result;
+    });
+    await connecting;
+    context.mock.timers.tick(10_000);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.ok(answered, 'still waiting for connect');
+    assert.match((await call).text, /roomUnreachable/);
+    assert.deepEqual((await server.request('ping')).result, {});
+  });
+});
+
+describe('unterminated terminal sequences', () => {
+  test('are cleaned in linear time', async () => {
+    const [task] = EXAMPLES['GET /v1/tasks'].response.items;
+    const text = '\u001b]'.repeat(60_000) + '\u009d'.repeat(60_000);
+    stub.replies.set('GET /v1/tasks', { body: { items: [{ ...task, text }], nextCursor: null } });
+    const server = start(ENV, () =>
+      Promise.resolve({
+        ok: true,
+        value: { serverUrl: stub.url, token: TOKEN, timeoutMs: 30_000 },
+      }),
+    );
+    const before = performance.now();
+    assert.equal((await server.call('list_tasks')).isError, false);
+    // Quadratic matching takes over 10 seconds here.
+    assert.ok(performance.now() - before < 3_000);
   });
 });
 

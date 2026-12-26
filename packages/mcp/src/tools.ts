@@ -12,6 +12,8 @@ import {
   HANDOFF_STATES,
   type InputProblem,
   LIMITS,
+  parseQuery,
+  parseRequest,
   type RequestOf,
   type StatusResponse,
   TASK_STATES,
@@ -20,7 +22,8 @@ import { type Client, type ClientResult, clientFailure, ID_PATTERN } from 'koala
 
 type Kind =
   | { type: 'id' }
-  | { type: 'text'; max: number }
+  /** `pattern` is for the schema. Core's validators are what refuse. */
+  | { type: 'text'; max: number; pattern?: string }
   | { type: 'integer'; min: number; max: number }
   | { type: 'boolean' }
   | { type: 'enum'; values: readonly string[] }
@@ -46,13 +49,22 @@ export const SUBAGENT_ARG = 'koala_subagent_id';
 
 const id: Field = { type: 'id' };
 const needId: Field = { type: 'id', required: true };
-const title: Field = { type: 'text', max: LIMITS.title, required: true };
+const NOT_BLANK = '\\S';
+const title: Field = { type: 'text', max: LIMITS.title, pattern: NOT_BLANK, required: true };
 const longText: Field = { type: 'text', max: LIMITS.itemText, required: true };
-const shortText: Field = { type: 'text', max: LIMITS.title };
+const name: Field = { type: 'text', max: LIMITS.branch, pattern: NOT_BLANK };
+const worktree: Field = { type: 'text', max: LIMITS.worktree, pattern: '^[^/\\\\]+$' };
+const commit: Field = {
+  type: 'text',
+  max: LIMITS.commit.max,
+  pattern: `^[0-9a-f]{${LIMITS.commit.min},}$`,
+};
+/** A cursor the room gave out. */
+const code: Field = { type: 'text', max: LIMITS.opaque, pattern: '^[A-Za-z0-9_.~-]+$' };
 const channel: Field = { type: 'enum', values: ['shared', 'private'] };
 const globs: Field = { type: 'list', of: 'path', min: 0, max: LIMITS.leaseGlobs };
 const page: Record<string, Field> = {
-  cursor: { type: 'text', max: LIMITS.path },
+  cursor: code,
   limit: { type: 'integer', min: 1, max: LIMITS.pageSize },
 };
 
@@ -114,7 +126,11 @@ function property(field: Field): object {
       case 'id':
         return { type: 'string', pattern: ID_PATTERN.source };
       case 'text':
-        return { type: 'string', maxLength: field.max };
+        return {
+          type: 'string',
+          maxLength: field.max,
+          ...(field.pattern === undefined ? {} : { pattern: field.pattern }),
+        };
       case 'integer':
         return { type: 'integer', minimum: field.min, maximum: field.max };
       case 'boolean':
@@ -124,7 +140,10 @@ function property(field: Field): object {
       case 'list':
         return {
           type: 'array',
-          items: { type: 'string' },
+          items:
+            field.of === 'id'
+              ? { type: 'string', pattern: ID_PATTERN.source }
+              : { type: 'string', maxLength: LIMITS.path },
           minItems: field.min,
           maxItems: field.max,
         };
@@ -152,6 +171,62 @@ export function definition(tool: Tool): object {
   };
 }
 
+/** What a reply must hold before it is believed. `{}` answers only a request with no result. */
+const REPLIES: Partial<Record<Endpoint, Record<string, 'string' | 'array' | 'object'>>> = {
+  'GET /v1/status': { me: 'object', members: 'array', leases: 'array', approvals: 'array' },
+  'GET /v1/brief': { text: 'string', cursor: 'string' },
+  'POST /v1/leases': { id: 'string' },
+  'DELETE /v1/leases/{id}': {},
+  'GET /v1/approvals': { items: 'array' },
+  'GET /v1/approvals/{id}': { id: 'string' },
+  'POST /v1/approvals': { id: 'string' },
+  'GET /v1/handoffs': { items: 'array' },
+  'POST /v1/handoffs': { id: 'string' },
+  'POST /v1/nudges': { id: 'string' },
+  'GET /v1/events': { items: 'array' },
+  'GET /v1/tasks': { items: 'array' },
+  'POST /v1/tasks': { id: 'string' },
+  'PATCH /v1/tasks/{id}': { id: 'string' },
+  'POST /v1/decisions': { id: 'string' },
+  'PUT /v1/goal': { goal: 'object' },
+};
+
+function readable(endpoint: Endpoint, reply: object): boolean {
+  const needed = REPLIES[endpoint];
+  if (needed === undefined) return false;
+  return Object.entries(needed).every(([key, kind]) => {
+    const value = (reply as Record<string, unknown>)[key];
+    if (kind === 'array') return Array.isArray(value);
+    return typeof value === kind && value !== null;
+  });
+}
+
+/**
+ * The same client, but it sends nothing that core's validators refuse, and it does not take a reply
+ * of the wrong shape for a success.
+ */
+export function checked(client: Client): Client {
+  const call = async (
+    endpoint: keyof Api,
+    args: { id?: string; query?: object; body?: unknown } = {},
+  ): Promise<ClientResult<object>> => {
+    const query = Object.entries(args.query ?? {})
+      .filter(([, value]) => value !== undefined)
+      .map(([key, value]): [string, string] => [key, String(value)]);
+    for (const input of [parseQuery(endpoint, query), parseRequest(endpoint, args.body)]) {
+      if (!input.ok) return clientFailure({ code: input.code, params: input.params });
+    }
+    const send = client.call as (e: keyof Api, a: object) => Promise<ClientResult<object>>;
+    const result = await send(endpoint, args);
+    if (!result.ok || readable(endpoint, result.value)) return result;
+    return clientFailure({
+      code: 'roomUnreachable',
+      params: { reason: 'server-error', failMode: null },
+    });
+  };
+  return { call: call as Client['call'] };
+}
+
 /** `args` has passed `validate`, so its fields have the endpoint's types. */
 const body = <E extends keyof Api>(args: object) => args as RequestOf<E>;
 
@@ -161,8 +236,8 @@ export const TOOLS: readonly Tool[] = [
     endpoint: 'GET /v1/brief',
     description: "The room's brief, or with `since` only what changed.",
     fields: {
-      since: { type: 'text', max: LIMITS.path },
-      budget: { type: 'integer', min: 1, max: 100_000 },
+      since: code,
+      budget: { type: 'integer', min: LIMITS.briefTokens.min, max: LIMITS.briefTokens.max },
     },
     run: async (client, args) => {
       const result = await client.call('GET /v1/brief', { query: args });
@@ -241,10 +316,10 @@ export const TOOLS: readonly Tool[] = [
       openQuestions: longText,
       channel,
       taskId: id,
-      branch: shortText,
-      commit: shortText,
-      worktree: shortText,
-      leaseIds: { type: 'list', of: 'id', min: 0, max: LIMITS.leaseGlobs },
+      branch: name,
+      commit,
+      worktree,
+      leaseIds: { type: 'list', of: 'id', min: 0, max: LIMITS.leaseRefs },
     },
     run: (client, args) => {
       const { toMemberId, toClient = null, ...rest } = args;
@@ -278,7 +353,7 @@ export const TOOLS: readonly Tool[] = [
     freeText: true,
     fields: {
       toMemberId: needId,
-      text: { type: 'text', max: LIMITS.nudgeText, required: true },
+      text: { type: 'text', max: LIMITS.nudgeText, pattern: NOT_BLANK, required: true },
       channel,
     },
     run: (client, args) => client.call('POST /v1/nudges', { body: body<'POST /v1/nudges'>(args) }),
@@ -337,7 +412,9 @@ export const TOOLS: readonly Tool[] = [
     endpoint: 'PUT /v1/goal',
     description: "Replace the room's goal.",
     freeText: true,
-    fields: { text: { type: 'text', max: LIMITS.goalText, required: true } },
+    fields: {
+      text: { type: 'text', max: LIMITS.goalText, pattern: NOT_BLANK, required: true },
+    },
     run: (client, args) => client.call('PUT /v1/goal', { body: body<'PUT /v1/goal'>(args) }),
   },
 ];
