@@ -14,9 +14,12 @@ const ANY = null;
 type Sequence<T> = readonly (T | typeof ANY)[];
 type Part = Sequence<string>;
 
-/** One spelling for every case and Unicode form of a text. */
+/**
+ * One spelling for every case and Unicode form of a text. Lower case comes first, because `ẞ` is upper
+ * case already and only its lower case `ß` becomes `SS`.
+ */
 function fold(text: string): string {
-  return text.normalize('NFD').toUpperCase().normalize('NFC');
+  return text.normalize('NFD').toLowerCase().toUpperCase().normalize('NFC');
 }
 
 function globParts(glob: RepoGlob): Sequence<Part> {

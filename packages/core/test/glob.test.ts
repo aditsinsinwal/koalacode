@@ -122,6 +122,27 @@ test('a `*` next to an accent gives one answer for both Unicode forms of the pat
   }
 });
 
+test('every character has one key for all its cases and forms', () => {
+  const wrong: string[] = [];
+  for (let code = 0x80; code <= 0x1ffff; code++) {
+    if (code >= 0xd800 && code <= 0xdfff) continue;
+    const char = String.fromCodePoint(code);
+    const others = [char.toLowerCase(), char.toUpperCase(), char.normalize('NFD')];
+    if (others.some((other) => globKey(`a${other}`) !== globKey(`a${char}`))) {
+      wrong.push(code.toString(16));
+    }
+  }
+  assert.deepEqual(wrong, []);
+  // Capitals that a second change to upper case leaves alone.
+  for (const [small, capital] of [
+    ['\u00df', '\u1e9e'],
+    ['\u03b8', '\u03f4'],
+  ]) {
+    assert.equal(globsOverlap(`src/${small}.ts`, `src/${capital}.ts`), true);
+    assert.equal(globMatches(`src/${small}.ts`, `src/${capital}.ts`), true);
+  }
+});
+
 test('globsOverlap, in both directions', () => {
   const rows: [a: string, b: string, expected: boolean][] = [
     ['src/a.ts', 'src/a.ts', true],

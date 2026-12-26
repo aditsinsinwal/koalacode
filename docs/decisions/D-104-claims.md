@@ -43,9 +43,11 @@ block someone for no reason.
 
 ## Known limits
 
-- **A pending lease can still block for up to 30 minutes.** It takes two sessions of one member with
-  overlapping leases, of which only the older is handed off. Everyone gets a clear refusal, and it ends when
-  the pending lease does.
+- **A pending lease can still block others until it ends.** That is 30 minutes, or as long as the person asked
+  for. For example, someone claims `src/**` and then `src/a.ts` for 8 hours from the CLI, and hands off only
+  the first. The second still blocks. Everyone gets a clear refusal, and an owner or operator can break it.
+- **Each handoff starts the 30 minutes again.** Two people who keep handing a lease back and forth keep it
+  pending. Each handoff needs a person's confirmation.
 - **The server must not let time go back** (for the store in M3). A lease that expired would count again. The
   store ends expired leases in the same transaction as the next change.
 - **Very long globs full of `*` are slow to compare**, about 20 ms for each pair of 1,024 characters. The limits on
