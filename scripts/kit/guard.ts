@@ -1,5 +1,5 @@
 /**
- * KC-001, KC-004. Guard rules for shell commands and git pushes.
+ * KC-001, KC-004, KC-109. Guard rules for shell commands and git pushes.
  *
  * Purity: pure. No I/O, clock or randomness. Everything about the machine arrives in
  * GuardContext, and the functions never throw.
@@ -34,6 +34,7 @@ export interface GuardContext {
 const OK: Verdict = { ok: true };
 const PROTECTED = 'main';
 const MAX_DEPTH = 5;
+const MAX_GLOB = 1_000;
 
 const deny = (code: GuardCode, reason: string): Verdict => ({ ok: false, code, reason });
 
@@ -188,9 +189,13 @@ const WRAPPERS = new Set([
   'timeout',
 ]);
 const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash']);
+/** Commands to look for behind a wrapper. `find` is looked for apart, as it may run one of these. */
+const COMMANDS = ['rm', 'git', 'gh', ...SHELLS];
 const ASSIGNMENT = /^[A-Za-z_]\w*=/;
 
 const baseName = (word: string) => posix.basename(word);
+const nameOf = (words: Word[]) => baseName(words[0]?.text ?? '');
+const plain = (text: string): Word => ({ text, dynamic: false });
 
 /** Whether `text` is one of these long options, with or without a value, or a short form of one. */
 function isOption(text: string, ...names: string[]): boolean {
@@ -200,9 +205,10 @@ function isOption(text: string, ...names: string[]): boolean {
 
 /**
  * Match a name against a shell glob, ignoring case because macOS does. Leans towards matching: a
- * `[...]` set matches any character.
+ * `[...]` set matches any character, and so does a glob too long to compile safely match any name.
  */
 function globMatches(glob: string, name: string): boolean {
+  if (glob.length > MAX_GLOB) return true;
   const source = glob.replace(/\*+/g, '*').replace(/\[[^\]]*\]|[\s\S]/g, (part) => {
     if (part === '*') return '.*';
     if (part === '?' || part.length > 1) return '.';
@@ -212,7 +218,7 @@ function globMatches(glob: string, name: string): boolean {
 }
 
 /** Drop keywords, assignments and wrappers such as `sudo` from the front of a command. */
-function unwrap(command: Word[]): Word[] {
+function unwrap(command: Word[], names: readonly string[] = COMMANDS): Word[] {
   let i = 0;
   while (i < command.length) {
     const text = (command[i] as Word).text;
@@ -221,9 +227,7 @@ function unwrap(command: Word[]): Word[] {
     } else if (WRAPPERS.has(baseName(text))) {
       i++;
       // Skip the wrapper's own flags up to the first known command, so `xargs -n 1 rm` works.
-      const known = command.findIndex(
-        (w, at) => at >= i && ['rm', 'git', 'gh', ...SHELLS].includes(baseName(w.text)),
-      );
+      const known = command.findIndex((w, at) => at >= i && names.includes(baseName(w.text)));
       if (known !== -1) i = known;
       else while (command[i]?.text.startsWith('-')) i++;
     } else {
@@ -238,17 +242,17 @@ export function checkCommand(command: string, context: GuardContext): Verdict {
   return checkScript(command, context, 0);
 }
 
+const nestedTooDeeply = () =>
+  deny('guardBypass', 'This command nests shells too deeply to check. Run it in steps.');
+
 function checkScript(script: string, context: GuardContext, depth: number): Verdict {
-  if (depth > MAX_DEPTH) {
-    return deny('guardBypass', 'This command nests shells too deeply to check. Run it in steps.');
-  }
+  if (depth > MAX_DEPTH) return nestedTooDeeply();
   const { commands, nested } = parseShell(script);
   let cwd: string | undefined = context.cwd;
   for (const raw of commands) {
     const words = unwrap(raw);
-    const name = baseName(words[0]?.text ?? '');
+    const name = nameOf(words);
     const args = words.slice(1);
-    let verdict: Verdict = OK;
     if (name === 'cd') {
       cwd = changeDir(cwd, args, context.home);
     } else if (name === 'pushd') {
@@ -258,23 +262,8 @@ function checkScript(script: string, context: GuardContext, depth: number): Verd
       cwd = known ? changeDir(cwd, args, context.home) : undefined;
     } else if (name === 'popd') {
       cwd = undefined;
-    } else if (name === 'git') {
-      verdict = checkGit(args, cwd, context);
-    } else if (name === 'rm') {
-      const fromXargs = raw.some((w) => baseName(w.text) === 'xargs');
-      verdict = checkRemove(args, cwd, context, fromXargs);
-    } else if (name === 'gh') {
-      verdict = checkGh(args);
-    } else if (SHELLS.has(name)) {
-      const flag = args.findIndex((a) => /^-[a-z]*c$/.test(a.text));
-      const inner = flag === -1 ? undefined : args[flag + 1];
-      if (inner) {
-        verdict = checkScript(inner.text, { ...context, cwd: cwd ?? '/' }, depth + 1);
-      }
-    } else if (name === 'eval') {
-      const inner = args.map((a) => a.text).join(' ');
-      verdict = checkScript(inner, { ...context, cwd: cwd ?? '/' }, depth + 1);
     }
+    const verdict = checkSimpleCommand(raw, cwd, context, depth);
     if (!verdict.ok) return verdict;
   }
   for (const inner of nested) {
@@ -282,6 +271,44 @@ function checkScript(script: string, context: GuardContext, depth: number): Verd
     if (!verdict.ok) return verdict;
   }
   return OK;
+}
+
+/** Check one command, with its wrappers still on. */
+function checkSimpleCommand(
+  raw: Word[],
+  cwd: string | undefined,
+  context: GuardContext,
+  depth: number,
+): Verdict {
+  if (depth > MAX_DEPTH) return nestedTooDeeply();
+  // As well as the checks below, not instead of them: `sudo find x -exec rm …` is both.
+  const find = unwrap(raw, ['find']);
+  if (nameOf(find) === 'find') {
+    const wrappers = raw.slice(0, raw.length - find.length);
+    const verdict = checkFind(find.slice(1), cwd, context, runsXargs(wrappers), depth);
+    if (!verdict.ok) return verdict;
+  }
+  const words = unwrap(raw);
+  const name = nameOf(words);
+  const args = words.slice(1);
+  if (name === 'git') return checkGit(args, cwd, context);
+  if (name === 'rm') return checkRemove(args, cwd, context, runsXargs(raw));
+  if (name === 'gh') return checkGh(args);
+  const script = scriptOf(words);
+  if (script === undefined) return OK;
+  return checkScript(script, { ...context, cwd: cwd ?? '/' }, depth + 1);
+}
+
+const runsXargs = (words: Word[]) => words.some((w) => baseName(w.text) === 'xargs');
+
+/** The script that `sh -c` or `eval` runs. */
+function scriptOf(words: Word[]): string | undefined {
+  const name = nameOf(words);
+  const args = words.slice(1);
+  if (name === 'eval') return args.map((a) => a.text).join(' ');
+  if (!SHELLS.has(name)) return undefined;
+  const flag = args.findIndex((a) => /^-[a-z]*c$/.test(a.text));
+  return flag === -1 ? undefined : args[flag + 1]?.text;
 }
 
 function resolvePath(word: Word, cwd: string | undefined, home: string): string | undefined {
@@ -329,7 +356,9 @@ function checkGit(args: Word[], cwd: string | undefined, context: GuardContext):
       '`git reset --hard` throws away uncommitted work. Use `git stash`, `git restore <file>` or `git revert`, or ask the owner.',
     );
   }
-  if (sub === 'config' && isHooksPathWrite(texts)) return hooksPathDenied();
+  if (sub === 'config' && (isHooksPathWrite(texts) || dropsCoreSection(texts))) {
+    return hooksPathDenied();
+  }
   if (sub === 'push') return checkPush(rest, dir, context);
   return OK;
 }
@@ -343,6 +372,29 @@ function isHooksPathWrite(texts: string[]): boolean {
   if (texts.some((t) => t === '--get' || t === '--get-all' || t === 'get')) return false;
   return texts.some((t) => /^(--)?unset(-all)?$/.test(t)) || key < texts.length - 1;
 }
+
+/** Whether `git config` removes or renames the section that holds `core.hooksPath`. */
+function dropsCoreSection(texts: string[]): boolean {
+  const names: string[] = [];
+  let changesSection = false;
+  for (let i = 0; i < texts.length; i++) {
+    const text = texts[i] as string;
+    if (!text.startsWith('-')) names.push(text);
+    else if (isOption(text, '--remove-section', '--rename-section')) changesSection = true;
+    else if (takesConfigValue(text)) i++;
+  }
+  // Newer versions of git also take the action as a word: `git config remove-section core`.
+  if (!changesSection && /^(?:remove|rename)-section$/.test(names[0] ?? '')) {
+    changesSection = true;
+    names.shift();
+  }
+  return changesSection && names[0]?.toLowerCase() === 'core';
+}
+
+const takesConfigValue = (text: string) =>
+  /^-\w*f$/.test(text) ||
+  (!text.includes('=') &&
+    isOption(text, '--file', '--blob', '--type', '--default', '--value', '--comment', '--url'));
 
 const PUSH_FLAGS_WITH_VALUE = new Set([
   '-o',
@@ -399,17 +451,53 @@ function namesMain(target: string): boolean {
   );
 }
 
+const mergeDenied = () => deny('mergePullRequest', 'Only the owner merges pull requests.');
+
 function checkGh(args: Word[]): Verdict {
   const positional: string[] = [];
   for (let i = 0; i < args.length; i++) {
     const text = (args[i] as Word).text;
     if (text === '-R' || text === '--repo') i++;
-    else if (!text.startsWith('-')) positional.push(text);
+    else if (!text.startsWith('-')) {
+      if (positional.length === 0 && text === 'api') return checkGhApi(args.slice(i + 1));
+      positional.push(text);
+    }
   }
-  if (positional[0] === 'pr' && positional[1] === 'merge') {
-    return deny('mergePullRequest', 'Only the owner merges pull requests.');
+  return positional[0] === 'pr' && positional[1] === 'merge' ? mergeDenied() : OK;
+}
+
+/** Options of `gh api` that take a value. `-i` takes none, and may stand before a short one. */
+const API_OPTION =
+  /^(?:-i*([XfFHqtp])=?|--(method|field|raw-field|input|header|jq|template|preview|cache|hostname)(?:=|$))/;
+const API_BODY = new Set(['f', 'F', 'field', 'raw-field', 'input']);
+const MERGE_MUTATION = /mergePullRequest|enablePullRequestAutoMerge|mergeBranch/;
+
+function checkGhApi(args: Word[]): Verdict {
+  const endpoints: string[] = [];
+  let method = '';
+  let hasBody = false;
+  for (let i = 0; i < args.length; i++) {
+    const text = (args[i] as Word).text;
+    const option = API_OPTION.exec(text);
+    if (option) {
+      const name = option[1] ?? option[2] ?? '';
+      const attached = text.slice(option[0].length);
+      const value = attached || text.endsWith('=') ? attached : args[++i]?.text;
+      if (name === 'X' || name === 'method') method = (value ?? '').toUpperCase();
+      if (API_BODY.has(name)) hasBody = true;
+    } else if (!text.startsWith('-')) {
+      endpoints.push(text.split(/[?#]/)[0] ?? '');
+    }
   }
-  return OK;
+  method ||= hasBody ? 'POST' : 'GET';
+  // Matched on the end, because any part before it may be a variable.
+  const merges = endpoints.some(
+    (path) =>
+      (method === 'PUT' && /(?:^|\/)pulls\/[^/]*\/merge\/?$/i.test(path)) ||
+      (method === 'POST' && /\/merges\/?$/i.test(path) && /(?:^|\/)repos\//i.test(path)) ||
+      (/(?:^|\/)graphql\/?$/i.test(path) && args.some((a) => MERGE_MUTATION.test(a.text))),
+  );
+  return merges ? mergeDenied() : OK;
 }
 
 function checkRemove(
@@ -450,6 +538,197 @@ function checkRemove(
     }
   }
   return OK;
+}
+
+/** Part of a find expression, as far as it matters for what a delete reaches. */
+type FindStep = '(' | ')' | '!' | 'or' | 'delete' | 'other' | FindTest;
+
+interface FindTest {
+  test: string;
+  pattern: Word | undefined;
+}
+
+interface Find {
+  starts: Word[];
+  steps: FindStep[];
+  /** What -exec and the like run. */
+  commands: Word[][];
+}
+
+/** Options that may stand before the start paths, on Linux or macOS. */
+const FIND_OPTION = /^-(?:[HLPEXdsxfD]+|O\d|-)$/;
+const FIND_OPERATORS = new Map<string, FindStep>([
+  ['(', '('],
+  [')', ')'],
+  ['!', '!'],
+  ['-not', '!'],
+  ['-o', 'or'],
+  ['-or', 'or'],
+  [',', 'or'],
+  ['-delete', 'delete'],
+]);
+const FIND_TEST = /^-i?(?:name|path|regex)$/;
+/** These also take a pattern, but don't count as a test that narrows a delete. */
+const FIND_OTHER_PATTERN = /^-i?(?:wholename|lname)$/;
+
+function parseFind(args: Word[]): Find {
+  const starts: Word[] = [];
+  const steps: FindStep[] = [];
+  const commands: Word[][] = [];
+  let i = 0;
+  for (; i < args.length; i++) {
+    const word = args[i] as Word;
+    if (FIND_OPTION.test(word.text)) continue;
+    if (word.text.startsWith('-') || FIND_OPERATORS.has(word.text)) break;
+    starts.push(word);
+  }
+  for (; i < args.length; i++) {
+    const { text } = args[i] as Word;
+    if (FIND_TEST.test(text)) {
+      steps.push({ test: text, pattern: args[++i] });
+    } else if (/^-(?:exec|ok)(?:dir)?$/.test(text)) {
+      const end = endOfExec(args, i + 1);
+      const command = args.slice(i + 1, end);
+      commands.push(command);
+      steps.push(runsRemove(command, 0) ? 'delete' : 'other');
+      i = end;
+    } else {
+      if (FIND_OTHER_PATTERN.test(text)) i++;
+      steps.push(FIND_OPERATORS.get(text) ?? 'other');
+    }
+  }
+  return { starts: starts.length > 0 ? starts : [plain('.')], steps, commands };
+}
+
+/** Index of the `;`, or of the `+` after `{}`, that ends the command starting at `from`. */
+function endOfExec(args: Word[], from: number): number {
+  let i = from;
+  while (i < args.length) {
+    const text = args[i]?.text;
+    if (text === ';' || (text === '+' && args[i - 1]?.text === '{}')) break;
+    i++;
+  }
+  return i;
+}
+
+/** Whether a command is `rm`, or a shell whose script runs it. */
+function runsRemove(command: Word[], depth: number): boolean {
+  if (depth > MAX_DEPTH) return true;
+  const words = unwrap(command);
+  if (nameOf(words) === 'rm') return true;
+  const script = scriptOf(words);
+  return script !== undefined && scriptRunsRemove(script, depth + 1);
+}
+
+function scriptRunsRemove(script: string, depth: number): boolean {
+  if (depth > MAX_DEPTH) return true;
+  const { commands, nested } = parseShell(script);
+  return (
+    commands.some((command) => runsRemove(command, depth)) ||
+    nested.some((inner) => scriptRunsRemove(inner, depth + 1))
+  );
+}
+
+function checkFind(
+  args: Word[],
+  cwd: string | undefined,
+  context: GuardContext,
+  fromXargs: boolean,
+  depth: number,
+): Verdict {
+  const { starts, steps, commands } = parseFind(args);
+  if (steps.includes('delete')) {
+    const isRoot = (word: Word) =>
+      isWorktreeRoot(resolvePath(word, cwd, context.home), context.worktreeRoots);
+    const roots = [...new Set(starts.filter(isRoot).map((word) => word.text))];
+    const narrowed = !fromXargs && isNarrowed(steps, roots);
+    const targets = narrowed ? starts.filter((word) => !isRoot(word)) : starts;
+    const verdict = checkRemove([plain('-r'), plain('--'), ...targets], cwd, context, fromXargs);
+    if (!verdict.ok) return verdict;
+  }
+  for (const command of commands) {
+    const verdict = checkSimpleCommand(withoutFound(command), cwd, context, depth + 1);
+    if (!verdict.ok) return verdict;
+  }
+  return OK;
+}
+
+/** Drop the found paths (`{}`) from an `rm`: the start paths answer for them. */
+function withoutFound(command: Word[]): Word[] {
+  if (nameOf(unwrap(command)) !== 'rm') return command;
+  return command.filter(({ text }) => !text.startsWith('{}') || text.includes('..'));
+}
+
+const isWorktreeRoot = (path: string | undefined, roots: readonly string[]) =>
+  path !== undefined &&
+  roots.some((root) => pathParts(root).join('/') === pathParts(path).join('/'));
+
+/**
+ * Whether every branch of a find expression has a test that keeps it away from git's data and other
+ * worktrees, and every delete comes after one: `find . -delete -name x` deletes everything.
+ */
+function isNarrowed(steps: FindStep[], starts: string[]): boolean {
+  interface Group {
+    negated: boolean;
+    /** A test before the group narrows it. */
+    outside: boolean;
+    /** Every finished branch is narrowed. */
+    branches: boolean;
+    /** The current branch is narrowed. */
+    current: boolean;
+  }
+  const top: Group = { negated: false, outside: false, branches: true, current: false };
+  const outer: Group[] = [];
+  let group = top;
+  let negated = false;
+  for (const step of steps) {
+    if (step === '(') {
+      outer.push(group);
+      const outside = group.outside || group.current;
+      group = { negated, outside, branches: true, current: false };
+    } else if (step === ')') {
+      const narrowed = !group.negated && group.branches && group.current;
+      group = outer.pop() ?? top;
+      if (narrowed) group.current = true;
+    } else if (step === 'or') {
+      group.branches &&= group.current;
+      group.current = false;
+    } else if (step === 'delete') {
+      if (!group.current && !group.outside) return false;
+    } else if (typeof step === 'object' && !negated && testNarrows(step, starts)) {
+      group.current = true;
+    }
+    negated = step === '!';
+  }
+  return group === top && top.branches && top.current;
+}
+
+/** Whether a test can't match git's data, the other worktrees or the start path itself. */
+function testNarrows({ test, pattern }: FindTest, starts: string[]): boolean {
+  // An unknown pattern could match anything.
+  if (pattern === undefined || pattern.dynamic) return false;
+  if (test.endsWith('regex')) {
+    const text = pattern.text.replace(/[\\[\]]/g, '');
+    return !/^[.*+^$()]*$/.test(text) && !/\.(?:git|worktrees)(?![\w.-])/i.test(text);
+  }
+  const glob = pattern.text.replaceAll('\\', '');
+  if (test.endsWith('name')) {
+    const names = ['.git', '.worktrees', ...starts.map(baseName)];
+    return !names.some((name) => globMatches(glob, name));
+  }
+  // In a path, `*` also matches `/`, so what follows the first one says little.
+  const star = glob.indexOf('*');
+  const head = star === -1 ? glob : glob.slice(0, star + 1);
+  return !starts.some((start) => {
+    const root = start.replace(/(?<!\/)\/+$/, '') || '.';
+    const depth = root.split('/').length + 1;
+    const top = head.split('/').slice(0, depth).join('/');
+    return (
+      globMatches(head, root) ||
+      globMatches(top, `${root}/.git`) ||
+      globMatches(top, `${root}/.worktrees`)
+    );
+  });
 }
 
 const pathParts = (path: string) => path.split('/').filter((part) => part !== '');
