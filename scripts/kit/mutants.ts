@@ -4,6 +4,7 @@
 import { spawn } from 'node:child_process';
 import {
   copyFileSync,
+  existsSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -49,22 +50,18 @@ type Outcome = { result: Result; reason?: string };
 class RunnerError extends Error {}
 
 // A detached group lets a timeout or Ctrl-C stop the test and its descendants together.
-function run(cwd: string, command: string, args: string[], ms: number) {
-  return new Promise<{ code: number | null; output: string; timedOut: boolean }>((done, reject) => {
+function run(cwd: string, command: string, args: string[], ms: number, signal: AbortSignal) {
+  return new Promise<{ code: number | null; timedOut: boolean }>((done, reject) => {
     const env: NodeJS.ProcessEnv = { ...process.env, npm_config_offline: 'true' };
     delete env['NODE_TEST_CONTEXT'];
     const child = spawn(command, args, {
       cwd,
       env,
       detached: true,
-      stdio: ['ignore', 'pipe', 'ignore'],
-    });
-    let output = '';
-    child.stdout.setEncoding('utf8').on('data', (chunk: string) => {
-      output = (output + chunk).slice(-128);
+      stdio: 'ignore',
     });
     let timedOut = false;
-    let interrupted = false;
+
     const stop = () => {
       if (child.pid) {
         try {
@@ -74,12 +71,7 @@ function run(cwd: string, command: string, args: string[], ms: number) {
         }
       }
     };
-    const interrupt = () => {
-      interrupted = true;
-      stop();
-    };
-    process.once('SIGINT', interrupt);
-    process.once('SIGTERM', interrupt);
+    signal.addEventListener('abort', stop, { once: true });
     const timer = setTimeout(() => {
       timedOut = true;
       stop();
@@ -87,15 +79,20 @@ function run(cwd: string, command: string, args: string[], ms: number) {
     child.on('error', () => reject(new Error('could not start tests')));
     child.once('close', (code) => {
       clearTimeout(timer);
-      process.off('SIGINT', interrupt);
-      process.off('SIGTERM', interrupt);
-      if (interrupted) reject(new RunnerError('interrupted'));
-      else done({ code, output, timedOut });
+      signal.removeEventListener('abort', stop);
+      if (signal.aborted) reject(new RunnerError('interrupted'));
+      else done({ code, timedOut });
     });
   });
 }
 
-async function attempt(root: string, files: string[], m: Mutant, ms: number): Promise<Outcome> {
+async function attempt(
+  root: string,
+  files: string[],
+  m: Mutant,
+  ms: number,
+  signal: AbortSignal,
+): Promise<Outcome> {
   const copy = mkdtempSync(join(tmpdir(), 'kc-mutant-'));
   try {
     // Copy regular files only. No links, Git state, ignored files or shared workspace modules.
@@ -121,7 +118,9 @@ async function attempt(root: string, files: string[], m: Mutant, ms: number): Pr
       path,
       text.replace(m.search, () => m.replacement),
     );
-    const { code, output, timedOut } = await run(
+    // Keep the verdict separate from anything the test writes to stdout.
+    const verdict = join(copy, '.kc-verdict');
+    const { code, timedOut } = await run(
       copy,
       process.execPath,
       [
@@ -131,11 +130,15 @@ async function attempt(root: string, files: string[], m: Mutant, ms: number): Pr
         '--experimental-test-isolation=none',
         '--test-reporter',
         resolve(import.meta.dirname, 'mutant-reporter.ts'),
+        '--test-reporter-destination',
+        verdict,
         m.test,
       ],
       ms,
+      signal,
     );
     if (timedOut) return { result: 'timeout' };
+    const output = existsSync(verdict) ? readFileSync(verdict, 'utf8') : '';
     if (code === 1 && output === 'failed') return { result: 'killed' };
     if (code === 0 && output === 'passed') return { result: 'survived' };
     return { result: 'error', reason: 'test runner failed or ran no tests' };
@@ -168,7 +171,20 @@ export async function runMutants(
   const selected = catalogue.filter((m) => !patterns.length || patterns.some((p) => matches(m, p)));
   if (values.list) return { catalogue: selected, pending };
 
-  const baseline = await run(root, 'npm', ['test', '--silent'], 180000).catch((error) => {
+  // Keep signal handlers installed during copying and cleanup as well as test execution.
+  const controller = new AbortController();
+  const interrupt = () => controller.abort();
+  const signals = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const;
+  for (const signal of signals) process.on(signal, interrupt);
+  try {
+    return await execute(root, selected, timeout, controller.signal);
+  } finally {
+    for (const signal of signals) process.off(signal, interrupt);
+  }
+}
+
+async function execute(root: string, selected: Mutant[], timeout: number, signal: AbortSignal) {
+  const baseline = await run(root, 'npm', ['test', '--silent'], 180000, signal).catch((error) => {
     if (error instanceof RunnerError) throw error;
     throw new RunnerError('could not start baseline: npm test --silent');
   });
@@ -182,7 +198,7 @@ export async function runMutants(
   for (const m of selected) {
     let outcome: Outcome;
     try {
-      outcome = await attempt(realpathSync(root), files, m, timeout);
+      outcome = await attempt(realpathSync(root), files, m, timeout, signal);
     } catch (error) {
       if (error instanceof RunnerError) throw error;
       outcome = { result: 'error', reason: 'could not copy, apply or run mutant' };
@@ -193,6 +209,10 @@ export async function runMutants(
   return { baseline: 'passed', results, totals, pending };
 }
 
+export function exitCode(results: readonly Outcome[]): number {
+  return results.some((m) => m.result !== 'killed') ? 1 : 0;
+}
+
 export async function mutants(root: string, args: string[]): Promise<number> {
   const json = args.includes('--json');
   try {
@@ -200,7 +220,7 @@ export async function mutants(root: string, args: string[]): Promise<number> {
     const report = await runMutants(root, coreMutants, args);
     if (json) console.log(JSON.stringify(report));
     else {
-      if (report.catalogue) {
+      if ('catalogue' in report) {
         for (const m of report.catalogue) console.log(m.id, m.gate, m.file, m.description);
       } else {
         console.log('baseline passed: npm test --silent');
@@ -215,7 +235,7 @@ export async function mutants(root: string, args: string[]): Promise<number> {
       for (const p of pending)
         console.log([p.result, p.gate, p.task, p.area].filter(Boolean).join(' '));
     }
-    return report.results?.some((m) => m.result !== 'killed') ? 1 : 0;
+    return 'results' in report ? exitCode(report.results) : 0;
   } catch (error) {
     const message =
       error instanceof RunnerError ? error.message : 'invalid arguments or unavailable catalogue';

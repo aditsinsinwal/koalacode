@@ -41,8 +41,8 @@ export const coreMutants = [
     'validate.unknown',
     validation,
     'validate',
-    "if (!Object.hasOwn(fields, name)) return refuse(fieldIn(path, name), 'unknown-field');",
-    '',
+    'for (const name of given.keys())',
+    'for (const name of [])',
     'Silently drop unknown fields.',
   ),
   change(
@@ -122,8 +122,8 @@ export const coreMutants = [
     'chain.previous',
     chain,
     'event-log',
-    "if (content.prev_hash !== lastHash) return broken('prev-hash');",
-    '',
+    'if (content.prev_hash !== lastHash)',
+    'if (false)',
     'Ignore the previous hash.',
   ),
   change(

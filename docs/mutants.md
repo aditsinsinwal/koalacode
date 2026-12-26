@@ -10,11 +10,16 @@ unit suite. CI runs this through `scripts/kc verify --only mutants`.
   substrings in ids or gates. Each pattern must match an active mutant.
 - Add `--json` to either a list or a run for machine-readable output in catalogue order.
 
-Only **killed** counts as proof. A test failed after the change. **Survived** means the tests
+Only **killed** counts as proof. An assertion failed after the change. **Survived** means the tests
 still passed. Add a test for the missing behavior. **Timeout** means the test exceeded 15
-seconds. **Error** includes a stale or ambiguous search, a broken test process or no tests.
+seconds. **Error** includes a stale or ambiguous search, a broken test process, a runtime
+exception or no active tests.
 All three fail the command. **Pending** names the task that will add a gate and is excluded
 from the totals.
+
+The temporary copy excludes links and `node_modules`. Target tests that use built-ins and
+relative imports. A test that needs an installed dependency will require isolated dependency
+setup before it can serve as evidence.
 
 ## When a gate lands
 

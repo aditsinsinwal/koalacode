@@ -18,5 +18,5 @@ local test edits and leave the checkout intact after interruption.
 
 Use a fresh copy of tracked and non-ignored new files. Skip links so a write cannot follow
 one back to the checkout. Run the full unit baseline once, then the targeted Node test in
-each copy. Require a failing test event and exit code 1. A loader failure or a crashed
+each copy. Require a failing assertion and exit code 1. A loader failure or a crashed
 process alone gives no evidence about the gate.
