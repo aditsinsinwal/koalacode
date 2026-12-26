@@ -320,6 +320,15 @@ const TIMEOUT = '    timeout-minutes: 5\n';
 /** The sample's jobs, indented twice as far. */
 const wide = (text: string) => text.replace(/^ +/gm, (spaces) => spaces + spaces);
 
+test('a key after the jobs is not read as a job', () => {
+  assert.deepEqual(
+    scanWorkflows([
+      { path: '.github/workflows/x.yml', text: `${workflow.trimEnd()}\nenv:\n  A: b\n` },
+    ]),
+    [],
+  );
+});
+
 const reported: Array<[name: string, message: RegExp, text: string]> = [
   // Top-level permissions
   ...(

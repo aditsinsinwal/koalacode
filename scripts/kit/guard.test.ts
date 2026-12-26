@@ -614,6 +614,7 @@ const followUps: Array<[rule: string, expected: string, commands: string[]]> = [
       'find . -not -name x -delete',
       'find . ! -name x -delete',
       'find . -name x -o -type f -delete',
+      'find . \\( -type f -o -name x \\) -delete',
     ],
   ],
   [

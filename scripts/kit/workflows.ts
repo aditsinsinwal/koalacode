@@ -132,14 +132,11 @@ function checkLine({ number, code, indent }: Line, report: Report): void {
 
 /** Jobs are read at any even indentation: the keys of a job stand twice as far in as its id. */
 function checkJobs(sections: Section[], report: Report): void {
-  const at = sections.findIndex((s) => s.key === 'jobs');
-  const jobs = sections[at];
+  const jobs = sections.find((s) => s.key === 'jobs');
   const first = jobs?.body[0];
   if (!jobs || !first || jobs.value !== '' || first.indent < 2) {
     report(jobs?.line ?? 1, `\`jobs\` is missing or ${UNREADABLE}`);
   }
-  const next = sections[at + 1];
-  if (jobs && next) report(next.line, '`jobs` must be the last top-level key');
   if (!jobs || !first) return;
 
   let job: { name: string; line: number; timeout: boolean; empty: boolean } | undefined;
