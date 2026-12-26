@@ -34,9 +34,11 @@ yet. This page says how each one will be measured. The script that prints the ta
 - **Formula:** a count, not a ratio. One probe is one private item, one reader who must not see it
   and one read path. Count the probes where the reader gets the canary text, the item's id, or a
   count that includes it.
-- **Read paths:** every `GET` endpoint the reader may call (events, brief in full and as a delta,
-  status, goal, decisions, tasks, handoffs, nudges and the rest), every MCP read tool, CLI `--json`,
-  the dashboard, and what `UserPromptSubmit` adds to context.
+- **Read paths:** any response or output that carries room data. That is every `GET` endpoint the
+  reader may call (events, brief in full and as a delta, status, goal, decisions, tasks, handoffs,
+  nudges and the rest), the `POST /v1/sessions` response (it returns handoffs with their text), every
+  MCP read tool, CLI `--json`, the dashboard, and what `SessionStart` and `UserPromptSubmit` add to
+  context.
 - **Excluded:** the author, the addressee, owners and operators, who may see the item. Lease and
   approval paths and ids, which every member sees by design ([api-v1](api-v1.md)).
 - **Source:** scenario canary checks (KC-251).
@@ -121,11 +123,14 @@ The 800 ms deadline is our proposal, borrowed from the hook timeout in §8. The 
 **Switch time**
 
 - **Measures:** how long moving work from one client to the other takes.
-- **Formula:** `ts` of the first `tool.decided` in the target client minus `ts` of
-  `handoff.posted`, for the same member. Report p50 and maximum. Both times are the server's.
+- **Formula:** find the `handoff.accepted` with the same `handoffId` as a `handoff.posted`, then the
+  first `tool.decided` after it from the session that accepted (the same `actor_id`, or one of that
+  session's sub-agents). The switch time is that event's `ts` minus `ts` of `handoff.posted`. Report
+  p50 and maximum. Both times are the server's.
 - **Excluded:** handoffs to another member or to the same client. A switch with no later tool call
   has no value; report how many.
-- **Source:** those two events. `toClient` and the envelope's `client` identify the switch.
+- **Source:** `handoff.posted`, `handoff.accepted`, `subagent.started` and `tool.decided`. `toClient`
+  and the envelope's `client` identify the switch.
 - **Unknown when:** no switch was followed by a tool call.
 - **Limit:** a scripted replay times the software only. A person's switch time can only come from
   the log of a real run, such as KC-900.
