@@ -237,15 +237,20 @@ function unwrap(command: Word[], names: readonly string[] = COMMANDS): Word[] {
   return command.slice(i);
 }
 
+interface ScriptContext extends GuardContext {
+  /** The whole command names a GraphQL merge. The query may be in a heredoc or a variable. */
+  namesMerge: boolean;
+}
+
 /** Decide whether a shell command may run. */
 export function checkCommand(command: string, context: GuardContext): Verdict {
-  return checkScript(command, context, 0);
+  return checkScript(command, { ...context, namesMerge: MERGE_MUTATION.test(command) }, 0);
 }
 
 const nestedTooDeeply = () =>
   deny('guardBypass', 'This command nests shells too deeply to check. Run it in steps.');
 
-function checkScript(script: string, context: GuardContext, depth: number): Verdict {
+function checkScript(script: string, context: ScriptContext, depth: number): Verdict {
   if (depth > MAX_DEPTH) return nestedTooDeeply();
   const { commands, nested } = parseShell(script);
   let cwd: string | undefined = context.cwd;
@@ -265,10 +270,6 @@ function checkScript(script: string, context: GuardContext, depth: number): Verd
     }
     const verdict = checkSimpleCommand(raw, cwd, context, depth);
     if (!verdict.ok) return verdict;
-    // The query may come from a heredoc or a variable, so the whole script counts.
-    const texts = args.map(({ text }) => text);
-    const isGraphql = name === 'gh' && texts.includes('api') && texts.some((t) => GRAPHQL.test(t));
-    if (isGraphql && MERGE_MUTATION.test(script)) return mergeDenied();
   }
   for (const inner of nested) {
     const verdict = checkScript(inner, context, depth + 1);
@@ -281,7 +282,7 @@ function checkScript(script: string, context: GuardContext, depth: number): Verd
 function checkSimpleCommand(
   raw: Word[],
   cwd: string | undefined,
-  context: GuardContext,
+  context: ScriptContext,
   depth: number,
 ): Verdict {
   if (depth > MAX_DEPTH) return nestedTooDeeply();
@@ -297,7 +298,7 @@ function checkSimpleCommand(
   const args = words.slice(1);
   if (name === 'git') return checkGit(args, cwd, context);
   if (name === 'rm') return checkRemove(args, cwd, context, runsXargs(raw));
-  if (name === 'gh') return checkGh(args);
+  if (name === 'gh') return checkGh(args, context.namesMerge);
   const script = scriptOf(words);
   if (script === undefined) return OK;
   return checkScript(script, { ...context, cwd: cwd ?? '/' }, depth + 1);
@@ -457,13 +458,14 @@ function namesMain(target: string): boolean {
 
 const mergeDenied = () => deny('mergePullRequest', 'Only the owner merges pull requests.');
 
-function checkGh(args: Word[]): Verdict {
+function checkGh(args: Word[], namesMerge: boolean): Verdict {
   const positional: string[] = [];
   for (let i = 0; i < args.length; i++) {
     const text = (args[i] as Word).text;
     if (text === '-R' || text === '--repo') i++;
     else if (!text.startsWith('-')) {
-      if (positional.length === 0 && text === 'api') return checkGhApi(args.slice(i + 1));
+      if (positional.length === 0 && text === 'api')
+        return checkGhApi(args.slice(i + 1), namesMerge);
       positional.push(text);
     }
   }
@@ -477,7 +479,7 @@ const API_BODY = new Set(['f', 'F', 'field', 'raw-field', 'input']);
 const GRAPHQL = /(?:^|\/)graphql\/?$/i;
 const MERGE_MUTATION = /mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest|mergeBranch/;
 
-function checkGhApi(args: Word[]): Verdict {
+function checkGhApi(args: Word[], namesMerge: boolean): Verdict {
   const endpoints: string[] = [];
   let method = '';
   let hasBody = false;
@@ -500,7 +502,7 @@ function checkGhApi(args: Word[]): Verdict {
     (path) =>
       (method === 'PUT' && /(?:^|\/)pulls\/[^/]*\/merge\/?$/i.test(path)) ||
       (method === 'POST' && /\/merges\/?$/i.test(path) && /(?:^|\/)repos\//i.test(path)) ||
-      (GRAPHQL.test(path) && args.some((a) => MERGE_MUTATION.test(a.text))),
+      (GRAPHQL.test(path) && (namesMerge || args.some((a) => MERGE_MUTATION.test(a.text)))),
   );
   return merges ? mergeDenied() : OK;
 }
@@ -640,7 +642,7 @@ function scriptRunsRemove(script: string, depth: number): boolean {
 function checkFind(
   args: Word[],
   cwd: string | undefined,
-  context: GuardContext,
+  context: ScriptContext,
   fromXargs: boolean,
   depth: number,
 ): Verdict {

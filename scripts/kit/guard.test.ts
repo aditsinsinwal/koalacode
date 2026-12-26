@@ -528,6 +528,13 @@ const followUps: Array<[rule: string, expected: string, commands: string[]]> = [
       `gh api graphql -f query="$(cat <<'EOF'\nmutation {\n  mergePullRequest(input: {}) { clientMutationId }\n}\nEOF\n)"`,
       `gh api graphql --input - <<'EOF'\n{"query": "mutation { mergePullRequest(input: {}) { clientMutationId } }"}\nEOF`,
       `Q='mutation { mergePullRequest(input: {}) { clientMutationId } }'; gh api graphql -f query="$Q"`,
+      `Q='mutation { mergePullRequest(input: {}) { clientMutationId } }'; R=$(gh api graphql -f query="$Q")`,
+      `Q='mutation { mergePullRequest(input: {}) { clientMutationId } }'; echo "$(gh api graphql -f query="$Q")"`,
+      `Q='mutation { mergePullRequest(input: {}) { clientMutationId } }'; if true; then out=\`gh api graphql -f query="$Q"\`; fi`,
+      `export Q='mutation { mergePullRequest(input: {}) { clientMutationId } }'; bash -c 'gh api graphql -f query="$Q"'`,
+      `Q='mutation { mergePullRequest(input: {}) { clientMutationId } }'; find . -name x -exec gh api graphql -f query="$Q" \\;`,
+      // Part of the name is quoted, so only the word itself shows it.
+      `gh api graphql -f query='mutation { merge''PullRequest(input: {}) { clientMutationId } }'`,
     ],
   ],
   [
@@ -540,6 +547,7 @@ const followUps: Array<[rule: string, expected: string, commands: string[]]> = [
       'gh pr checks 3',
       'gh pr create --title "mergePullRequest"',
       'gh pr create --title graphql --body "about mergePullRequest"',
+      'gh api repos/o/r/issues/3/comments -f body="see mergePullRequest"',
       `gh api graphql -f query="$(cat <<'EOF'\nquery { viewer { login } }\nEOF\n)"`,
       'gh issue create --body "gh api -X PUT repos/o/r/pulls/3/merge"',
       'gh api user',

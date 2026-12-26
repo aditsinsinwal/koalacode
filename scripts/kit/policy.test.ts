@@ -269,7 +269,7 @@ test('a quoted e is found after options and as the value of args', () => {
   }
 });
 
-test('a quoted e is found in the list of arguments, whatever stands before it', () => {
+test('a quoted e is found after codex, whatever stands between them', () => {
   const short = 'e';
   for (const text of [
     `spawn('codex', [...flags, '${short}', prompt])`,
@@ -278,6 +278,18 @@ test('a quoted e is found in the list of arguments, whatever stands before it', 
     `run({ command: 'codex', cwd: d, args: ['${short}'] })`,
     `spawn('codex', [\n  // The prompt follows\n  '${short}',\n  prompt,\n])`,
     `spawn('codex', [/* run */'${short}'])`,
+    `spawn(['codex', ...flags, '${short}', p])`,
+    `spawn(['codex', flag, '${short}', p])`,
+    `const argv = ['codex', ...flags, '${short}', prompt];`,
+    `subprocess.run(["codex", *flags, "${short}", prompt])`,
+    `Bun.spawn(['codex', '-C', join(a, b), '${short}'])`,
+    `spawn(['npx', 'codex', ...flags, '${short}'])`,
+    `spawn('codex', flags.concat('${short}', p))`,
+    `['claude', 'codex', '${short}']`,
+    `['claude', 'codex', '-m', model, '${short}']`,
+    `spawn('codex', args('${short}'))`,
+    `run('codex', { cwd }, ['${short}'])`,
+    `run({ command: 'codex', env: { A: '1' }, args: ['${short}'] })`,
   ]) {
     assert.equal(count(scanModelCalls(file(text))), 1, text);
   }
@@ -291,7 +303,7 @@ test('a quoted e further on is not a Codex run', () => {
     `['claude', 'codex'].map((c) => c + '${short}')`,
     `['claude', 'codex', 'x'].map((c) => c + '${short}')`,
     `['claude', 'codex', 'x', '${short}']`,
-    `if (client === 'codex' && key === '${short}') stop();`,
+    `const names = ["claude-code", "codex"].map((c) => c + "${short}")`,
   ]) {
     assert.deepEqual(scanModelCalls(file(text)), [], text);
   }

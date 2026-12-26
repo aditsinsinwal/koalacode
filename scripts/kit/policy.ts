@@ -167,9 +167,11 @@ const quotedRun = (program: string, args: string) =>
   new RegExp(`${quotedProgram(program)}[^;]{0,300}?(['"\`])(?:${args})`);
 
 /*
- * A quoted `e` is too common to look for anywhere in the statement. It counts as the first argument,
- * or after quoted options that may each have a value, quoted or a variable.
+ * A quoted `e` counts anywhere in the statement after `codex`. In a list of clients, `codex` follows
+ * `claude`: there it counts only next to it, or after quoted options that may each have a value.
  */
+const IN_CLIENT_LIST = `(?:'claude(?:-code)?'|"claude(?:-code)?")\\s{0,20},\\s{0,20}`;
+const SHORT_EXEC = new RegExp(`(?<!${IN_CLIENT_LIST})${quotedRun('codex', 'e\\2').source}`);
 const BETWEEN = '[\\s,[\\]()]{0,300}';
 const quotedText = (first: string) =>
   `(?:${["'", '"', '`'].map((q) => `${q}${first}(?:\\\\.|[^\\\\\\n${q}]){0,300}${q}`).join('|')})`;
@@ -177,14 +179,6 @@ const QUOTED_OPTION = `${quotedText('-')}${BETWEEN}(?:(?:${quotedText('(?!-)')}|
 const ARGS_KEY = `(?:['"]?args['"]?\\s{0,300}:\\s{0,300}\\[${BETWEEN})?`;
 const QUOTED_SHORT_EXEC = new RegExp(
   `${quotedProgram('codex')}${BETWEEN}${ARGS_KEY}(?:${QUOTED_OPTION}){0,20}(['"\`])e\\2`,
-);
-
-/*
- * Or anywhere in the list of arguments that comes next, whatever stands before it: a spread, a call or a
- * comment.
- */
-const LISTED_SHORT_EXEC = new RegExp(
-  `${quotedProgram('codex')}[^;[\\]{}]{0,200}\\[(?:[^;]{0,300}?[,\\s/])?(['"\`])e\\2\\s{0,100}[,\\]]`,
 );
 
 const MODEL_RULES: Rule[] = [
@@ -219,8 +213,8 @@ const MODEL_RULES: Rule[] = [
     message: 'runs Codex unattended',
   },
   { pattern: quotedRun('codex', 'exec\\2'), message: 'runs Codex unattended' },
+  { pattern: SHORT_EXEC, message: 'runs Codex unattended' },
   { pattern: QUOTED_SHORT_EXEC, message: 'runs Codex unattended' },
-  { pattern: LISTED_SHORT_EXEC, message: 'runs Codex unattended' },
 ];
 
 /** BRIEF §2 rules 1, 3 and 5: no model SDK, no model or auth host, no unattended client runs. */
