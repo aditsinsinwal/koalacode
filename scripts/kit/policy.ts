@@ -179,6 +179,14 @@ const QUOTED_SHORT_EXEC = new RegExp(
   `${quotedProgram('codex')}${BETWEEN}${ARGS_KEY}(?:${QUOTED_OPTION}){0,20}(['"\`])e\\2`,
 );
 
+/*
+ * Or anywhere in the list of arguments that comes next, whatever stands before it: a spread, a call or a
+ * comment.
+ */
+const LISTED_SHORT_EXEC = new RegExp(
+  `${quotedProgram('codex')}[^;[\\]{}]{0,200}\\[(?:[^;]{0,300}?[,\\s/])?(['"\`])e\\2\\s{0,100}[,\\]]`,
+);
+
 const MODEL_RULES: Rule[] = [
   {
     pattern: new RegExp(
@@ -212,6 +220,7 @@ const MODEL_RULES: Rule[] = [
   },
   { pattern: quotedRun('codex', 'exec\\2'), message: 'runs Codex unattended' },
   { pattern: QUOTED_SHORT_EXEC, message: 'runs Codex unattended' },
+  { pattern: LISTED_SHORT_EXEC, message: 'runs Codex unattended' },
 ];
 
 /** BRIEF §2 rules 1, 3 and 5: no model SDK, no model or auth host, no unattended client runs. */

@@ -269,6 +269,20 @@ test('a quoted e is found after options and as the value of args', () => {
   }
 });
 
+test('a quoted e is found in the list of arguments, whatever stands before it', () => {
+  const short = 'e';
+  for (const text of [
+    `spawn('codex', [...flags, '${short}', prompt])`,
+    `spawn('codex', [flag, '${short}', prompt])`,
+    `spawn('codex', ['-C', join(a, b), '${short}'])`,
+    `run({ command: 'codex', cwd: d, args: ['${short}'] })`,
+    `spawn('codex', [\n  // The prompt follows\n  '${short}',\n  prompt,\n])`,
+    `spawn('codex', [/* run */'${short}'])`,
+  ]) {
+    assert.equal(count(scanModelCalls(file(text))), 1, text);
+  }
+});
+
 test('a quoted e further on is not a Codex run', () => {
   const short = 'e';
   for (const text of [
@@ -298,6 +312,7 @@ for (const [name, text] of [
   ['many unfinished values', `'claude', '${'-'}-print=x `.repeat(20_000)],
   ['one unfinished value', `'claude', '${'-'}-print=${'x'.repeat(200_000)}`],
   ['a long gap', `'codex'${', ['.repeat(100_000)}`],
+  ['many lists of arguments', `'codex', [a, `.repeat(20_000)],
   ['many long gaps', `'codex'${' '.repeat(2_000)}`.repeat(200)],
   ['many slashes', `'${'/'.repeat(200_000)}`],
 ] as const) {
@@ -452,6 +467,16 @@ const reported: Array<[name: string, message: RegExp, text: string]> = [
     replaced(`jobs:\n${JOB}`, `"jobs":\n${JOB.replace(TIMEOUT, '')}`),
   ],
   ['unreadable: an action on the next line', /./, replaced(STEP, '- uses:\n          a/b@v1')],
+  [
+    'unreadable: a flow mapping at the top level',
+    /cannot read/,
+    replaced('jobs:\n', '{permissions: write-all}\njobs:\n'),
+  ],
+  [
+    'unreadable: a key with a question mark in a job',
+    /cannot read/,
+    replaced('    steps:\n', '    ? permissions\n    : write-all\n    steps:\n'),
+  ],
   ['unreadable: a space before the colon', /./, replaced(STEP, '- uses : a/b@v1')],
 ];
 

@@ -265,6 +265,10 @@ function checkScript(script: string, context: GuardContext, depth: number): Verd
     }
     const verdict = checkSimpleCommand(raw, cwd, context, depth);
     if (!verdict.ok) return verdict;
+    // The query may come from a heredoc or a variable, so the whole script counts.
+    const texts = args.map(({ text }) => text);
+    const isGraphql = name === 'gh' && texts.includes('api') && texts.some((t) => GRAPHQL.test(t));
+    if (isGraphql && MERGE_MUTATION.test(script)) return mergeDenied();
   }
   for (const inner of nested) {
     const verdict = checkScript(inner, context, depth + 1);
@@ -470,7 +474,8 @@ function checkGh(args: Word[]): Verdict {
 const API_OPTION =
   /^(?:-i*([XfFHqtp])=?|--(method|field|raw-field|input|header|jq|template|preview|cache|hostname)(?:=|$))/;
 const API_BODY = new Set(['f', 'F', 'field', 'raw-field', 'input']);
-const MERGE_MUTATION = /mergePullRequest|enablePullRequestAutoMerge|mergeBranch/;
+const GRAPHQL = /(?:^|\/)graphql\/?$/i;
+const MERGE_MUTATION = /mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest|mergeBranch/;
 
 function checkGhApi(args: Word[]): Verdict {
   const endpoints: string[] = [];
@@ -495,7 +500,7 @@ function checkGhApi(args: Word[]): Verdict {
     (path) =>
       (method === 'PUT' && /(?:^|\/)pulls\/[^/]*\/merge\/?$/i.test(path)) ||
       (method === 'POST' && /\/merges\/?$/i.test(path) && /(?:^|\/)repos\//i.test(path)) ||
-      (/(?:^|\/)graphql\/?$/i.test(path) && args.some((a) => MERGE_MUTATION.test(a.text))),
+      (GRAPHQL.test(path) && args.some((a) => MERGE_MUTATION.test(a.text))),
   );
   return merges ? mergeDenied() : OK;
 }
@@ -567,9 +572,12 @@ const FIND_OPERATORS = new Map<string, FindStep>([
   [',', 'or'],
   ['-delete', 'delete'],
 ]);
-const FIND_TEST = /^-i?(?:name|path|regex)$/;
-/** These also take a pattern, but don't count as a test that narrows a delete. */
-const FIND_OTHER_PATTERN = /^-i?(?:wholename|lname)$/;
+const FIND_TEST = /^-i?(?:name|path)$/;
+/**
+ * These also take a pattern, but don't count as a test that narrows a delete. What a regular expression
+ * can match is too hard to tell.
+ */
+const FIND_OTHER_PATTERN = /^-i?(?:wholename|lname|regex)$/;
 
 function parseFind(args: Word[]): Find {
   const starts: Word[] = [];
@@ -707,10 +715,6 @@ function isNarrowed(steps: FindStep[], starts: string[]): boolean {
 function testNarrows({ test, pattern }: FindTest, starts: string[]): boolean {
   // An unknown pattern could match anything.
   if (pattern === undefined || pattern.dynamic) return false;
-  if (test.endsWith('regex')) {
-    const text = pattern.text.replace(/[\\[\]]/g, '');
-    return !/^[.*+^$()]*$/.test(text) && !/\.(?:git|worktrees)(?![\w.-])/i.test(text);
-  }
   const glob = pattern.text.replaceAll('\\', '');
   if (test.endsWith('name')) {
     const names = ['.git', '.worktrees', ...starts.map(baseName)];
