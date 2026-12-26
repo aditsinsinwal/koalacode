@@ -1,0 +1,2217 @@
+# Server API v1
+
+Contract version: **1.0**. The exact shapes are the types in `packages/core/src/api.ts`. This page
+explains how they behave. A test keeps the examples here equal to the type-checked ones.
+
+All example data is made up.
+
+## Basics
+
+- JSON over HTTP, UTF-8. Every path starts with `/v1`.
+- A success is always HTTP 200 with the result as the body. Anything else is an error:
+  `{ "error": { "code", "params", "message", "next" } }`. `message` says what happened and `next` says
+  what the person can do. Branch only on `code`.
+- Every field in a response is always present. `null` means "none". `"unknown"` means nobody told
+  us. In a request, a field marked optional in the types may be left out. A field the server does
+  not know is refused.
+- Field names are camelCase. The attribution envelope is the exception: it keeps the brief's
+  names, such as `event_id`.
+- Times are UTC with milliseconds, by the server's clock.
+- Paths are relative to the repository root, use `/`, and never contain `..`. An absolute path is
+  refused, because it would reveal a member's folder names.
+- Ids are opaque. Never parse one.
+
+## Headers
+
+| Header              | When                       | Meaning                                                                                     |
+| ------------------- | -------------------------- | ------------------------------------------------------------------------------------------- |
+| `Authorization`     | always, except where noted | `Bearer kc_<token>`                                                                         |
+| `Koala-Version`     | always                     | The oldest contract version that has everything this request uses, such as `1.0`            |
+| `Koala-Client`      | always                     | `claude-code`, `codex`, `cli` or `dashboard`                                                |
+| `Koala-Session`     | an agent is acting         | The session id given to `POST /v1/sessions`                                                 |
+| `Koala-Subagent`    | a sub-agent is acting      | The id given to `POST /v1/sessions/{id}/subagents`                                          |
+| `Koala-Correlation` | always                     | One id per user prompt, or per command when a person acts. Missing is recorded as `unknown` |
+| `Koala-Causation`   | optional                   | The `event_id` that led to this request                                                     |
+| `Koala-Model`       | an agent is acting         | The model, if the client knows it. Missing is recorded as `unknown`                         |
+
+**Who is acting.** The token decides the person. With `Koala-Session`, the actor is that agent
+session, or the sub-agent. Without it, the actor is the person. A session that the server does not
+know, that has ended, or that belongs to someone else gives `principalUnresolved`. The server never
+falls back to the person in that case.
+
+**Agents and the `koala` command.** An agent that runs `koala` in a shell could leave the session
+header out and look like a person. The CLI must send `Koala-Session` whenever it runs inside an
+agent session. This guards against mistakes. It is not a security boundary.
+
+## Versions
+
+- Within `/v1` the contract only grows. We add endpoints, optional request fields, response fields,
+  event kinds, error codes and enum values. We never remove, rename or change the meaning of one.
+  Each addition raises the minor version.
+- **Clients must accept what they don't know.** Ignore unknown response fields and event kinds.
+  Treat a denial with an unknown code as a denial, and show its `message` and `next`.
+- **`Koala-Version` is what the request needs, not what the client is.** A client built for 1.4 that
+  only uses 1.0 features sends `1.0`, and works with a 1.0 server.
+- The server answers `versionMismatch` in two cases:
+  - the major is different. `upgrade` names the older side;
+  - the minor is higher than the server's. `upgrade` is `server`.
+- A missing or malformed header gives `versionMismatch` with `requestVersion: null` and
+  `upgrade: "client"`.
+- `GET /v1/health` ignores the header, so `koala doctor` can always compare versions.
+
+## Who can see what
+
+- `shared` items are visible to every member with a role.
+- `private` items are visible to their author, the person they are addressed to, owners and
+  operators.
+- The same filter applies to every read, the brief and counts included. An item you can't see gives
+  the same `notFound` as one that does not exist.
+- Leases and approvals are always visible to every member, even from a private session, because
+  others have to work around them. They hold paths and ids, never text.
+
+## Endpoints
+
+"People only" means an agent session gets `roleDenied` with `reason: "person-only"`.
+
+Any endpoint can also answer `versionMismatch`, `tokenInvalid`, `rateLimited`, `invalidInput`,
+`principalUnresolved`, `roleDenied` and `roomUnreachable`. The lists below name only the others.
+
+## Server and room
+
+### `GET /v1/health`
+
+**Who:** no member token.
+
+Says whether the server is up. `roomReady` is false until the room is created. It gives away nothing
+about the room.
+
+Response:
+
+```json
+{
+  "status": "ok",
+  "apiVersion": "1.0",
+  "serverVersion": "0.1.0",
+  "roomReady": true
+}
+```
+
+### `POST /v1/room`
+
+**Who:** no member token.
+
+Creates the room and its first owner. `koala init` calls it once.
+
+- The server prints `setupCode` on its own terminal, and accepts this call only from the same
+  machine.
+- Every setting is required. If either retention setting is missing, the answer is `invalidInput`.
+  The server never fills one in.
+- A second call gives `invalidInput` with `problem: "room-exists"`.
+
+Request:
+
+```json
+{
+  "setupCode": "setup_example",
+  "ownerName": "ana",
+  "settings": {
+    "roomName": "Harbour app",
+    "failMode": "open-reads",
+    "protectedPaths": [
+      ".github/**",
+      ".koalacode/**",
+      "**/package-lock.json",
+      "**/pnpm-lock.yaml",
+      "**/yarn.lock"
+    ],
+    "approvalPolicy": {
+      "destructive": {
+        "requiredFor": ["owner", "operator", "contributor"],
+        "approvers": ["owner", "operator", "contributor"]
+      },
+      "protected-path": {
+        "requiredFor": ["operator", "contributor"],
+        "approvers": ["owner", "operator"]
+      },
+      "lease-break": {
+        "requiredFor": [],
+        "approvers": ["owner", "operator"]
+      },
+      "role-change": {
+        "requiredFor": [],
+        "approvers": ["owner"]
+      }
+    },
+    "briefTokenBudget": 1500,
+    "retention": {
+      "events": {
+        "keep": "days",
+        "days": 90
+      },
+      "content": {
+        "keep": "until-deleted"
+      }
+    }
+  }
+}
+```
+
+Response:
+
+```json
+{
+  "room": {
+    "id": "r_1",
+    "name": "Harbour app"
+  },
+  "member": {
+    "id": "m_ana",
+    "name": "ana",
+    "role": "owner"
+  },
+  "token": "kc_example",
+  "expiresAt": null
+}
+```
+
+### `POST /v1/join`
+
+**Who:** no member token.
+
+Trades an invite code for a token. The code works once. The invite link is
+`<server-url>/join#<code>`, and the part after `#` is never sent in a web request, so it stays out
+of logs.
+
+Request:
+
+```json
+{
+  "inviteCode": "inv_example"
+}
+```
+
+Response:
+
+```json
+{
+  "room": {
+    "id": "r_1",
+    "name": "Harbour app"
+  },
+  "member": {
+    "id": "m_sam",
+    "name": "sam",
+    "role": "contributor"
+  },
+  "token": "kc_example",
+  "expiresAt": null
+}
+```
+
+### `GET /v1/status`
+
+**Who:** every role.
+
+Everything `koala status` and the status line show. `approvals` holds the pending ones this member
+asked for or may decide.
+
+Response:
+
+```json
+{
+  "room": {
+    "id": "r_1",
+    "name": "Harbour app"
+  },
+  "me": {
+    "id": "m_sam",
+    "name": "sam",
+    "role": "contributor"
+  },
+  "members": [
+    {
+      "id": "m_ana",
+      "name": "ana",
+      "role": "owner"
+    },
+    {
+      "id": "m_sam",
+      "name": "sam",
+      "role": "contributor"
+    }
+  ],
+  "leases": [
+    {
+      "id": "l_1",
+      "globs": ["src/api/**"],
+      "state": "live",
+      "holder": "agent:claude-code:s_1",
+      "memberId": "m_sam",
+      "reservedFor": null,
+      "fence": 7,
+      "taskId": "t_1",
+      "grantedAt": "2027-03-04T12:30:00.000Z",
+      "expiresAt": "2027-03-04T13:30:00.000Z"
+    }
+  ],
+  "approvals": [
+    {
+      "id": "a_1",
+      "subject": {
+        "actionClass": "destructive",
+        "operation": "recursive-delete",
+        "paths": ["build"]
+      },
+      "callHash": "hmac-sha256:5f0c6f1d2b7a4e3988c1d0a9b6e7f8123456789abcdef0123456789abcdef012",
+      "state": "pending",
+      "requestedBy": "agent:claude-code:s_1",
+      "onBehalfOf": "human:m_sam",
+      "requestedAt": "2027-03-04T12:40:00.000Z",
+      "expiresAt": "2027-03-05T12:40:00.000Z",
+      "decidedBy": null,
+      "decidedAt": null,
+      "soleHumanSelfApproval": false
+    }
+  ],
+  "unreadNudges": 1,
+  "openHandoffs": 0,
+  "usage": {
+    "caps": {
+      "toolCallsPerDay": 500,
+      "approvalsPerDay": null
+    },
+    "toolCallsToday": 42,
+    "approvalsToday": 1,
+    "resetsAt": "2027-03-05T00:00:00.000Z"
+  },
+  "failMode": "open-reads",
+  "retention": {
+    "events": {
+      "keep": "days",
+      "days": 90
+    },
+    "content": {
+      "keep": "until-deleted"
+    }
+  }
+}
+```
+
+## Sessions
+
+### `POST /v1/sessions`
+
+**Who:** every role.
+
+Starts or resumes an agent session. Call it at `SessionStart`.
+
+- `sessionId` is the client's own id. Sending a known one again resumes it, even after it ended.
+- `hashSalt` is the key for every `SaltedHash`. Every member's client gets it, so hashes hide text
+  from people who only have the log, not from members.
+- `handoffs` lists the open handoffs addressed to this member and client. To take one over, call its
+  `accept` endpoint.
+- `channel` sets the channel of the session's events. The default is `shared`.
+
+Request:
+
+```json
+{
+  "sessionId": "s_2",
+  "client": "codex",
+  "model": "unknown",
+  "worktree": "harbour-t1",
+  "branch": "booking-endpoint"
+}
+```
+
+Response:
+
+```json
+{
+  "principal": "agent:codex:s_2",
+  "resumed": false,
+  "me": {
+    "id": "m_sam",
+    "name": "sam",
+    "role": "contributor"
+  },
+  "failMode": "open-reads",
+  "hashSalt": "example-salt",
+  "handoffs": [
+    {
+      "createdBy": "agent:claude-code:s_1",
+      "onBehalfOf": "human:m_sam",
+      "createdAt": "2027-03-04T13:00:00.000Z",
+      "id": "h_1",
+      "to": {
+        "memberId": "m_sam",
+        "client": "codex"
+      },
+      "channel": "shared",
+      "state": "open",
+      "draftedBy": "agent",
+      "done": "The endpoint works and has tests.",
+      "remaining": "Handle two bookings for the same slot.",
+      "openQuestions": "Should a cancelled slot open up again at once?",
+      "taskId": "t_1",
+      "branch": "booking-endpoint",
+      "commit": "3f2a9c1",
+      "worktree": "harbour-t1",
+      "leaseIds": ["l_1"],
+      "acceptedAt": null
+    }
+  ]
+}
+```
+
+### `POST /v1/sessions/{id}/subagents`
+
+**Who:** every role.
+
+Registers a sub-agent. It acts for the session's person, with that person's role and the session's
+leases. Set `parentSubagentId` when another sub-agent started it.
+
+Request:
+
+```json
+{
+  "subagentId": "sa_1",
+  "parentSubagentId": null
+}
+```
+
+Response:
+
+```json
+{
+  "principal": "subagent:claude-code:sa_1"
+}
+```
+
+### `POST /v1/sessions/{id}/end`
+
+**Who:** every role.
+
+Ends the session. `release` frees its leases. `pending` keeps them for the same member for 30
+minutes, so another client can pick them up.
+
+Request:
+
+```json
+{
+  "leases": "pending"
+}
+```
+
+Response:
+
+```json
+{
+  "leases": [
+    {
+      "id": "l_1",
+      "globs": ["src/api/**"],
+      "state": "pending",
+      "holder": "agent:claude-code:s_1",
+      "memberId": "m_sam",
+      "reservedFor": "m_sam",
+      "fence": 7,
+      "taskId": "t_1",
+      "grantedAt": "2027-03-04T12:30:00.000Z",
+      "expiresAt": "2027-03-04T13:30:00.000Z"
+    }
+  ]
+}
+```
+
+## Tool calls and events
+
+### `POST /v1/decide`
+
+**Who:** every role.
+
+Decides one tool call, before it runs. The answer is HTTP 200 for both decisions. A denial looks
+like this: `{ "decision": "deny", "error": { "code", "params", "message", "next" } }`.
+
+The client works out `action`, `paths` and `destructive` on the member's machine. **It never sends
+the command or the tool's input.**
+
+The server checks in this order and answers with the first failure:
+
+1. `principalUnresolved`;
+2. `roleDenied`: a viewer may only `read`;
+3. `capReached`;
+4. for a write, each path in turn: `staleFence`, then `leaseConflict`, then `leaseRequired`;
+5. `protectedPath`, or `approvalPending` once an approval has been requested;
+6. for a destructive call, `approvalRequired` or `approvalPending`.
+
+More rules:
+
+- A read needs no lease. A command that changes files the client can name is a `write`.
+- A lease counts only when its current fence is in `leases`.
+- `paths: null` means the client can't tell what a command will touch. The server then checks the
+  role, the cap and `destructive`. A `write` with `null` paths is refused with `invalidInput`. Edits
+  that slip through are found later by `koala audit`.
+- `outsideRepo` changes no decision, and paths outside the repository are not listed. The fact is
+  recorded.
+- Asking again with the same `callId` is decided afresh but counted once. A client may have to ask
+  twice for one call.
+- An approval is used up by the first call it allows. The same `callId` may use it again.
+- A denied call still counts toward the cap.
+
+Request:
+
+```json
+{
+  "callId": "call_1",
+  "callHash": "hmac-sha256:5f0c6f1d2b7a4e3988c1d0a9b6e7f8123456789abcdef0123456789abcdef012",
+  "toolName": "Edit",
+  "action": "write",
+  "paths": ["src/api/bookings.ts"],
+  "outsideRepo": false,
+  "destructive": null,
+  "leases": [
+    {
+      "leaseId": "l_1",
+      "fence": 7
+    }
+  ]
+}
+```
+
+Response:
+
+```json
+{
+  "decision": "allow",
+  "leases": [
+    {
+      "id": "l_1",
+      "expiresAt": "2027-03-04T13:30:00.000Z"
+    }
+  ],
+  "approvalId": null
+}
+```
+
+### `POST /v1/events`
+
+**Who:** every role.
+
+Records what the client saw. Up to 100 events, all recorded or none.
+
+- A client may send only `prompt.submitted`, `turn.ended`, `tool.completed`, `tool.failed` and
+  `subagent.ended`. The server records every other kind itself.
+- Needs `Koala-Session`. An ended session is accepted here, so that offline events can arrive late.
+- Sending a `clientEventId` again returns the first `eventId`.
+- Each event carries its own attribution, because an offline batch can span several prompts.
+
+Request:
+
+```json
+{
+  "events": [
+    {
+      "clientEventId": "ce_1",
+      "kind": "tool.completed",
+      "data": {
+        "callId": "call_1",
+        "toolName": "Edit",
+        "paths": ["src/api/bookings.ts"],
+        "durationMs": 35,
+        "offline": false,
+        "occurredAt": "2027-03-04T12:31:00.000Z"
+      },
+      "subagentId": null,
+      "correlationId": "c_1",
+      "causationId": null,
+      "model": "unknown"
+    }
+  ]
+}
+```
+
+Response:
+
+```json
+{
+  "recorded": [
+    {
+      "clientEventId": "ce_1",
+      "eventId": "e_14"
+    }
+  ]
+}
+```
+
+### `GET /v1/events`
+
+**Who:** every role.
+
+Events this member can see, oldest first. To follow the log, pass the last `event_id` you have as
+`after`. If that event has been pruned, or you can't see it, the answer is `notFound`: start again
+without `after`.
+
+Example query: `?after=e_11&limit=1`
+
+Response:
+
+```json
+{
+  "items": [
+    {
+      "event_id": "e_12",
+      "actor_id": "agent:claude-code:s_1",
+      "on_behalf_of": "human:m_sam",
+      "causation_id": "e_11",
+      "correlation_id": "c_1",
+      "client": "claude-code",
+      "model": "unknown",
+      "channel": "shared",
+      "ts": "2027-03-04T12:30:00.000Z",
+      "prev_hash": "sha256:0a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f9",
+      "hash": "sha256:1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90a",
+      "kind": "lease.granted",
+      "data": {
+        "leaseId": "l_1",
+        "globs": ["src/api/**"],
+        "fence": 7,
+        "expiresAt": "2027-03-04T13:30:00.000Z"
+      }
+    }
+  ],
+  "more": true
+}
+```
+
+## Leases
+
+### `GET /v1/leases`
+
+**Who:** every role.
+
+Every lease that has not expired, live or pending.
+
+Response:
+
+```json
+{
+  "items": [
+    {
+      "id": "l_1",
+      "globs": ["src/api/**"],
+      "state": "live",
+      "holder": "agent:claude-code:s_1",
+      "memberId": "m_sam",
+      "reservedFor": null,
+      "fence": 7,
+      "taskId": "t_1",
+      "grantedAt": "2027-03-04T12:30:00.000Z",
+      "expiresAt": "2027-03-04T13:30:00.000Z"
+    }
+  ]
+}
+```
+
+### `POST /v1/leases`
+
+**Who:** owner, operator, contributor.
+
+Claims paths. The default is 60 minutes, and the most is 480.
+
+- It is all or nothing. If any glob overlaps someone else's lease, the answer is `leaseConflict`.
+- An agent session holds the lease itself. Its sub-agents share it.
+- Claiming exactly the globs you already hold renews the lease and keeps its fence.
+- A person claiming from the CLI gets a `pending` lease, kept for them. The first of their sessions
+  to claim the same globs takes it over, with a new fence.
+- Two sessions of the same member conflict with each other too.
+
+Errors: `leaseConflict`.
+
+Request:
+
+```json
+{
+  "globs": ["src/api/**"],
+  "minutes": 60,
+  "taskId": "t_1"
+}
+```
+
+Response:
+
+```json
+{
+  "id": "l_1",
+  "globs": ["src/api/**"],
+  "state": "live",
+  "holder": "agent:claude-code:s_1",
+  "memberId": "m_sam",
+  "reservedFor": null,
+  "fence": 7,
+  "taskId": "t_1",
+  "grantedAt": "2027-03-04T12:30:00.000Z",
+  "expiresAt": "2027-03-04T13:30:00.000Z"
+}
+```
+
+### `DELETE /v1/leases/{id}`
+
+**Who:** owner, operator, contributor.
+
+Gives a lease back. Only its own member can.
+
+Errors: `notFound`.
+
+Response:
+
+```json
+{}
+```
+
+### `POST /v1/leases/{id}/break`
+
+**Who:** owner, operator; people only.
+
+Ends someone else's lease. The holder's next write gets `staleFence`. Send `approvalId` when the
+policy asks for an approval.
+
+Errors: `notFound`, `approvalRequired`, `approvalPending`.
+
+Request:
+
+```json
+{}
+```
+
+Response:
+
+```json
+{}
+```
+
+## Approvals
+
+### `GET /v1/approvals`
+
+**Who:** every role.
+
+Newest first. Filter with `state` and `actionClass`.
+
+Example query: `?state=pending`
+
+Response:
+
+```json
+{
+  "items": [
+    {
+      "id": "a_1",
+      "subject": {
+        "actionClass": "destructive",
+        "operation": "recursive-delete",
+        "paths": ["build"]
+      },
+      "callHash": "hmac-sha256:5f0c6f1d2b7a4e3988c1d0a9b6e7f8123456789abcdef0123456789abcdef012",
+      "state": "pending",
+      "requestedBy": "agent:claude-code:s_1",
+      "onBehalfOf": "human:m_sam",
+      "requestedAt": "2027-03-04T12:40:00.000Z",
+      "expiresAt": "2027-03-05T12:40:00.000Z",
+      "decidedBy": null,
+      "decidedAt": null,
+      "soleHumanSelfApproval": false
+    }
+  ],
+  "nextCursor": null
+}
+```
+
+### `GET /v1/approvals/{id}`
+
+**Who:** every role.
+
+One approval, for a client that is waiting.
+
+Errors: `notFound`.
+
+Response:
+
+```json
+{
+  "id": "a_1",
+  "subject": {
+    "actionClass": "destructive",
+    "operation": "recursive-delete",
+    "paths": ["build"]
+  },
+  "callHash": "hmac-sha256:5f0c6f1d2b7a4e3988c1d0a9b6e7f8123456789abcdef0123456789abcdef012",
+  "state": "approved",
+  "requestedBy": "agent:claude-code:s_1",
+  "onBehalfOf": "human:m_sam",
+  "requestedAt": "2027-03-04T12:40:00.000Z",
+  "expiresAt": "2027-03-05T12:40:00.000Z",
+  "decidedBy": "human:m_ana",
+  "decidedAt": "2027-03-04T12:42:00.000Z",
+  "soleHumanSelfApproval": false
+}
+```
+
+### `POST /v1/approvals`
+
+**Who:** owner, operator, contributor.
+
+Asks for an approval. It expires after 24 hours.
+
+- For a tool call, send the `callId` that was denied. The server takes the subject from its own
+  record, so the request can't describe the call wrongly.
+- For a lease break or a role change, send `subject`.
+- Asking again while one is pending returns the same approval.
+- An approval has no free-text reason, so tool input can't end up in it. Use a nudge to explain.
+
+Errors: `notFound`, `capReached`.
+
+Request:
+
+```json
+{
+  "callId": "call_2"
+}
+```
+
+Response:
+
+```json
+{
+  "id": "a_1",
+  "subject": {
+    "actionClass": "destructive",
+    "operation": "recursive-delete",
+    "paths": ["build"]
+  },
+  "callHash": "hmac-sha256:5f0c6f1d2b7a4e3988c1d0a9b6e7f8123456789abcdef0123456789abcdef012",
+  "state": "pending",
+  "requestedBy": "agent:claude-code:s_1",
+  "onBehalfOf": "human:m_sam",
+  "requestedAt": "2027-03-04T12:40:00.000Z",
+  "expiresAt": "2027-03-05T12:40:00.000Z",
+  "decidedBy": null,
+  "decidedAt": null,
+  "soleHumanSelfApproval": false
+}
+```
+
+### `POST /v1/approvals/{id}/decision`
+
+**Who:** owner, operator, contributor; people only.
+
+Approves or denies. The policy says which roles may.
+
+- Nobody decides their own request: `roleDenied` with `reason: "own-request"`. The exception is a
+  room with exactly one person who has a role. That is recorded as `soleHumanSelfApproval`.
+- The first decision wins.
+
+Errors: `notFound`, `alreadyDecided`.
+
+Request:
+
+```json
+{
+  "decision": "approved"
+}
+```
+
+Response:
+
+```json
+{
+  "id": "a_1",
+  "subject": {
+    "actionClass": "destructive",
+    "operation": "recursive-delete",
+    "paths": ["build"]
+  },
+  "callHash": "hmac-sha256:5f0c6f1d2b7a4e3988c1d0a9b6e7f8123456789abcdef0123456789abcdef012",
+  "state": "approved",
+  "requestedBy": "agent:claude-code:s_1",
+  "onBehalfOf": "human:m_sam",
+  "requestedAt": "2027-03-04T12:40:00.000Z",
+  "expiresAt": "2027-03-05T12:40:00.000Z",
+  "decidedBy": "human:m_ana",
+  "decidedAt": "2027-03-04T12:42:00.000Z",
+  "soleHumanSelfApproval": false
+}
+```
+
+## Project memory
+
+### `GET /v1/brief`
+
+**Who:** every role.
+
+The brief as text for an agent's context. Without `since` it is the full brief, for session start.
+With `since`, a `cursor` from an earlier brief, it is only what changed, and `text` is empty when
+nothing did. `budget` can lower the room's token budget, not raise it.
+
+Example query: `?since=b_4`
+
+Response:
+
+```json
+{
+  "kind": "delta",
+  "text": "New decision: Store times in UTC (ana).",
+  "estimatedTokens": 10,
+  "sections": [
+    {
+      "id": "decisions",
+      "text": "New decision: Store times in UTC (ana).",
+      "shown": 1,
+      "omitted": 0,
+      "fetch": null
+    }
+  ],
+  "cursor": "b_5"
+}
+```
+
+### `GET /v1/goal`
+
+**Who:** every role.
+
+The current goal, or `null`.
+
+Response:
+
+```json
+{
+  "goal": {
+    "createdBy": "human:m_ana",
+    "onBehalfOf": "human:m_ana",
+    "createdAt": "2027-03-04T09:05:00.000Z",
+    "text": "Ship the booking page by the end of March."
+  }
+}
+```
+
+### `PUT /v1/goal`
+
+**Who:** owner, operator, contributor.
+
+Replaces the goal.
+
+Request:
+
+```json
+{
+  "text": "Ship the booking page by the end of March."
+}
+```
+
+Response:
+
+```json
+{
+  "goal": {
+    "createdBy": "human:m_ana",
+    "onBehalfOf": "human:m_ana",
+    "createdAt": "2027-03-04T09:05:00.000Z",
+    "text": "Ship the booking page by the end of March."
+  }
+}
+```
+
+### `GET /v1/decisions`
+
+**Who:** every role.
+
+Newest first.
+
+Response:
+
+```json
+{
+  "items": [
+    {
+      "createdBy": "human:m_ana",
+      "onBehalfOf": "human:m_ana",
+      "createdAt": "2027-03-04T09:05:00.000Z",
+      "id": "d_1",
+      "title": "Store times in UTC",
+      "text": "Convert to local time only when showing them.",
+      "supersedes": null
+    }
+  ],
+  "nextCursor": null
+}
+```
+
+### `POST /v1/decisions`
+
+**Who:** owner, operator, contributor.
+
+Records a decision. Decisions are never edited. Replace one with `supersedes`.
+
+Errors: `notFound`.
+
+Request:
+
+```json
+{
+  "title": "Store times in UTC",
+  "text": "Convert to local time only when showing them."
+}
+```
+
+Response:
+
+```json
+{
+  "createdBy": "human:m_ana",
+  "onBehalfOf": "human:m_ana",
+  "createdAt": "2027-03-04T09:05:00.000Z",
+  "id": "d_1",
+  "title": "Store times in UTC",
+  "text": "Convert to local time only when showing them.",
+  "supersedes": null
+}
+```
+
+### `GET /v1/tasks`
+
+**Who:** every role.
+
+Newest first. Filter with `state` and `assigneeId`.
+
+Example query: `?state=open`
+
+Response:
+
+```json
+{
+  "items": [
+    {
+      "createdBy": "human:m_ana",
+      "onBehalfOf": "human:m_ana",
+      "createdAt": "2027-03-04T09:05:00.000Z",
+      "id": "t_1",
+      "title": "Add the booking endpoint",
+      "text": "Return 409 when the slot is taken.",
+      "state": "open",
+      "assigneeId": null,
+      "globs": ["src/api/**"],
+      "branch": null,
+      "updatedAt": "2027-03-04T09:05:00.000Z"
+    }
+  ],
+  "nextCursor": null
+}
+```
+
+### `POST /v1/tasks`
+
+**Who:** owner, operator, contributor.
+
+Creates an open task.
+
+Errors: `notFound`.
+
+Request:
+
+```json
+{
+  "title": "Add the booking endpoint",
+  "text": "Return 409 when the slot is taken.",
+  "globs": ["src/api/**"]
+}
+```
+
+Response:
+
+```json
+{
+  "createdBy": "human:m_ana",
+  "onBehalfOf": "human:m_ana",
+  "createdAt": "2027-03-04T09:05:00.000Z",
+  "id": "t_1",
+  "title": "Add the booking endpoint",
+  "text": "Return 409 when the slot is taken.",
+  "state": "open",
+  "assigneeId": null,
+  "globs": ["src/api/**"],
+  "branch": null,
+  "updatedAt": "2027-03-04T09:05:00.000Z"
+}
+```
+
+### `PATCH /v1/tasks/{id}`
+
+**Who:** owner, operator, contributor.
+
+Changes only the fields you send. To take or pass on a task, send `assigneeId` with
+`expectedAssigneeId`, who you think has it now. If that is out of date, the answer is
+`alreadyClaimed`, so two people racing for a task get one winner. When the task has become
+unassigned instead, the change goes through.
+
+Errors: `notFound`, `alreadyClaimed`.
+
+Request:
+
+```json
+{
+  "state": "in-progress",
+  "assigneeId": "m_sam",
+  "expectedAssigneeId": null
+}
+```
+
+Response:
+
+```json
+{
+  "createdBy": "human:m_ana",
+  "onBehalfOf": "human:m_ana",
+  "createdAt": "2027-03-04T09:05:00.000Z",
+  "id": "t_1",
+  "title": "Add the booking endpoint",
+  "text": "Return 409 when the slot is taken.",
+  "state": "in-progress",
+  "assigneeId": "m_sam",
+  "globs": ["src/api/**"],
+  "branch": null,
+  "updatedAt": "2027-03-04T12:29:00.000Z"
+}
+```
+
+### `GET /v1/handoffs`
+
+**Who:** every role.
+
+Newest first. `to=me` shows only those addressed to you.
+
+Example query: `?state=open&to=me`
+
+Response:
+
+```json
+{
+  "items": [
+    {
+      "createdBy": "agent:claude-code:s_1",
+      "onBehalfOf": "human:m_sam",
+      "createdAt": "2027-03-04T13:00:00.000Z",
+      "id": "h_1",
+      "to": {
+        "memberId": "m_sam",
+        "client": "codex"
+      },
+      "channel": "shared",
+      "state": "open",
+      "draftedBy": "agent",
+      "done": "The endpoint works and has tests.",
+      "remaining": "Handle two bookings for the same slot.",
+      "openQuestions": "Should a cancelled slot open up again at once?",
+      "taskId": "t_1",
+      "branch": "booking-endpoint",
+      "commit": "3f2a9c1",
+      "worktree": "harbour-t1",
+      "leaseIds": ["l_1"],
+      "acceptedAt": null
+    }
+  ],
+  "nextCursor": null
+}
+```
+
+### `POST /v1/handoffs`
+
+**Who:** owner, operator, contributor.
+
+Stores a handoff to another member, or to yourself in another client.
+
+- `confirmedByMember` must be `true`: the member has read this exact text and agreed to store it.
+  Never set it for a draft they have not seen.
+- The leases in `leaseIds` become `pending` for the recipient for 30 minutes.
+
+Errors: `notFound`.
+
+Request:
+
+```json
+{
+  "to": {
+    "memberId": "m_sam",
+    "client": "codex"
+  },
+  "draftedBy": "agent",
+  "confirmedByMember": true,
+  "done": "The endpoint works and has tests.",
+  "remaining": "Handle two bookings for the same slot.",
+  "openQuestions": "Should a cancelled slot open up again at once?",
+  "taskId": "t_1",
+  "branch": "booking-endpoint",
+  "commit": "3f2a9c1",
+  "worktree": "harbour-t1",
+  "leaseIds": ["l_1"]
+}
+```
+
+Response:
+
+```json
+{
+  "createdBy": "agent:claude-code:s_1",
+  "onBehalfOf": "human:m_sam",
+  "createdAt": "2027-03-04T13:00:00.000Z",
+  "id": "h_1",
+  "to": {
+    "memberId": "m_sam",
+    "client": "codex"
+  },
+  "channel": "shared",
+  "state": "open",
+  "draftedBy": "agent",
+  "done": "The endpoint works and has tests.",
+  "remaining": "Handle two bookings for the same slot.",
+  "openQuestions": "Should a cancelled slot open up again at once?",
+  "taskId": "t_1",
+  "branch": "booking-endpoint",
+  "commit": "3f2a9c1",
+  "worktree": "harbour-t1",
+  "leaseIds": ["l_1"],
+  "acceptedAt": null
+}
+```
+
+### `POST /v1/handoffs/{id}/accept`
+
+**Who:** owner, operator, contributor.
+
+Takes the work over. Only the recipient can. Leases that are still pending move to the calling
+session with new fences. Leases that expired are left out, so claim them again.
+
+Errors: `notFound`, `alreadyDecided`.
+
+Request:
+
+```json
+{}
+```
+
+Response:
+
+```json
+{
+  "handoff": {
+    "createdBy": "agent:claude-code:s_1",
+    "onBehalfOf": "human:m_sam",
+    "createdAt": "2027-03-04T13:00:00.000Z",
+    "id": "h_1",
+    "to": {
+      "memberId": "m_sam",
+      "client": "codex"
+    },
+    "channel": "shared",
+    "state": "accepted",
+    "draftedBy": "agent",
+    "done": "The endpoint works and has tests.",
+    "remaining": "Handle two bookings for the same slot.",
+    "openQuestions": "Should a cancelled slot open up again at once?",
+    "taskId": "t_1",
+    "branch": "booking-endpoint",
+    "commit": "3f2a9c1",
+    "worktree": "harbour-t1",
+    "leaseIds": ["l_1"],
+    "acceptedAt": "2027-03-04T13:05:00.000Z"
+  },
+  "leases": [
+    {
+      "id": "l_1",
+      "globs": ["src/api/**"],
+      "state": "live",
+      "holder": "agent:codex:s_2",
+      "memberId": "m_sam",
+      "reservedFor": null,
+      "fence": 8,
+      "taskId": "t_1",
+      "grantedAt": "2027-03-04T13:05:00.000Z",
+      "expiresAt": "2027-03-04T14:05:00.000Z"
+    }
+  ]
+}
+```
+
+### `GET /v1/nudges`
+
+**Who:** every role.
+
+Nudges to you or from you, newest first. `unread=true` shows only unread ones to you.
+
+Example query: `?unread=true`
+
+Response:
+
+```json
+{
+  "items": [
+    {
+      "id": "n_1",
+      "createdBy": "human:m_ana",
+      "onBehalfOf": "human:m_ana",
+      "createdAt": "2027-03-04T12:50:00.000Z",
+      "toMemberId": "m_sam",
+      "channel": "private",
+      "text": "Can I have src/api after lunch?",
+      "readAt": null
+    }
+  ],
+  "nextCursor": null
+}
+```
+
+### `POST /v1/nudges`
+
+**Who:** owner, operator, contributor.
+
+Sends a note to another member's agent. It arrives as information with their next prompt. It never
+starts a turn. The default channel is `private`.
+
+Errors: `notFound`.
+
+Request:
+
+```json
+{
+  "toMemberId": "m_sam",
+  "text": "Can I have src/api after lunch?"
+}
+```
+
+Response:
+
+```json
+{
+  "id": "n_1",
+  "createdBy": "human:m_ana",
+  "onBehalfOf": "human:m_ana",
+  "createdAt": "2027-03-04T12:50:00.000Z",
+  "toMemberId": "m_sam",
+  "channel": "private",
+  "text": "Can I have src/api after lunch?",
+  "readAt": null
+}
+```
+
+### `POST /v1/nudges/read`
+
+**Who:** every role.
+
+Marks nudges as read. Ids that are not yours to read are ignored.
+
+Request:
+
+```json
+{
+  "nudgeIds": ["n_1"]
+}
+```
+
+Response:
+
+```json
+{}
+```
+
+## Running the room
+
+### `GET /v1/members`
+
+**Who:** owner; people only.
+
+Every member, with caps and state. Other members use `GET /v1/status`.
+
+Response:
+
+```json
+{
+  "items": [
+    {
+      "id": "m_sam",
+      "name": "sam",
+      "role": "contributor",
+      "state": "active",
+      "caps": {
+        "toolCallsPerDay": null,
+        "approvalsPerDay": null
+      },
+      "joinedAt": "2027-03-04T09:00:00.000Z"
+    }
+  ]
+}
+```
+
+### `POST /v1/members`
+
+**Who:** owner; people only.
+
+Adds a member and returns a single-use invite that lasts 72 hours.
+
+Request:
+
+```json
+{
+  "name": "sam",
+  "role": "contributor"
+}
+```
+
+Response:
+
+```json
+{
+  "member": {
+    "id": "m_sam",
+    "name": "sam",
+    "role": "contributor",
+    "state": "invited",
+    "caps": {
+      "toolCallsPerDay": null,
+      "approvalsPerDay": null
+    },
+    "joinedAt": null
+  },
+  "invite": {
+    "code": "inv_example",
+    "expiresAt": "2027-03-07T09:00:00.000Z"
+  }
+}
+```
+
+### `PATCH /v1/members/{id}`
+
+**Who:** owner; people only.
+
+Changes a name, role or caps. The last owner can't give up the role.
+
+Errors: `notFound`, `approvalRequired`, `approvalPending`.
+
+Request:
+
+```json
+{
+  "role": "operator"
+}
+```
+
+Response:
+
+```json
+{
+  "id": "m_sam",
+  "name": "sam",
+  "role": "operator",
+  "state": "active",
+  "caps": {
+    "toolCallsPerDay": null,
+    "approvalsPerDay": null
+  },
+  "joinedAt": "2027-03-04T09:00:00.000Z"
+}
+```
+
+### `POST /v1/members/{id}/invites`
+
+**Who:** owner; people only.
+
+A new invite for the same member, for a second computer or a lost token. Existing tokens keep
+working.
+
+Errors: `notFound`.
+
+Request:
+
+```json
+{}
+```
+
+Response:
+
+```json
+{
+  "code": "inv_example",
+  "expiresAt": "2027-03-07T09:00:00.000Z"
+}
+```
+
+### `POST /v1/members/{id}/revoke`
+
+**Who:** owner; people only.
+
+Cancels all of a member's tokens and unused invites, and frees their leases.
+
+Errors: `notFound`.
+
+Request:
+
+```json
+{}
+```
+
+Response:
+
+```json
+{
+  "tokensRevoked": 1
+}
+```
+
+### `POST /v1/members/{id}/forget`
+
+**Who:** owner; people only.
+
+Does everything `revoke` does, deletes what the member wrote, and replaces their name. Events stay,
+because they hold no text. The last owner can't be forgotten.
+
+Errors: `notFound`.
+
+Request:
+
+```json
+{}
+```
+
+Response:
+
+```json
+{
+  "id": "m_sam",
+  "name": "forgotten-1",
+  "role": "contributor",
+  "state": "forgotten",
+  "caps": {
+    "toolCallsPerDay": null,
+    "approvalsPerDay": null
+  },
+  "joinedAt": "2027-03-04T09:00:00.000Z"
+}
+```
+
+### `GET /v1/settings`
+
+**Who:** owner; people only.
+
+All room settings.
+
+Response:
+
+```json
+{
+  "roomName": "Harbour app",
+  "failMode": "open-reads",
+  "protectedPaths": [
+    ".github/**",
+    ".koalacode/**",
+    "**/package-lock.json",
+    "**/pnpm-lock.yaml",
+    "**/yarn.lock"
+  ],
+  "approvalPolicy": {
+    "destructive": {
+      "requiredFor": ["owner", "operator", "contributor"],
+      "approvers": ["owner", "operator", "contributor"]
+    },
+    "protected-path": {
+      "requiredFor": ["operator", "contributor"],
+      "approvers": ["owner", "operator"]
+    },
+    "lease-break": {
+      "requiredFor": [],
+      "approvers": ["owner", "operator"]
+    },
+    "role-change": {
+      "requiredFor": [],
+      "approvers": ["owner"]
+    }
+  },
+  "briefTokenBudget": 1500,
+  "retention": {
+    "events": {
+      "keep": "days",
+      "days": 90
+    },
+    "content": {
+      "keep": "until-deleted"
+    }
+  }
+}
+```
+
+### `PATCH /v1/settings`
+
+**Who:** owner; people only.
+
+Changes only the settings you send. Each one replaces its whole old value. Shorter retention deletes
+older data at the next daily prune.
+
+Request:
+
+```json
+{
+  "retention": {
+    "events": {
+      "keep": "days",
+      "days": 30
+    },
+    "content": {
+      "keep": "until-deleted"
+    }
+  }
+}
+```
+
+Response:
+
+```json
+{
+  "roomName": "Harbour app",
+  "failMode": "open-reads",
+  "protectedPaths": [
+    ".github/**",
+    ".koalacode/**",
+    "**/package-lock.json",
+    "**/pnpm-lock.yaml",
+    "**/yarn.lock"
+  ],
+  "approvalPolicy": {
+    "destructive": {
+      "requiredFor": ["owner", "operator", "contributor"],
+      "approvers": ["owner", "operator", "contributor"]
+    },
+    "protected-path": {
+      "requiredFor": ["operator", "contributor"],
+      "approvers": ["owner", "operator"]
+    },
+    "lease-break": {
+      "requiredFor": [],
+      "approvers": ["owner", "operator"]
+    },
+    "role-change": {
+      "requiredFor": [],
+      "approvers": ["owner"]
+    }
+  },
+  "briefTokenBudget": 1500,
+  "retention": {
+    "events": {
+      "keep": "days",
+      "days": 30
+    },
+    "content": {
+      "keep": "until-deleted"
+    }
+  }
+}
+```
+
+### `GET /v1/export`
+
+**Who:** owner; people only.
+
+Everything in the room as one JSON document, private items included. It holds no tokens, invites or
+salt.
+
+Response:
+
+```json
+{
+  "format": "koalacode-export-1",
+  "exportedAt": "2027-03-04T18:00:00.000Z",
+  "room": {
+    "id": "r_1",
+    "name": "Harbour app"
+  },
+  "settings": {
+    "roomName": "Harbour app",
+    "failMode": "open-reads",
+    "protectedPaths": [
+      ".github/**",
+      ".koalacode/**",
+      "**/package-lock.json",
+      "**/pnpm-lock.yaml",
+      "**/yarn.lock"
+    ],
+    "approvalPolicy": {
+      "destructive": {
+        "requiredFor": ["owner", "operator", "contributor"],
+        "approvers": ["owner", "operator", "contributor"]
+      },
+      "protected-path": {
+        "requiredFor": ["operator", "contributor"],
+        "approvers": ["owner", "operator"]
+      },
+      "lease-break": {
+        "requiredFor": [],
+        "approvers": ["owner", "operator"]
+      },
+      "role-change": {
+        "requiredFor": [],
+        "approvers": ["owner"]
+      }
+    },
+    "briefTokenBudget": 1500,
+    "retention": {
+      "events": {
+        "keep": "days",
+        "days": 90
+      },
+      "content": {
+        "keep": "until-deleted"
+      }
+    }
+  },
+  "members": [
+    {
+      "id": "m_sam",
+      "name": "sam",
+      "role": "contributor",
+      "state": "active",
+      "caps": {
+        "toolCallsPerDay": null,
+        "approvalsPerDay": null
+      },
+      "joinedAt": "2027-03-04T09:00:00.000Z"
+    }
+  ],
+  "events": [
+    {
+      "event_id": "e_12",
+      "actor_id": "agent:claude-code:s_1",
+      "on_behalf_of": "human:m_sam",
+      "causation_id": "e_11",
+      "correlation_id": "c_1",
+      "client": "claude-code",
+      "model": "unknown",
+      "channel": "shared",
+      "ts": "2027-03-04T12:30:00.000Z",
+      "prev_hash": "sha256:0a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f9",
+      "hash": "sha256:1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90a",
+      "kind": "lease.granted",
+      "data": {
+        "leaseId": "l_1",
+        "globs": ["src/api/**"],
+        "fence": 7,
+        "expiresAt": "2027-03-04T13:30:00.000Z"
+      }
+    }
+  ],
+  "checkpoints": [
+    {
+      "id": "cp_1",
+      "cutEventId": "e_11",
+      "cutHash": "sha256:0a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f9",
+      "eventsDeleted": 11,
+      "retention": {
+        "events": {
+          "keep": "days",
+          "days": 90
+        },
+        "content": {
+          "keep": "until-deleted"
+        }
+      },
+      "ts": "2027-03-04T03:00:00.000Z",
+      "signature": "example-signature"
+    }
+  ],
+  "checkpointPublicKey": "example-public-key",
+  "goals": [
+    {
+      "createdBy": "human:m_ana",
+      "onBehalfOf": "human:m_ana",
+      "createdAt": "2027-03-04T09:05:00.000Z",
+      "text": "Ship the booking page by the end of March."
+    }
+  ],
+  "decisions": [
+    {
+      "createdBy": "human:m_ana",
+      "onBehalfOf": "human:m_ana",
+      "createdAt": "2027-03-04T09:05:00.000Z",
+      "id": "d_1",
+      "title": "Store times in UTC",
+      "text": "Convert to local time only when showing them.",
+      "supersedes": null
+    }
+  ],
+  "tasks": [
+    {
+      "createdBy": "human:m_ana",
+      "onBehalfOf": "human:m_ana",
+      "createdAt": "2027-03-04T09:05:00.000Z",
+      "id": "t_1",
+      "title": "Add the booking endpoint",
+      "text": "Return 409 when the slot is taken.",
+      "state": "open",
+      "assigneeId": null,
+      "globs": ["src/api/**"],
+      "branch": null,
+      "updatedAt": "2027-03-04T09:05:00.000Z"
+    }
+  ],
+  "handoffs": [
+    {
+      "createdBy": "agent:claude-code:s_1",
+      "onBehalfOf": "human:m_sam",
+      "createdAt": "2027-03-04T13:00:00.000Z",
+      "id": "h_1",
+      "to": {
+        "memberId": "m_sam",
+        "client": "codex"
+      },
+      "channel": "shared",
+      "state": "open",
+      "draftedBy": "agent",
+      "done": "The endpoint works and has tests.",
+      "remaining": "Handle two bookings for the same slot.",
+      "openQuestions": "Should a cancelled slot open up again at once?",
+      "taskId": "t_1",
+      "branch": "booking-endpoint",
+      "commit": "3f2a9c1",
+      "worktree": "harbour-t1",
+      "leaseIds": ["l_1"],
+      "acceptedAt": null
+    }
+  ],
+  "nudges": [
+    {
+      "id": "n_1",
+      "createdBy": "human:m_ana",
+      "onBehalfOf": "human:m_ana",
+      "createdAt": "2027-03-04T12:50:00.000Z",
+      "toMemberId": "m_sam",
+      "channel": "private",
+      "text": "Can I have src/api after lunch?",
+      "readAt": null
+    }
+  ],
+  "approvals": [
+    {
+      "id": "a_1",
+      "subject": {
+        "actionClass": "destructive",
+        "operation": "recursive-delete",
+        "paths": ["build"]
+      },
+      "callHash": "hmac-sha256:5f0c6f1d2b7a4e3988c1d0a9b6e7f8123456789abcdef0123456789abcdef012",
+      "state": "approved",
+      "requestedBy": "agent:claude-code:s_1",
+      "onBehalfOf": "human:m_sam",
+      "requestedAt": "2027-03-04T12:40:00.000Z",
+      "expiresAt": "2027-03-05T12:40:00.000Z",
+      "decidedBy": "human:m_ana",
+      "decidedAt": "2027-03-04T12:42:00.000Z",
+      "soleHumanSelfApproval": false
+    }
+  ],
+  "leases": [
+    {
+      "id": "l_1",
+      "globs": ["src/api/**"],
+      "state": "live",
+      "holder": "agent:claude-code:s_1",
+      "memberId": "m_sam",
+      "reservedFor": null,
+      "fence": 7,
+      "taskId": "t_1",
+      "grantedAt": "2027-03-04T12:30:00.000Z",
+      "expiresAt": "2027-03-04T13:30:00.000Z"
+    }
+  ]
+}
+```
+
+## Error codes
+
+The wording comes from `packages/core/src/messages.ts`. It is not part of the contract and can
+change. The server writes times in UTC. A client can build the text again from `code` and `params`,
+with times in the member's own time zone.
+
+### `roleDenied`
+
+HTTP 403. The role may not do this, only a person may (`person-only`), or it is the member's own
+request (`own-request`).
+
+Example:
+
+```json
+{
+  "error": {
+    "code": "roleDenied",
+    "params": {
+      "reason": "role",
+      "role": "viewer",
+      "needs": ["owner", "operator", "contributor"]
+    },
+    "message": "Your role in this room is viewer, and this needs an owner, an operator or a contributor.",
+    "next": "Ask the room owner to do it or to change your role."
+  }
+}
+```
+
+### `leaseRequired`
+
+HTTP 409. A write to paths the caller has no lease for.
+
+Example:
+
+```json
+{
+  "error": {
+    "code": "leaseRequired",
+    "params": {
+      "paths": ["src/api/bookings.ts"]
+    },
+    "message": "You have not claimed `src/api/bookings.ts`, so you can't edit there yet.",
+    "next": "Run `koala claim \"src/api/bookings.ts\"`, then try again."
+  }
+}
+```
+
+### `leaseConflict`
+
+HTTP 409. Someone else holds an overlapping lease.
+
+Example:
+
+```json
+{
+  "error": {
+    "code": "leaseConflict",
+    "params": {
+      "globs": ["src/api/**"],
+      "holderName": "sam",
+      "holderClient": "claude-code",
+      "expiresAt": "2027-03-04T14:30:00.000Z"
+    },
+    "message": "sam (using Claude Code) holds `src/api/**` until 14:30 UTC on 2027-03-04.",
+    "next": "Run `koala nudge sam \"can I have src/api/**?\"` or pick another task."
+  }
+}
+```
+
+### `staleFence`
+
+HTTP 409. The caller showed a lease that has expired, was broken or was taken over.
+
+Example:
+
+```json
+{
+  "error": {
+    "code": "staleFence",
+    "params": {
+      "leaseId": "l_1",
+      "presented": 6
+    },
+    "message": "Your claim on these files has ended, and someone else may have changed them since.",
+    "next": "Look at the latest version of the files, then claim them again with `koala claim`."
+  }
+}
+```
+
+### `protectedPath`
+
+HTTP 403. The path needs a `protected-path` approval, and there is none that is pending or can still
+be used. Send `callId` to `POST /v1/approvals`.
+
+Example:
+
+```json
+{
+  "error": {
+    "code": "protectedPath",
+    "params": {
+      "paths": [".github/workflows/ci.yml"],
+      "approvers": ["owner", "operator"],
+      "callId": "call_2"
+    },
+    "message": "`.github/workflows/ci.yml` is protected in this room.",
+    "next": "Ask your agent to request approval. It can come from an owner or an operator."
+  }
+}
+```
+
+### `approvalRequired`
+
+HTTP 403. The action needs an approval. `previous` says why an earlier one does not count.
+
+Example:
+
+```json
+{
+  "error": {
+    "code": "approvalRequired",
+    "params": {
+      "actionClass": "destructive",
+      "approvers": ["owner", "operator", "contributor"],
+      "previous": "none",
+      "callId": "call_2"
+    },
+    "message": "This action deletes files or rewrites history and needs approval first.",
+    "next": "Request approval. It can come from an owner, an operator or a contributor."
+  }
+}
+```
+
+### `approvalPending`
+
+HTTP 403. An approval has been requested and nobody has decided yet.
+
+Example:
+
+```json
+{
+  "error": {
+    "code": "approvalPending",
+    "params": {
+      "approvalId": "a_1",
+      "actionClass": "destructive",
+      "approvers": ["owner", "operator", "contributor"],
+      "expiresAt": "2027-03-05T12:40:00.000Z"
+    },
+    "message": "This is waiting for approval from an owner, an operator or a contributor.",
+    "next": "Try again once it is approved. The request expires at 12:40 UTC on 2027-03-05."
+  }
+}
+```
+
+### `capReached`
+
+HTTP 429. The member's daily cap is used up. Caps reset at 00:00 UTC.
+
+Example:
+
+```json
+{
+  "error": {
+    "code": "capReached",
+    "params": {
+      "cap": "toolCallsPerDay",
+      "limit": 500,
+      "resetsAt": "2027-03-05T00:00:00.000Z"
+    },
+    "message": "You have reached today's limit of 500 tool calls in this room.",
+    "next": "It resets at 00:00 UTC on 2027-03-05. The room owner can raise it."
+  }
+}
+```
+
+### `principalUnresolved`
+
+HTTP 403. The server can't tell which person the caller acts for.
+
+Example:
+
+```json
+{
+  "error": {
+    "code": "principalUnresolved",
+    "params": {
+      "reason": "unknown-session"
+    },
+    "message": "The room does not know this session, so it cannot tell who is asking.",
+    "next": "Start a new session in this folder, then try again."
+  }
+}
+```
+
+### `roomUnreachable`
+
+HTTP 503. Usually built by the client, when it gets no connection, no answer in time, or an answer
+that is not JSON. The client then applies the room's `failMode`. The server sends it with `reason:
+"server-error"` when it fails itself.
+
+Example:
+
+```json
+{
+  "error": {
+    "code": "roomUnreachable",
+    "params": {
+      "reason": "timeout",
+      "failMode": "open-reads"
+    },
+    "message": "The room server took too long to answer.",
+    "next": "You can still read files, but not change them. Run `koala doctor` to find the problem."
+  }
+}
+```
+
+### `invalidInput`
+
+HTTP 400. The request is not valid. `field` is a dotted path, or `null` when no single field is at
+fault. The value is never repeated.
+
+Example:
+
+```json
+{
+  "error": {
+    "code": "invalidInput",
+    "params": {
+      "field": "retention.events",
+      "problem": "missing"
+    },
+    "message": "`retention.events` is missing.",
+    "next": "Add it and try again."
+  }
+}
+```
+
+### `tokenInvalid`
+
+HTTP 401. The token, invite code or setup code is missing, wrong, used, expired or revoked.
+
+Example:
+
+```json
+{
+  "error": {
+    "code": "tokenInvalid",
+    "params": {
+      "reason": "revoked"
+    },
+    "message": "Your sign-in for this room was cancelled.",
+    "next": "Ask the room owner for a new invite link, then run `koala join <invite-link>`."
+  }
+}
+```
+
+### `rateLimited`
+
+HTTP 429. Too many requests with this token. Wait `retryAfterSeconds`, which is also in the
+`Retry-After` header.
+
+Example:
+
+```json
+{
+  "error": {
+    "code": "rateLimited",
+    "params": {
+      "retryAfterSeconds": 5
+    },
+    "message": "You are sending requests to the room too quickly.",
+    "next": "Wait 5 seconds, then try again."
+  }
+}
+```
+
+### `versionMismatch`
+
+HTTP 426. See [Versions](#versions).
+
+Example:
+
+```json
+{
+  "error": {
+    "code": "versionMismatch",
+    "params": {
+      "serverVersion": "1.0",
+      "requestVersion": "1.2",
+      "upgrade": "server"
+    },
+    "message": "The room server is too old for your koalacode.",
+    "next": "Ask the person who runs the server to update it."
+  }
+}
+```
+
+### `notFound`
+
+HTTP 404. There is no such endpoint or item, or the caller can't see the item.
+
+Example:
+
+```json
+{
+  "error": {
+    "code": "notFound",
+    "params": {
+      "what": "item"
+    },
+    "message": "That item does not exist, or you cannot see it.",
+    "next": "Run `koala status` to see what is in the room."
+  }
+}
+```
+
+### `alreadyClaimed`
+
+HTTP 409. Someone else took the task first.
+
+Example:
+
+```json
+{
+  "error": {
+    "code": "alreadyClaimed",
+    "params": {
+      "taskId": "t_1",
+      "assigneeName": "sam"
+    },
+    "message": "sam already has this task.",
+    "next": "Run `koala tasks` to pick another one, or ask them to hand it over."
+  }
+}
+```
+
+### `alreadyDecided`
+
+HTTP 409. The approval was already decided, used or expired, or the handoff was already accepted.
+
+Example:
+
+```json
+{
+  "error": {
+    "code": "alreadyDecided",
+    "params": {
+      "what": "approval"
+    },
+    "message": "This approval request is already closed.",
+    "next": "Request approval again if you still need it."
+  }
+}
+```
+
+## Limits
+
+Anything over a limit is refused with `invalidInput`, never cut short. Text is counted in
+characters.
+
+| What                                              | Limit                                |
+| ------------------------------------------------- | ------------------------------------ |
+| Request body                                      | 262,144 bytes                        |
+| Title                                             | 120                                  |
+| Goal                                              | 2,000                                |
+| Decision or task text, and each part of a handoff | 4,000                                |
+| Nudge                                             | 500                                  |
+| One path or glob                                  | 1,024                                |
+| Paths in one tool call                            | 200                                  |
+| Globs in one lease                                | 50                                   |
+| Events in one batch                               | 100                                  |
+| Items on one page                                 | 100                                  |
+| Lease                                             | 60 minutes unless asked, at most 480 |
+| Pending lease                                     | 30 minutes                           |
+| Approval request                                  | 24 hours                             |
+| Invite                                            | 72 hours                             |
+| Custom retention                                  | 1 to 3,650 days                      |
+
+## Planned additions
+
+These will be added without changing anything above:
+
+- one-time sign-in links for the dashboard (KC-130);
+- what `koala audit` needs to compare git history with the log (KC-122).
