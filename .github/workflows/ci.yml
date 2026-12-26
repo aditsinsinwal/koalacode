@@ -1,4 +1,4 @@
-# KC-001. Runs every check in `scripts/kc verify`, one job per check, on Ubuntu and macOS.
+# KC-001, KC-004. Runs every check in `scripts/kc verify`, one job per check, on Ubuntu and macOS.
 #
 # Network use:
 #   - actions/checkout fetches this repository from github.com
@@ -6,8 +6,9 @@
 #   - npm ci downloads the pinned dev dependencies from registry.npmjs.org
 # The tests themselves are blocked from non-loopback addresses. No secrets are used.
 #
-# Not here yet, because there is nothing to run: adapter-fixture, scenario, mutants (KC-123) and
-# latency (KC-115). `scripts/kc verify` reports them as not_run.
+# adapter-fixture and scenario report not_run, and their jobs succeed, until a package defines
+# `test:fixtures` or `test:scenarios`. Not here yet, because nothing can supply them: mutants
+# (KC-123) and latency (KC-115).
 name: ci
 
 on:
@@ -31,7 +32,17 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest]
-        check: [lint, typecheck, unit, no-credentials, no-model-calls, workflow-rules]
+        check:
+          [
+            lint,
+            typecheck,
+            unit,
+            no-credentials,
+            no-model-calls,
+            workflow-rules,
+            adapter-fixture,
+            scenario,
+          ]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
