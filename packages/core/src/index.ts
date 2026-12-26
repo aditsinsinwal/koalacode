@@ -17,6 +17,8 @@ export * from './memory.ts';
 export * from './messages.ts';
 export * from './principals.ts';
 export * from './redact.ts';
+export * from './render.ts';
 export * from './result.ts';
 export * from './settings.ts';
+export * from './text.ts';
 export * from './validate.ts';
