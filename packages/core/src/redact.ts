@@ -42,28 +42,36 @@ const PRIVATE_KEY =
 const URL_LOGIN = /(?<=:\/\/)[^\s/"@:]*:[^\s/"]*@/g;
 
 /** Credentials that their first characters give away. */
-const KNOWN_TOKEN = new RegExp(
-  `(?:(?<![A-Za-z0-9])|(?<=\\\\[nrt]))(?:${[
-    'sk-(?:ant|proj|svcacct|admin)-[\\w-]{16,}',
-    'sk-[A-Za-z0-9]{20,}',
-    'gh[pousr]_\\w{20,}',
-    'github_pat_\\w{20,}',
-    'npm_[A-Za-z0-9]{30,}',
-    '(?:AKIA|ASIA)[A-Z0-9]{16,}',
-    'xox[a-z]-[\\w-]{10,}',
-    'kc_[\\w-]{32,}',
-    'glpat-[\\w-]{20,}',
-    '[sr]k_(?:live|test)_[A-Za-z0-9]{16,}',
-    'AIza[\\w-]{35,}',
-    'hf_[A-Za-z0-9]{30,}',
-    'xapp-[\\w-]{10,}',
-    'SG\\.[\\w-]{16,}\\.[\\w-]{16,}',
-  ].join('|')})`,
+const TOKENS = [
+  'sk-(?:ant|proj|svcacct|admin)-[\\w-]{16,}',
+  'sk-[A-Za-z0-9]{20,}',
+  'gh[pousr]_\\w{20,}',
+  'github_pat_\\w{20,}',
+  'npm_[A-Za-z0-9]{30,}',
+  '(?:AKIA|ASIA)[A-Z0-9]{16,}',
+  'xox[a-z]-[\\w-]{10,}',
+  'kc_[\\w-]{32,}',
+];
+const KNOWN_TOKEN = new RegExp(`(?<![A-Za-z0-9])(?:${TOKENS.join('|')})`, 'g');
+
+const JWT_TEXT = 'eyJ[\\w-]{10,}\\.[\\w-]*(?:\\.[\\w-]+){0,3}';
+/** The lookbehind lets it start only once in a run of these characters. */
+const JWT = new RegExp(`(?<![\\w-])${JWT_TEXT}`, 'g');
+
+const MORE_TOKENS = [
+  'glpat-[\\w-]{20,}',
+  '[sr]k_(?:live|test)_[A-Za-z0-9]{16,}',
+  'AIza[\\w-]{35,}',
+  'hf_[A-Za-z0-9]{30,}',
+  'xapp-[\\w-]{10,}',
+  'SG\\.[\\w-]{16,}\\.[\\w-]{16,}',
+];
+/** Also right after the `n` of an escaped line break. */
+const LATER_TOKEN = new RegExp(
+  `(?:(?<![A-Za-z0-9])|(?<=\\\\[nrt]))(?:${[...TOKENS, ...MORE_TOKENS].join('|')})`,
   'g',
 );
-
-/** The first lookbehind lets it start only once in a run of these characters. */
-const JWT = /(?:(?<![\w-])|(?<=\\[nrt]))eyJ[\w-]{10,}\.[\w-]*(?:\.[\w-]+){0,3}/g;
+const LATER_JWT = new RegExp(`${WORD_START}${JWT_TEXT}`, 'g');
 
 const BEARER = /(\bbearer[ \t]+)[\w.~+/=-]{20,}/gi;
 
@@ -123,20 +131,22 @@ export function redact(text: string): string {
 }
 
 function removeSecrets(text: string): string {
-  // NAMED_VALUE comes before the options and passwords: they may take the name that it needs.
+  // A rule can take the name that a rule after it needs. So a new rule goes below the ones that exist.
   return text
     .replace(PRIVATE_KEY, MARK)
     .replace(URL_LOGIN, `${MARK}@`)
     .replace(KNOWN_TOKEN, MARK)
     .replace(JWT, MARK)
     .replace(BEARER, `$1${MARK}`)
+    .replace(NAMED_VALUE, redactNamed)
+    .replace(LATER_TOKEN, MARK)
+    .replace(LATER_JWT, MARK)
     .replace(BASIC, `$1${MARK}`)
     .replace(COOKIE, (all, ...rest) => {
       const { quoted, value, line } = rest.at(-1) as Record<string, string | undefined>;
       // A quoted header with nothing in it stays.
       return value === '' ? all : `${quoted ?? line}${MARK}`;
     })
-    .replace(NAMED_VALUE, redactNamed)
     .replace(OPTION, `$1$<open>${MARK}`)
     .replace(LISTED_OPTION, `$1${MARK}`)
     .replace(QUOTED_PASSWORD, `$1${MARK}`)

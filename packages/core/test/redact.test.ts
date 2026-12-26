@@ -331,6 +331,10 @@ test('a longer rule does not take the name that another rule needs', () => {
       [`--${name} : ${secret}`, `--${name} : ${MARK}`],
       [`--${name} = "${secret}"`, `--${name} = "${MARK}"`],
     ]);
+    // A token of a newer kind runs into the name.
+    assert.ok(!redact(`glpat-${mixed(20)}${name}=${secret}`).includes(secret), name);
+    // The name ends one line, and the secret starts the next.
+    assert.ok(!redact(`Cookie: ${name} =\n${secret}`).includes(secret), name);
     assert.ok(!redact(`--${name} token: ${secret}`).includes(secret), name);
     assert.ok(!redact(`--token --${name} secret=${secret}`).includes(secret), name);
   }
