@@ -496,7 +496,8 @@ More rules:
   path of the call to be among its own.
 - The server can't see what happens after it allows a call. If the member then refuses the call in their
   own client, the approval is used up, and another try needs a new one.
-- A denied call still counts toward the cap.
+- A denied call still counts toward the cap, unless the cap itself refused it. All sessions of a member
+  share one count.
 
 Request:
 
@@ -812,7 +813,7 @@ Asks for an approval. It expires after 24 hours.
 - For a tool call, send the `callId` that was denied. The server takes the subject from its own
   record, so the request can't describe the call wrongly.
 - For a lease break or a role change, send `subject`.
-- Asking again while one is pending returns the same approval.
+- Asking again while one is pending returns the same approval, and does not count toward the cap.
 - An approval has no free-text reason, so tool input can't end up in it. Use a nudge to explain.
 
 Errors: `notFound`, `capReached`.
