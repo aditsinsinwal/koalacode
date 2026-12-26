@@ -260,6 +260,8 @@ test('a quoted e is found after options and as the value of args', () => {
   for (const text of [
     `spawn('codex', ['--full-auto', '${short}', prompt])`,
     `spawn('codex', ['-m', 'x', '--full-auto', '${short}'])`,
+    `spawn('codex', ['-m', model, '${short}', prompt])`,
+    `spawn('codex', ['-m', settings.model, '${short}'])`,
     `{ command: 'codex', args: ['${short}'] }`,
     `{ "command": "codex", "args": ["${short}"] }`,
   ]) {

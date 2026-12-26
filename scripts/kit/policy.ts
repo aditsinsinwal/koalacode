@@ -168,12 +168,12 @@ const quotedRun = (program: string, args: string) =>
 
 /*
  * A quoted `e` is too common to look for anywhere in the statement. It counts as the first argument,
- * or after quoted options that may each have a quoted value.
+ * or after quoted options that may each have a value, quoted or a variable.
  */
 const BETWEEN = '[\\s,[\\]()]{0,300}';
 const quotedText = (first: string) =>
   `(?:${["'", '"', '`'].map((q) => `${q}${first}(?:\\\\.|[^\\\\\\n${q}]){0,300}${q}`).join('|')})`;
-const QUOTED_OPTION = `${quotedText('-')}${BETWEEN}(?:${quotedText('(?!-)')}${BETWEEN})?`;
+const QUOTED_OPTION = `${quotedText('-')}${BETWEEN}(?:(?:${quotedText('(?!-)')}|[\\w.]{1,100})${BETWEEN})?`;
 const ARGS_KEY = `(?:['"]?args['"]?\\s{0,300}:\\s{0,300}\\[${BETWEEN})?`;
 const QUOTED_SHORT_EXEC = new RegExp(
   `${quotedProgram('codex')}${BETWEEN}${ARGS_KEY}(?:${QUOTED_OPTION}){0,20}(['"\`])e\\2`,
