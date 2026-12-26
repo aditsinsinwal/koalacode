@@ -1,7 +1,8 @@
 # D-102: Choices in the v1 contract that the brief leaves open
 
-- **Status:** Open. Proposed by the Room lead, 2026-12-25 (KC-003). The Clients lead verifies the
-  contract. The points under "For the owner" need the owner's answer.
+- **Status:** Decided, 2026-12-26. Proposed by the Room lead, 2026-12-25 (KC-003). The owner agreed
+  with all four points under "For the owner" (issue #5). The owner asked for an independent Claude
+  verifier to check the contract in place of the Clients lead, which has not started yet.
 
 ## Context
 
@@ -29,7 +30,7 @@ answer.
 
 ## For the owner
 
-Each one says what the contract does now.
+Each one says what the contract does. The owner agreed with all four on 2026-12-26.
 
 1. **Approvals have no free-text reason.** Tool input could end up in one, and the brief says never to
    store that. A member explains with a nudge instead.
