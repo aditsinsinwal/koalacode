@@ -41,7 +41,7 @@ import type {
 } from './settings.ts';
 
 /** `major.minor`. Adding to the contract raises the minor. The major is the `/v1` in every path. */
-export const API_VERSION = '1.0';
+export const API_VERSION = '1.1';
 
 /** Request headers, besides `Authorization` and `Content-Type`. */
 export const HEADERS = {
@@ -74,6 +74,23 @@ export const LIMITS = {
   approvalHours: 24,
   inviteHours: 72,
   retentionDays: { min: 1, max: 3_650 },
+  roomName: 64,
+  memberName: 32,
+  toolName: 128,
+  model: 128,
+  branch: 255,
+  commit: { min: 7, max: 64 },
+  worktree: 255,
+  /** Invite and setup codes, page cursors and brief cursors. */
+  opaque: 256,
+  protectedPaths: 200,
+  /** Lease proofs in one decision, and leases passed on in one handoff. */
+  leaseRefs: 200,
+  nudgeIds: 100,
+  briefTokens: { min: 200, max: 20_000 },
+  capPerDay: 1_000_000,
+  /** Steps from a sub-agent up to its session. One started by the session itself is 1 step away. */
+  subagentHops: 8,
 } as const;
 
 /** The body of every error, and of a denied decision. */
