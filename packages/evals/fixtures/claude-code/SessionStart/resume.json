@@ -1,0 +1,13 @@
+{
+  "session_id": "example-session-01",
+  "transcript_path": "/tmp/example/transcript.jsonl",
+  "cwd": "/tmp/example/repo",
+  "hook_event_name": "SessionStart",
+  "source": "resume",
+  "model": "example-model",
+  "seconds_since_last_response": 120,
+  "context_tokens": 4000,
+  "prompt_cache_likely_expired": false,
+  "estimated_cache_write_usd": 0.01,
+  "session_title": "Example session"
+}
