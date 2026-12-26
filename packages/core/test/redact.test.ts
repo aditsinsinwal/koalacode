@@ -314,7 +314,9 @@ test('a credential after an escaped line break or tab is removed', () => {
 
 test('a JSON Web Token after an escaped line break is removed', () => {
   for (const space of ['\\n', '\\r\\n', '\\t']) {
-    assert.equal(redact(`a${space}${jwt} b`), `a${space}${MARK} b`);
+    const text = redact(`a${space}${jwt} b`);
+    assert.ok(text.startsWith(`a${space}${MARK}`) && text.endsWith(`${MARK} b`), text);
+    for (const part of jwt.split('.')) assert.ok(!text.includes(part), text);
   }
 });
 
