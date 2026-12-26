@@ -13,6 +13,7 @@ export * from './ids.ts';
 export * from './leases.ts';
 export * from './memory.ts';
 export * from './messages.ts';
+export * from './policy.ts';
 export * from './principals.ts';
 export * from './result.ts';
 export * from './settings.ts';
