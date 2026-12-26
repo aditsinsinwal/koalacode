@@ -16,3 +16,4 @@ export * from './messages.ts';
 export * from './principals.ts';
 export * from './result.ts';
 export * from './settings.ts';
+export * from './visible.ts';
