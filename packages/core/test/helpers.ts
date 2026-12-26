@@ -106,3 +106,18 @@ export const SECRETS: Record<string, string> = {
   'OpenSSH private key': pemBlock('OPENSSH '),
   'private key that is cut off': pemCut('EC '),
 };
+
+/** Letters in both cases and digits, as a synthetic token has. */
+export const mixed = (length: number) => 'a1B2c3D4'.repeat(20).slice(0, length);
+
+/** Known token prefixes, each with the length of what follows. */
+export const PREFIXES: [string, number][] = [
+  ['glpat-', 20],
+  ['sk_live_', 16],
+  ['sk_test_', 16],
+  ['rk_live_', 16],
+  ['rk_test_', 16],
+  ['AIza', 35],
+  ['hf_', 30],
+  ['xapp-', 10],
+];
