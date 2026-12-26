@@ -117,8 +117,10 @@ function open(
   const joined = connection.ok
     ? fileName(JSON.stringify([connection.value.serverUrl, connection.value.token]))
     : undefined;
-  // A session can move between repositories and rooms, and nothing saved for one may reach another.
-  const folder = join('sessions', fileName(sessionId), fileName(JSON.stringify([joined, root])));
+  // A session can move between rooms, and nothing saved for one may reach another. Within a room it
+  // and its sub-agents go on wherever they are. Leases, queues and salts are also per repository.
+  const shared = join('sessions', fileName(sessionId), fileName(JSON.stringify([joined])));
+  const folder = join(shared, 'roots', fileName(root));
 
   const session = (): Session | undefined => {
     const saved = store.read(folder, 'session');
@@ -142,9 +144,10 @@ function open(
     return typeof given === 'string' && /^[\x20-\x7e]{1,120}$/.test(given) ? given : 'unknown';
   };
 
+  /** Claude Code's id for the current prompt. It is absent before the first one. */
   const correlationId = () => {
-    const saved = store.read(folder, 'prompt')?.['correlationId'];
-    return isId(saved) ? saved : undefined;
+    const given = raw['prompt_id'];
+    return isId(given) ? given : undefined;
   };
 
   const client = (acting: {
@@ -185,17 +188,31 @@ function open(
     }
     store.write({ hashSalt, failMode: mode }, folder, 'session');
     store.write({ joined, failMode: mode }, room);
+    store.write({}, shared, 'started');
     return result;
   }
 
-  const registered = (id: string) => store.read(folder, 'subagents', fileName(id)) !== undefined;
+  const started = () => store.read(shared, 'started') !== undefined;
+  const registered = (id: string) => store.read(shared, 'subagents', fileName(id)) !== undefined;
+
+  /** The session is over for every repository it worked in, so none keeps its leases. */
+  const forgetLeases = () => {
+    for (const each of store.list(join(shared, 'roots'))) {
+      const leases = join(shared, 'roots', each, 'leases');
+      for (const name of store.list(leases)) store.remove(leases, name);
+    }
+  };
 
   async function registerSubagent(subagentId: string): Promise<boolean> {
-    const result = await client({ sessionId }).call('POST /v1/sessions/{id}/subagents', {
-      id: sessionId,
-      body: { subagentId, parentSubagentId: null },
-    });
-    if (result.ok) store.write({}, folder, 'subagents', fileName(subagentId));
+    // Sent as the main session, whose model this hook may not have been told.
+    const result = await client({ sessionId, model: 'unknown' }).call(
+      'POST /v1/sessions/{id}/subagents',
+      {
+        id: sessionId,
+        body: { subagentId, parentSubagentId: null },
+      },
+    );
+    if (result.ok) store.write({}, shared, 'subagents', fileName(subagentId));
     return result.ok;
   }
 
@@ -218,6 +235,8 @@ function open(
     client,
     me,
     register,
+    started,
+    forgetLeases,
     registered,
     registerSubagent,
     introduce,
@@ -358,7 +377,6 @@ async function nudgeNotes(run: Run, max: number): Promise<string> {
 async function userPrompt(deps: Deps, run: Run): Promise<HookResult> {
   const prompt = run.raw['prompt'];
   if (typeof prompt !== 'string') throw new Error('payload');
-  run.store.write({ correlationId: deps.randomId() }, run.folder, 'prompt');
   if (!run.session() && !(await run.register()).ok) return silent();
 
   const cursor = run.store.read(run.folder, 'cursor')?.['cursor'];
@@ -519,16 +537,12 @@ async function toolDone(
 }
 
 async function sessionEnd(run: Run): Promise<HookResult> {
-  if (!run.session()) return silent();
+  if (!run.started()) return silent();
   const result = await run.client({ sessionId: run.sessionId }).call('POST /v1/sessions/{id}/end', {
     id: run.sessionId,
     body: { leases: 'pending' },
   });
-  if (result.ok) {
-    for (const name of run.store.list(join(run.folder, 'leases'))) {
-      run.store.remove(run.folder, 'leases', name);
-    }
-  }
+  if (result.ok) run.forgetLeases();
   return silent();
 }
 

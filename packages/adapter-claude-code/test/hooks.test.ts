@@ -355,7 +355,8 @@ test('outcomes, turn ends, sub-agents and the session end', async (t) => {
   await s.run('SessionStart/startup');
   await s.run('UserPromptSubmit/prompt');
   s.stub.seen.length = 0;
-  assert.deepEqual(await s.run('PostToolUse/edit'), SILENT);
+  const prompt_id = '550e8400-e29b-41d4-a716-446655440000';
+  assert.deepEqual(await s.run('PostToolUse/edit', { prompt_id }), SILENT);
   assert.deepEqual(await s.run('PostToolUseFailure/bash'), SILENT);
   assert.deepEqual(await s.run('SubagentStop/explore'), SILENT);
   assert.equal(s.sent('POST /v1/events').length, 2);
@@ -377,7 +378,7 @@ test('outcomes, turn ends, sub-agents and the session end', async (t) => {
     offline: false,
     occurredAt: '2027-03-04T12:31:00.000Z',
   });
-  assert.notEqual(events[0].correlationId, 'unknown');
+  assert.equal(events[0].correlationId, prompt_id);
   assert.equal(events[2].subagentId, AGENT);
   assert.deepEqual(s.bodies('POST /v1/sessions/{id}/end'), [{ leases: 'pending' }]);
 });
@@ -495,9 +496,10 @@ for (const moved of ['repository', 'server', 'token'] as const) {
     assert.equal(seen('GET /v1/brief')[0]?.path, '/v1/brief');
     // biome-ignore lint/suspicious/noExplicitAny: test bodies are read loosely
     const events = seen('POST /v1/events').flatMap((r) => (r.body as any).events);
+    // Another repository with the same server and token is the same room, so the sub-agent goes on.
     assert.deepEqual(
       events.map((e) => e.kind),
-      ['prompt.submitted'],
+      moved === 'repository' ? ['prompt.submitted', 'subagent.ended'] : ['prompt.submitted'],
     );
     const hash = createHmac('sha256', 'salt-b').update('hello').digest('hex');
     assert.equal(events[0].data.promptHash, `hmac-sha256:${hash}`);
@@ -576,4 +578,52 @@ test('room text in a denial is cleaned and marked as information from members', 
   );
   assert.doesNotMatch(reason, /\[31m|[\p{C}\p{Default_Ignorable_Code_Point}]/u);
   assert.ok(reason.length < 700);
+});
+
+test("the correlation id is the payload's prompt_id, or unknown", async (t) => {
+  const s = await setup(t);
+  await s.run('SessionStart/startup');
+  await s.run('UserPromptSubmit/prompt', { prompt_id: 'prompt-1' });
+  s.stub.seen.length = 0;
+  await s.run('PreToolUse/edit', { prompt_id: 'prompt-2' });
+  await s.run('PostToolUse/edit', { prompt_id: 'prompt-2' });
+  await s.run('PostToolUse/edit', { prompt_id: undefined });
+  const [first, second] = s.bodies('POST /v1/events').flatMap((b) => b.events);
+  assert.deepEqual([first.correlationId, second.correlationId], ['prompt-2', 'unknown']);
+  assert.equal(s.sent('POST /v1/decide')[0]?.headers['koala-correlation'], 'prompt-2');
+});
+
+test('sub-agents and the session end follow the agent to another worktree', async (t) => {
+  const s = await setup(t);
+  const worktree = join(s.base, 'worktree');
+  mkdirSync(join(worktree, '.git'), { recursive: true });
+  s.stub.replies.set('GET /v1/leases', { body: { items: [lease] } });
+  await s.run('SessionStart/startup');
+  await s.run('SubagentStart/explore');
+  s.script('POST /v1/decide', denial('leaseRequired'), {
+    body: EXAMPLES['POST /v1/decide'].response,
+  });
+  await s.run('PreToolUse/edit');
+  await s.run('SubagentStop/explore', { cwd: worktree });
+  const events = s.bodies('POST /v1/events').flatMap((b) => b.events);
+  assert.deepEqual(
+    events.map((e) => e.kind),
+    ['subagent.ended'],
+  );
+
+  const elsewhere = join(s.base, 'elsewhere');
+  mkdirSync(join(elsewhere, '.git'), { recursive: true });
+  await s.run('SessionEnd/clear', { cwd: elsewhere });
+  assert.deepEqual(s.bodies('POST /v1/sessions/{id}/end'), [{ leases: 'pending' }]);
+  s.stub.seen.length = 0;
+  await s.run('PreToolUse/edit');
+  assert.deepEqual(s.bodies('POST /v1/decide')[0].leases, [], 'the first folder forgot them too');
+});
+
+test('registering a sub-agent names no model', async (t) => {
+  const s = await setup(t);
+  await s.run('SessionStart/startup');
+  await s.run('SubagentStart/explore', { model: 'sub-model' });
+  const [sent] = s.sent('POST /v1/sessions/{id}/subagents');
+  assert.equal(sent?.headers['koala-model'], 'unknown');
 });

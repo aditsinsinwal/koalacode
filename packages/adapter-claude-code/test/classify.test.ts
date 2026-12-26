@@ -42,6 +42,17 @@ test('destructive commands are recognised', async (t) => {
     ['bash -c "git -C \'my dir\' push --force"', 'force-push'],
     ['echo ) ; git -C "my dir" rebase main', 'history-rewrite'],
     ['git -C "my dir" push --force', 'force-push', 'PowerShell'],
+    ['git -C $(git rev-parse --show-toplevel) reset --hard', 'history-rewrite'],
+    ['git -C `pwd` reset --hard', 'history-rewrite'],
+    ['git -C `echo a b` reset --hard', 'history-rewrite'],
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: shell text
+    ['git -C ${DIR} reset --hard', 'history-rewrite'],
+    ['git push origin $(git branch --show-current) --force', 'force-push'],
+    ['git push origin `git branch --show-current` --force', 'force-push'],
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: shell text
+    ['git push origin ${BRANCH:-a b} --force', 'force-push'],
+    ['git -C $(pwd)/sub push -f', 'force-push'],
+    ['git -C $(pwd) push origin main', null],
     ['git -C "my dir" push origin main', null],
     ['Remove-Item -Recurse -Force build', 'recursive-delete', 'PowerShell'],
     ['del a.txt', 'delete-files', 'PowerShell'],
@@ -130,4 +141,21 @@ test('extra fields are accepted, and unknown tools run with no paths', async (t)
   assert.deepEqual(notebook.paths, ['a.ipynb']);
   assert.deepEqual([unknown.action, unknown.paths], ['execute', null]);
   assert.equal(glob.outsideRepo, true);
+});
+
+test('a command too long to read in time needs approval', async (t) => {
+  const s = await setup(t);
+  const long = (length: number) => `echo ${'a'.repeat(length - 5)}`;
+  const deep = `echo ${'$('.repeat(4_990)}`;
+  for (const command of [long(10_000), long(10_001), deep]) {
+    await s.run('PreToolUse/bash', { tool_input: { command } });
+  }
+  assert.deepEqual(
+    s.bodies('POST /v1/decide').map((body) => body.destructive),
+    [null, 'delete-files', 'delete-files'],
+  );
+  // Each delete word once read every word after it, which took most of the deadline.
+  const started = performance.now();
+  await s.run('PreToolUse/bash', { tool_input: { command: 'rm '.repeat(3_333) } });
+  assert.ok(performance.now() - started < 400);
 });

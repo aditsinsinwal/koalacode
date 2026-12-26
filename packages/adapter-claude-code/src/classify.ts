@@ -99,15 +99,24 @@ function git(args: readonly string[]): { found?: DestructiveOperation; quiet: bo
 /** Programs whose quoted argument is itself a command line. */
 const RUNNERS = ['bash', 'sh', 'zsh', 'dash', 'ksh', 'eval', 'ssh', 'su', 'pwsh', 'powershell'];
 
+/** Reading a longer command could outlast the hook's deadline, and deeper nesting the stack. */
+const MAX_COMMAND_CHARS = 10_000;
+const MAX_DEPTH = 100;
+
 /**
  * The commands in a line, each as its words, the way a shell reads quotes and escapes. A quoted
- * argument stays one word, and `$(…)` is read as a command even inside double quotes.
+ * argument stays one word. So does the word around `$(…)`, backticks or `${…}`, quoted or not, and
+ * what they hold is read as a command of its own.
  */
-function quoted(text: string, powershell: boolean): string[][] {
+function quoted(text: string, powershell: boolean, tooDeep: () => void): string[][] {
   const escaper = powershell ? '`' : '\\';
   const commands: string[][] = [];
   /** Reads from `at` up to `close`, and returns where it stopped. */
-  const scan = (at: number, close: string): number => {
+  const scan = (at: number, close: string, depth = 0): number => {
+    if (depth > MAX_DEPTH) {
+      tooDeep();
+      return text.length;
+    }
     let words: string[] = [];
     let word: string | undefined;
     const add = (part: string) => {
@@ -140,15 +149,21 @@ function quoted(text: string, powershell: boolean): string[][] {
             i += 1;
             if (text[i] !== '\n') add(text[i] as string);
           } else if (text.startsWith('$(', i)) {
-            i = scan(i + 2, ')');
+            i = scan(i + 2, ')', depth + 1);
           } else if (text[i] === '`' && !powershell) {
-            i = scan(i + 1, '`');
+            i = scan(i + 1, '`', depth + 1);
           } else add(text[i] as string);
         }
+      } else if (text.startsWith('$(', i) || text.startsWith('${', i)) {
+        add('');
+        i = scan(i + 2, text[i + 1] === '(' ? ')' : '}', depth + 1);
+      } else if (c === '`') {
+        add('');
+        i = scan(i + 1, '`', depth + 1);
       } else if (c === '(') {
         endCommand();
-        i = scan(i + 1, ')');
-      } else if (/[;&|\n){}<>`]/.test(c)) endCommand();
+        i = scan(i + 1, ')', depth + 1);
+      } else if (/[;&|\n){}<>]/.test(c)) endCommand();
       else if (/\s/.test(c)) endWord();
       else add(c);
     }
@@ -170,11 +185,17 @@ function unquoted(text: string, powershell: boolean): string[][] {
 }
 
 export function destructiveIn(command: string, powershell: boolean): DestructiveOperation | null {
+  // The contract has no value for "not read", so the mildest one makes the room ask for approval.
+  if (command.length > MAX_COMMAND_CHARS) return 'delete-files';
   const deletes = powershell ? POWERSHELL_DELETE : POSIX_DELETE;
   const found = new Set<DestructiveOperation>();
+  /** Part of the command was not read, so the room is asked to approve it. */
+  const unread = () => found.add('delete-files');
   const inspect = (words: readonly string[]) => {
     // Once is enough: a later runner in the same command has the same arguments after it.
     let ran = false;
+    // Likewise, the first delete word sees every later flag. Looking again is too slow.
+    let deleted = false;
     for (const [index, word] of words.entries()) {
       const name = word.slice(word.lastIndexOf('/') + 1).toLowerCase();
       const args = words.slice(index + 1);
@@ -182,7 +203,8 @@ export function destructiveIn(command: string, powershell: boolean): Destructive
         const result = git(args);
         if (result.found) found.add(result.found);
         if (result.quiet) break;
-      } else if (deletes.includes(name)) {
+      } else if (!deleted && deletes.includes(name)) {
+        deleted = true;
         const recursive = has(args, powershell ? RECURSIVE_POWERSHELL : RECURSIVE_POSIX);
         found.add(recursive ? 'recursive-delete' : 'delete-files');
       } else if (name === 'find' && args.includes('-delete')) {
@@ -192,13 +214,13 @@ export function destructiveIn(command: string, powershell: boolean): Destructive
       } else if (!ran && RUNNERS.includes(name)) {
         ran = true;
         for (const line of args.filter((arg) => /\s/.test(arg))) {
-          quoted(line, powershell).forEach(inspect);
+          quoted(line, powershell, unread).forEach(inspect);
         }
       }
     }
   };
   // Both readings, because each sees what the other misses. Erring towards asking.
-  [...quoted(command, powershell), ...unquoted(command, powershell)].forEach(inspect);
+  [...quoted(command, powershell, unread), ...unquoted(command, powershell)].forEach(inspect);
   return SEVERITY.find((operation) => found.has(operation)) ?? null;
 }
 
