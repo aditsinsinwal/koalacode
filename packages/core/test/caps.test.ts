@@ -597,3 +597,31 @@ test("over a simulated day, exactly the cap's number of approval requests gets t
   }
   assert.deepEqual(counts(log), [0, 7]);
 });
+
+test('the last day that a timestamp can name has no reset, so it is refused', () => {
+  const field = {
+    ok: false,
+    code: 'invalidInput',
+    params: { field: 'now', problem: 'bad-format' },
+  };
+  assert.deepEqual(capsResetAt('9999-12-31T00:00:00.000Z'), field);
+  assert.deepEqual(capsResetAt('9999-12-30T23:59:59.999Z'), {
+    ok: true,
+    value: '9999-12-31T00:00:00.000Z',
+  });
+});
+
+test('an approval request logged on two days counts on the first one only', () => {
+  const log = [
+    requested('a_1', '2027-03-04T01:00:00.000Z'),
+    requested('a_1', '2027-03-03T23:00:00.000Z'),
+  ];
+  assert.deepEqual(counts(log), [0, 0]);
+  assert.deepEqual(counts(log, '2027-03-03T12:00:00.000Z'), [0, 1]);
+});
+
+test('an event with a malformed time counts for nothing', () => {
+  for (const ts of ['2027-03-04', '2027-03-04T25:00:00.000Z', '2027-03-04T10:00:00Z', '']) {
+    assert.deepEqual(counts([asked('call_1', ts), requested('a_1', ts)]), [0, 0], ts);
+  }
+});
