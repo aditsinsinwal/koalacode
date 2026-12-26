@@ -1,0 +1,19 @@
+{
+  "session_id": "example-session-01",
+  "transcript_path": "/tmp/example/transcript.jsonl",
+  "cwd": "/tmp/example/repo",
+  "hook_event_name": "PostToolUse",
+  "permission_mode": "default",
+  "tool_name": "Agent",
+  "tool_input": {
+    "prompt": "Find where bookings are validated",
+    "description": "Find booking validation",
+    "subagent_type": "Explore"
+  },
+  "tool_use_id": "toolu_01EXAMPLE",
+  "duration_ms": 12,
+  "tool_response": {
+    "agentId": "agent-example01",
+    "status": "async_launched"
+  }
+}

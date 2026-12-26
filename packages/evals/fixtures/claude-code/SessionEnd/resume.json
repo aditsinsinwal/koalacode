@@ -1,0 +1,7 @@
+{
+  "session_id": "example-session-01",
+  "transcript_path": "/tmp/example/transcript.jsonl",
+  "cwd": "/tmp/example/repo",
+  "hook_event_name": "SessionEnd",
+  "reason": "resume"
+}

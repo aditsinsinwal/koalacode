@@ -1,0 +1,16 @@
+{
+  "session_id": "example-session-01",
+  "transcript_path": "/tmp/example/transcript.jsonl",
+  "cwd": "/tmp/example/repo",
+  "hook_event_name": "PostToolUseFailure",
+  "permission_mode": "default",
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "npm test",
+    "description": "Run test suite"
+  },
+  "tool_use_id": "toolu_01EXAMPLE",
+  "error": "Exit code 1\nError: Cannot find module 'example'",
+  "is_interrupt": false,
+  "duration_ms": 4187
+}

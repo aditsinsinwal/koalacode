@@ -1,0 +1,15 @@
+{
+  "session_id": "example-session-01",
+  "transcript_path": "/tmp/example/transcript.jsonl",
+  "cwd": "/tmp/example/repo",
+  "hook_event_name": "PostToolUse",
+  "permission_mode": "default",
+  "tool_name": "Edit",
+  "tool_input": {
+    "file_path": "/tmp/example/repo/src/booking.ts",
+    "old_string": "const open = false;",
+    "new_string": "const open = true;"
+  },
+  "tool_use_id": "toolu_01EXAMPLE",
+  "duration_ms": 12
+}
