@@ -52,10 +52,10 @@ These come from Anthropic's and OpenAI's terms and are not negotiable.
 
 ## Lanes
 
-| Lane    | Packages                                                      | Other files                                                                                                                  | Task ids   | Decisions            |
-| ------- | ------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- | ---------- | -------------------- |
-| Room    | `core`, `server` (with `dashboard/`)                          | root files, `.github/`, `.claude/`, `scripts/`, `docs/brief.md`, `docs/api-v1.md`, `docs/threat-model.md`, `docs/privacy.md` | KC-001–199 | D-0xx (joint), D-1xx |
-| Clients | `mcp`, `cli`, `adapter-claude-code`, `adapter-codex`, `evals` | `docs/platform/`, `docs/quickstart-*`, `docs/troubleshooting.md`, `docs/glossary.md`, `docs/metrics.md`                      | KC-200–299 | D-2xx                |
+| Lane    | Packages                                                      | Other files                                                                                                                                                    | Task ids   | Decisions            |
+| ------- | ------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------- | -------------------- |
+| Room    | `core`, `server` (with `dashboard/`)                          | root files, `.github/`, `.claude/`, `scripts/` (except `scripts/capture-hooks/`), `docs/brief.md`, `docs/api-v1.md`, `docs/threat-model.md`, `docs/privacy.md` | KC-001–199 | D-0xx (joint), D-1xx |
+| Clients | `mcp`, `cli`, `adapter-claude-code`, `adapter-codex`, `evals` | `scripts/capture-hooks/`, `docs/platform/`, `docs/manual-checks/`, `docs/quickstart-*`, `docs/troubleshooting.md`, `docs/glossary.md`, `docs/metrics.md`       | KC-200–299 | D-2xx                |
 
 - Never edit the other lane's files or branches. Open an issue with their lane label instead.
 - The lockfile is the only shared file. When it conflicts, take `main`'s copy and run `npm install`.

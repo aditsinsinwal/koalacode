@@ -1,5 +1,5 @@
 /**
- * KC-001. Guard rules for shell commands and git pushes.
+ * KC-001, KC-004. Guard rules for shell commands and git pushes.
  *
  * Purity: pure. No I/O, clock or randomness. Everything about the machine arrives in
  * GuardContext, and the functions never throw.
@@ -49,7 +49,13 @@ interface Parsed {
   nested: string[];
 }
 
-/** Split a shell string into simple commands. Understands quotes, escapes and separators. */
+/** Longest first, so `>>` is not read as `>` twice. */
+const REDIRECTION = /^(?:&>>?|>>|>\||>&|>|<<<|<<-|<<|<&|<>|<)/;
+
+/**
+ * Split a shell string into simple commands. Understands quotes, escapes, separators and
+ * redirections, which are dropped with their targets. The body of a heredoc is read as commands.
+ */
 export function parseShell(input: string): Parsed {
   const commands: Word[][] = [];
   const nested: string[] = [];
@@ -57,15 +63,25 @@ export function parseShell(input: string): Parsed {
   let text = '';
   let started = false;
   let dynamic = false;
+  /** Part of the word was quoted, escaped or substituted, so digits in it are not an fd number. */
+  let quoted = false;
+  /** The next word is the target of a redirection, not an argument. */
+  let redirecting = false;
 
-  const endWord = () => {
-    if (started) words.push({ text, dynamic });
+  const resetWord = () => {
     text = '';
     started = false;
     dynamic = false;
+    quoted = false;
+  };
+  const endWord = () => {
+    if (started && !redirecting) words.push({ text, dynamic });
+    if (started) redirecting = false;
+    resetWord();
   };
   const endCommand = () => {
     endWord();
+    redirecting = false;
     if (words.length > 0) commands.push(words);
     words = [];
   };
@@ -82,6 +98,7 @@ export function parseShell(input: string): Parsed {
   const substitution = (i: number): number => {
     started = true;
     dynamic = true;
+    quoted = true;
     if (input[i] === '`') {
       const end = input.indexOf('`', i + 1);
       const stop = end === -1 ? input.length : end;
@@ -104,15 +121,18 @@ export function parseShell(input: string): Parsed {
       if (next !== undefined && next !== '\n') {
         text += next;
         started = true;
+        quoted = true;
       }
     } else if (c === "'") {
       const end = input.indexOf("'", i + 1);
       const stop = end === -1 ? input.length : end;
       text += input.slice(i + 1, stop);
       started = true;
+      quoted = true;
       i = stop;
     } else if (c === '"') {
       started = true;
+      quoted = true;
       for (i++; i < input.length && input[i] !== '"'; i++) {
         if (input[i] === '\\') text += input[++i] ?? '';
         else if (input[i] === '$' || input[i] === '`') i = substitution(i);
@@ -122,10 +142,19 @@ export function parseShell(input: string): Parsed {
       i = substitution(i);
     } else if (c === '#' && !started) {
       while (i + 1 < input.length && input[i + 1] !== '\n') i++;
-    } else if (c === '&' && (input[i - 1] === '>' || input[i + 1] === '>')) {
-      // `2>&1` and `&>file` are redirections, not separators.
-      text += c;
+    } else if ((c === '<' || c === '>') && input[i + 1] === '(') {
+      // Process substitution: a command whose output is named by a path.
+      const stop = closeParen(i + 2);
+      nested.push(input.slice(i + 2, stop));
       started = true;
+      dynamic = true;
+      quoted = true;
+      i = stop;
+    } else if (c === '<' || c === '>' || (c === '&' && input[i + 1] === '>')) {
+      if (c !== '&' && !quoted && /^\d+$/.test(text)) resetWord();
+      else endWord();
+      redirecting = true;
+      i += (REDIRECTION.exec(input.slice(i, i + 3))?.[0].length ?? 1) - 1;
     } else if (';&|\n(){}'.includes(c)) {
       // `{` and `}` only separate when they stand alone; inside a word they are brace expansion.
       if ((c === '{' || c === '}') && (started || !/\s|;|^$/.test(input[i + 1] ?? ''))) {
@@ -147,11 +176,40 @@ export function parseShell(input: string): Parsed {
 }
 
 const KEYWORDS = new Set(['if', 'then', 'else', 'elif', 'do', 'while', 'until', '!', 'time']);
-const WRAPPERS = new Set(['sudo', 'command', 'exec', 'nohup', 'env', 'xargs', 'nice', 'builtin']);
+const WRAPPERS = new Set([
+  'sudo',
+  'command',
+  'exec',
+  'nohup',
+  'env',
+  'xargs',
+  'nice',
+  'builtin',
+  'timeout',
+]);
 const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash']);
 const ASSIGNMENT = /^[A-Za-z_]\w*=/;
 
 const baseName = (word: string) => posix.basename(word);
+
+/** Whether `text` is one of these long options, with or without a value, or a short form of one. */
+function isOption(text: string, ...names: string[]): boolean {
+  const flag = text.split('=')[0] ?? '';
+  return flag.length > 2 && flag.startsWith('--') && names.some((name) => name.startsWith(flag));
+}
+
+/**
+ * Match a name against a shell glob, ignoring case because macOS does. Leans towards matching: a
+ * `[...]` set matches any character.
+ */
+function globMatches(glob: string, name: string): boolean {
+  const source = glob.replace(/\*+/g, '*').replace(/\[[^\]]*\]|[\s\S]/g, (part) => {
+    if (part === '*') return '.*';
+    if (part === '?' || part.length > 1) return '.';
+    return part.replace(/[.+^${}()|[\]\\/]/, '\\$&');
+  });
+  return new RegExp(`^${source}$`, 'i').test(name);
+}
 
 /** Drop keywords, assignments and wrappers such as `sudo` from the front of a command. */
 function unwrap(command: Word[]): Word[] {
@@ -193,6 +251,13 @@ function checkScript(script: string, context: GuardContext, depth: number): Verd
     let verdict: Verdict = OK;
     if (name === 'cd') {
       cwd = changeDir(cwd, args, context.home);
+    } else if (name === 'pushd') {
+      const target = args[0];
+      // Without a directory, `pushd` moves around a stack that is not known here.
+      const known = target !== undefined && !/^[-+]/.test(target.text);
+      cwd = known ? changeDir(cwd, args, context.home) : undefined;
+    } else if (name === 'popd') {
+      cwd = undefined;
     } else if (name === 'git') {
       verdict = checkGit(args, cwd, context);
     } else if (name === 'rm') {
@@ -235,6 +300,8 @@ function changeDir(cwd: string | undefined, args: Word[], home: string): string 
   return resolvePath(target, cwd, home);
 }
 
+const GIT_FLAGS_WITH_VALUE = new Set(['--git-dir', '--work-tree', '--namespace', '--attr-source']);
+
 function checkGit(args: Word[], cwd: string | undefined, context: GuardContext): Verdict {
   let dir = cwd;
   let i = 0;
@@ -245,7 +312,9 @@ function checkGit(args: Word[], cwd: string | undefined, context: GuardContext):
       dir = target ? resolvePath(target, dir, context.home) : undefined;
     } else if (word.text === '-c' || word.text === '--config-env') {
       if (/^core\.hookspath/i.test(args[++i]?.text ?? '')) return hooksPathDenied();
-    } else if (word.text === '--git-dir' || word.text === '--work-tree') {
+    } else if (/^--config-env=core\.hookspath/i.test(word.text)) {
+      return hooksPathDenied();
+    } else if (GIT_FLAGS_WITH_VALUE.has(word.text)) {
       i++;
     } else if (!word.text.startsWith('-')) {
       break;
@@ -254,7 +323,7 @@ function checkGit(args: Word[], cwd: string | undefined, context: GuardContext):
   const sub = args[i]?.text;
   const rest = args.slice(i + 1);
   const texts = rest.map((a) => a.text);
-  if (sub === 'reset' && texts.includes('--hard')) {
+  if (sub === 'reset' && texts.some((t) => isOption(t, '--hard'))) {
     return deny(
       'resetHard',
       '`git reset --hard` throws away uncommitted work. Use `git stash`, `git restore <file>` or `git revert`, or ask the owner.',
@@ -298,13 +367,13 @@ function checkPush(args: Word[], dir: string | undefined, context: GuardContext)
     const word = args[i] as Word;
     const t = word.text;
     if (!t.startsWith('-')) positional.push(word);
-    else if (t === '--force' || /^--force-(with-lease|if-includes)/.test(t) || t === '--mirror')
+    else if (isOption(t, '--force', '--force-with-lease', '--force-if-includes', '--mirror'))
       return force;
     else if (/^-[a-zA-Z]*f/.test(t)) return force;
-    else if (t === '--no-verify')
+    else if (isOption(t, '--no-verify'))
       return deny('guardBypass', '`--no-verify` skips the push guard. Push without it.');
-    else if (t === '--all' || t === '--branches') return main;
-    else if (t === '--delete' || t === '-d') deleting = true;
+    else if (isOption(t, '--all', '--branches')) return main;
+    else if (isOption(t, '--delete') || t === '-d') deleting = true;
     else if (PUSH_FLAGS_WITH_VALUE.has(t)) i++;
   }
   const refspecs = positional.slice(1);
@@ -312,18 +381,32 @@ function checkPush(args: Word[], dir: string | undefined, context: GuardContext)
   if (refspecs.length === 0) return branch() === PROTECTED ? main : OK;
   for (const { text } of refspecs) {
     if (text.startsWith('+')) return force;
+    // `:` alone pushes every branch that exists on both sides.
+    if (text === ':') return main;
     const colon = text.lastIndexOf(':');
     let target = colon === -1 ? text : text.slice(colon + 1);
     if (!deleting && colon === -1 && (target === 'HEAD' || target === '@')) target = branch() ?? '';
-    if (target === PROTECTED || target === `refs/heads/${PROTECTED}`) return main;
+    if (namesMain(target)) return main;
   }
   return OK;
 }
 
+/** Whether a push target is `main`, in any of the ways git lets it be written. */
+function namesMain(target: string): boolean {
+  const names = [PROTECTED, `heads/${PROTECTED}`, `refs/heads/${PROTECTED}`];
+  return names.some(
+    (name) => target === name || (target.includes('*') && globMatches(target, name)),
+  );
+}
+
 function checkGh(args: Word[]): Verdict {
-  const texts = args.map((a) => a.text);
-  const pr = texts.indexOf('pr');
-  if (pr !== -1 && texts[pr + 1] === 'merge') {
+  const positional: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const text = (args[i] as Word).text;
+    if (text === '-R' || text === '--repo') i++;
+    else if (!text.startsWith('-')) positional.push(text);
+  }
+  if (positional[0] === 'pr' && positional[1] === 'merge') {
     return deny('mergePullRequest', 'Only the owner merges pull requests.');
   }
   return OK;
@@ -341,7 +424,8 @@ function checkRemove(
   for (const word of args) {
     if (onlyPaths || !word.text.startsWith('-')) targets.push(word);
     else if (word.text === '--') onlyPaths = true;
-    else if (word.text === '--recursive' || /^-[a-zA-Z]*[rR]/.test(word.text)) recursive = true;
+    else if (isOption(word.text, '--recursive') || /^-[a-zA-Z]*[rR]/.test(word.text))
+      recursive = true;
   }
   if (!recursive) return OK;
   if (fromXargs) {
@@ -351,7 +435,6 @@ function checkRemove(
     );
   }
   for (const word of targets) {
-    if (/^\d*>/.test(word.text)) continue;
     const path = resolvePath(word, cwd, context.home);
     if (path === undefined) {
       return deny(
@@ -362,22 +445,43 @@ function checkRemove(
     if (!isInsideWorktree(path, context.worktreeRoots)) {
       return deny(
         'removeOutsideWorktree',
-        `\`${path}\` is not inside a worktree of this repository, so the recursive delete is blocked. Ask the owner. To remove a whole worktree, use \`git worktree remove\`.`,
+        `\`${path}\` is not inside a worktree of this repository, or is a whole worktree or git's own data, so the recursive delete is blocked. Ask the owner. To remove a whole worktree, use \`git worktree remove\`.`,
       );
     }
   }
   return OK;
 }
 
-/** Strictly inside a root, and not git's own data. A root itself does not count. */
+const pathParts = (path: string) => path.split('/').filter((part) => part !== '');
+
+/** Strictly inside a root, and neither a whole worktree nor git's own data. `path` may be a glob. */
 function isInsideWorktree(path: string, roots: readonly string[]): boolean {
-  return roots.some((root) => {
-    const relative = posix.relative(root, path);
-    if (relative === '' || relative.startsWith('..')) return false;
-    // `*` directly under the root would delete the whole worktree.
-    if (relative === '*') return false;
-    return relative.split('/')[0] !== '.git';
-  });
+  const parts = pathParts(path);
+  let inside = false;
+  for (const root of roots.map(pathParts)) {
+    // Compare as far as both go. A shorter path may still name a folder that holds the root.
+    const shared = parts.slice(0, root.length);
+    if (!shared.every((part, at) => globMatches(part, root[at] as string))) continue;
+    if (holdsWorktreeOrGit(parts.slice(root.length))) return false;
+    if (root.every((part, at) => part === parts[at])) inside = true;
+  }
+  return inside;
+}
+
+/** Whether a path, given from the root of a worktree, takes in git's data or another worktree. */
+function holdsWorktreeOrGit(fromRoot: string[]): boolean {
+  let parts = fromRoot;
+  while (parts.length > 1 && parts[0] === '**') parts = parts.slice(1);
+  const first = parts[0];
+  if (first === undefined) return true;
+  // A shell glob matches a hidden name only when it starts with a dot. `*` alone still empties the
+  // worktree, so it counts, while `*/dist` does not.
+  const explicit = first.startsWith('.');
+  if ((explicit || parts.length === 1) && globMatches(first, '.git')) return true;
+  if (explicit && globMatches(first, '.worktrees')) {
+    return parts.length <= 2 || holdsWorktreeOrGit(parts.slice(2));
+  }
+  return false;
 }
 
 export interface PushedRef {
