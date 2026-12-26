@@ -955,3 +955,24 @@ test('a bad now is refused by every function that takes one', () => {
 test('29 February is a valid now in a leap year', () => {
   assertOk(expireApprovals([], '2028-02-29T00:00:00.000Z'), []);
 });
+
+test('a bad now is refused even when no approval is needed', () => {
+  const free = everyClass([], ['owner']);
+  assertFails(checkApproval(free, ACTIONS.destructive, REQUESTER, [], 'yesterday'), BAD_NOW);
+});
+
+test('a request that names no path is covered by nothing', () => {
+  const subject: ApprovalSubject = { actionClass: 'protected-path', paths: [] };
+  const input = { id: 'a_2', subject, callHash: null, requestedBy: SAM, onBehalfOf: SAM } as const;
+  const result = requestApproval(input, [approvalFor('protected-path')], NOW);
+  assert.ok(result.ok);
+  assert.equal(result.value.created, true);
+  assert.equal(result.value.approval.id, 'a_2');
+});
+
+test('a viewer does not decide their own request, even alone in the room', () => {
+  const members = [{ id: 'm_sam', role: 'viewer', state: 'active' }] as const;
+  const decider = { principal: SAM, role: 'viewer' } as const;
+  const approval = approvalFor('destructive');
+  assertFails(checkDecider(STRICT, approval, decider, 'approved', members), OWN_REQUEST);
+});
