@@ -4,10 +4,12 @@
 
 ## Context
 
-The brief wants one pure filter on every read path. The contract says who sees `private` items, and that
-leases and approvals are always visible. Brief §3 is shorter: it names only the member, owners and
-operators. This record follows the contract. It does not say what happens to their events, or to a visible
-event whose `causation_id` names a hidden one.
+The brief wants one pure filter on every read path. Brief §3 shows `private` items to the member, owners
+and operators. The contract adds the person an item is addressed to, and makes leases and approvals
+visible to everyone. This record follows the contract.
+
+The contract does not say what happens to lease and approval events, or to a visible event whose
+`causation_id` names a hidden one.
 
 ## Decision
 
