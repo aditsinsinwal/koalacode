@@ -18,12 +18,15 @@ block someone for no reason.
 3. **A write to a folder conflicts with a lease below it.** The server can't tell a folder from a file, so
    it compares the path with the leading parts of each glob that have no `*`. Writing `src` conflicts
    with someone's `src/api/**`, but not with their `**/*.md`. `koala audit` finds what this misses.
-4. **A claim never shortens what you hold.** Renewing keeps the later of the two end times.
+4. **A claim never shortens what you hold.** Renewing, taking over and accepting keep the later of the two
+   end times.
 5. **Claiming only some globs of a lease you hold moves those globs to the new lease.** The old lease
    keeps the rest and its fence, and ends when nothing is left. So each glob is in one live lease, as
-   brief §5 requires.
+   brief §5 requires. Accepting a handoff does the same.
 6. **A lease that is pending for you never blocks you.** Claiming exactly its globs takes it over. It
-   blocks everyone else.
+   blocks every new claim by others. A lease that already exists is blocked only by a pending one that
+   was granted later. Otherwise two leases could block each other: Sam keeps `src/**` pending, his session
+   claims `src/a.ts`, and he hands that to Ana. Ana can now accept it and write.
 7. **A claim from the CLI stays pending for 30 minutes**, or for as many minutes as the person asks for.
 8. **A stale fence matters only when nothing else covers the path.** A leftover proof does not block a
    write that a current lease allows. When the server no longer knows the lease, it counts as stale for
