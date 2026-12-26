@@ -1,6 +1,6 @@
 # Server API v1
 
-Contract version: **1.0**. The exact shapes are the types in `packages/core/src/api.ts`. This page
+Contract version: **1.1**. The exact shapes are the types in `packages/core/src/api.ts`. This page
 explains how they behave. A test keeps the examples here equal to the type-checked ones.
 
 All example data is made up.
@@ -20,6 +20,25 @@ All example data is made up.
 - Paths are relative to the repository root, use `/`, and never contain `..`. An absolute path is
   refused, because it would reveal a member's folder names.
 - Ids are opaque. Never parse one.
+
+## Validation
+
+Input is checked once and never converted. `"5"` is not a number, and `null` is not the same as a
+missing field.
+
+- `field` in `invalidInput` is a path such as `retention.events` or `events[2].data.callId`. It is
+  `null` when the problem is the request as a whole, or when an unknown field has a name that is not
+  safe to repeat. A value is never repeated.
+- An unknown field is reported before a missing one.
+- **Query parameters.** Whole numbers are `[1-9][0-9]*`. `unread` is `true` or `false`. A parameter
+  that is unknown or sent twice is refused.
+- **Names and other one-line text** hold no line breaks or other control characters. A title, a room
+  name, a tool name, a goal and a nudge can't be blank.
+- **Longer text** may hold line breaks and tabs, but no other control characters.
+- **Paths** have no empty, `.` or `..` part, no `\`, and no drive letter. In a glob, `**` is a whole
+  part, as in `src/**`. Only `*` and `**` are special, so `app/[id]/page.tsx` is a plain path.
+- `commit` is 7 to 64 lowercase hex digits. `worktree` is a folder name, never a path.
+- Codes and cursors are made of `A-Z a-z 0-9 _ - . ~`.
 
 ## Headers
 
@@ -50,6 +69,8 @@ agent session. This guards against mistakes. It is not a security boundary.
   Each addition raises the minor version.
 - **Clients must accept what they don't know.** Ignore unknown response fields and event kinds.
   Treat a denial with an unknown code as a denial, and show its `message` and `next`.
+- **Treat an enum value you don't know as unknown.** Show the server's `message` and `next` instead of
+  building your own.
 - **`Koala-Version` is what the request needs, not what the client is.** A client built for 1.4 that
   only uses 1.0 features sends `1.0`, and works with a 1.0 server.
 - The server answers `versionMismatch` in two cases:
@@ -552,6 +573,11 @@ Events this member can see, oldest first. To follow the log, pass the last `even
 `after`. If that event has been pruned, or you can't see it, the answer is `notFound`: start again
 without `after`.
 
+**The hash chain.** `hash` is `sha256:` and the hex SHA-256 of the UTF-8 text
+`koalacode-event-1`, a line feed, and the event without its `hash` field, written as canonical JSON
+(RFC 8785). `prev_hash` is part of that text, so changing, removing or reordering an event breaks
+every hash after it.
+
 Example query: `?after=e_11&limit=1`
 
 Response:
@@ -763,6 +789,7 @@ Response:
 
 Asks for an approval. It expires after 24 hours.
 
+- Send either `callId` or `subject`, never both: the second is refused by name.
 - For a tool call, send the `callId` that was denied. The server takes the subject from its own
   record, so the request can't describe the call wrongly.
 - For a lease break or a role change, send `subject`.
@@ -2208,6 +2235,18 @@ characters.
 | Approval request                                  | 24 hours                             |
 | Invite                                            | 72 hours                             |
 | Custom retention                                  | 1 to 3,650 days                      |
+| Room name                                         | 64                                   |
+| Member name                                       | 32                                   |
+| Tool name or model                                | 128                                  |
+| Branch or worktree name                           | 255                                  |
+| Commit                                            | 7 to 64                              |
+| Code or cursor                                    | 256                                  |
+| Protected paths                                   | 200                                  |
+| Leases shown in one call or passed on at once     | 200                                  |
+| Nudges marked as read at once                     | 100                                  |
+| Brief budget                                      | 200 to 20,000 tokens                 |
+| A daily cap                                       | 1,000,000                            |
+| Levels of sub-agents under a session              | 8                                    |
 
 ## Planned additions
 

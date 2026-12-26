@@ -77,23 +77,10 @@ for (const code of ERROR_CODES) {
 test('the page states the current version and limits', () => {
   assert.ok(doc.includes(`Contract version: **${API_VERSION}**`));
   const rows = doc.slice(doc.indexOf('## Limits'));
-  for (const value of [
-    LIMITS.bodyBytes,
-    LIMITS.title,
-    LIMITS.goalText,
-    LIMITS.itemText,
-    LIMITS.nudgeText,
-    LIMITS.path,
-    LIMITS.paths,
-    LIMITS.leaseGlobs,
-    LIMITS.eventsPerBatch,
-    LIMITS.leaseMinutes.default,
-    LIMITS.leaseMinutes.max,
-    LIMITS.pendingLeaseMinutes,
-    LIMITS.approvalHours,
-    LIMITS.inviteHours,
-    LIMITS.retentionDays.max,
-  ]) {
+  const values = Object.values(LIMITS).flatMap((limit) =>
+    typeof limit === 'number' ? [limit] : Object.values(limit),
+  );
+  for (const value of values) {
     assert.match(rows, new RegExp(`\\b${value.toLocaleString('en-US')}\\b`), String(value));
   }
 });
