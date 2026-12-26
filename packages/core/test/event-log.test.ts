@@ -121,6 +121,37 @@ test('an event that JSON cannot hold is refused, not thrown', () => {
   assert.deepEqual(sealEvent(halved, null), refused('data.globs[1]', 'bad-format'));
 });
 
+test('only an object can be sealed', () => {
+  for (const event of [null, undefined, 5, 'text', true, [], [created]]) {
+    assert.deepEqual(sealEvent(event as unknown as UnsealedEvent, null), {
+      ok: false,
+      code: 'invalidInput',
+      params: { field: null, problem: 'wrong-type' },
+    });
+  }
+});
+
+test('a log entry that cannot be read breaks the chain, and is not thrown', () => {
+  const [first] = chain(1) as [RoomEvent];
+  const revoked = Proxy.revocable({}, {});
+  revoked.revoke();
+  const throwing = {
+    get event_id() {
+      throw new Error('unreadable');
+    },
+  };
+  for (const entry of [revoked.proxy, throwing, null, undefined, 5]) {
+    const result = verifyChain([first, entry as RoomEvent], null);
+    assert.deepEqual(result, {
+      ok: false,
+      code: 'chainBroken',
+      index: 1,
+      eventId: null,
+      problem: 'prev-hash',
+    });
+  }
+});
+
 test('a whole chain checks out, and so does one that starts after a prune', () => {
   const events = deepFreeze(chain(5));
   const lastHash = events[4]?.hash;

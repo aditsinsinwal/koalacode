@@ -175,6 +175,23 @@ test('a code we do not know still gets a sentence and a next step', () => {
   }
 });
 
+test('parameters that cannot be read still give a sentence', () => {
+  const revoked = Proxy.revocable({}, {});
+  revoked.revoke();
+  const throwing = new Proxy(
+    {},
+    {
+      get() {
+        throw new Error('unreadable');
+      },
+    },
+  );
+  for (const params of [revoked.proxy, throwing]) {
+    const { message, next } = describeAny('leaseConflict', params);
+    assert.ok(message.length > 0 && next.length > 0);
+  }
+});
+
 test('missing, mistyped and unknown parameters never break a message', () => {
   const odd = [
     undefined,

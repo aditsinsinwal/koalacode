@@ -106,6 +106,14 @@ for (const endpoint of withBody) {
         refused(path, 'wrong-type'),
         path,
       );
+      const asText = { number: ['5', String(value)], boolean: ['true', 'false'] };
+      for (const text of asText[typeof value as keyof typeof asText] ?? []) {
+        assert.deepEqual(
+          parseRequest(endpoint, withField(example, path, text)),
+          refused(path, 'wrong-type'),
+          `${path}: ${text} as text`,
+        );
+      }
       if (endpoint === 'POST /v1/decide' && path === 'paths') continue; // a rule of its own, below
       const body = withField(example, path, null);
       const expected = NULLABLE[endpoint]?.includes(path)
