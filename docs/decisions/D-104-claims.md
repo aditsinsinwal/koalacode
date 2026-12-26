@@ -37,7 +37,8 @@ block someone for no reason.
     valid is refused.
 11. **When several pending leases match a claim, the newest is taken over** and the others end. Taking an older
     one could be blocked by a pending lease in between.
-12. **Handing off a lease also hands off the session's live leases that overlap it.** While the sender still
+12. **Handing off a lease also hands off the session's live leases that overlap it.** When a
+    person hands off, that goes for all their sessions. While the sender still
     held `src/**`, the recipient could never accept `src/api/**`. The sender can claim the rest again.
 
 ## Considered

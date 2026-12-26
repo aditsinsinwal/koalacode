@@ -895,6 +895,32 @@ test("a person's handoff of a pending lease brings no other pending lease along"
   }
 });
 
+test("a person's handoff brings the overlapping live leases of their sessions along", () => {
+  const leases = [
+    live('l_wide', 3, ['src/**']),
+    live('l_api', 4, ['src/api/**']),
+    live('l_docs', 5, ['docs/**'], { holder: SAM_CODEX.principal }),
+    pending('l_page', 6, ['docs/a.md'], claimedBySam),
+    live('l_test', 7, ['test/**']),
+    live('l_ana', 8, ['web/**'], anas),
+  ];
+  const rows: [listed: Id, moved: Id[]][] = [
+    ['l_api', ['l_wide', 'l_api']],
+    ['l_page', ['l_docs', 'l_page']],
+    ['l_test', ['l_test']],
+  ];
+  for (const [listed, moved] of rows) {
+    const before = table(leases);
+    const change = value(handOffLeases(before, SAM_PERSON, [listed], 'm_ana'));
+    assert.deepEqual(
+      change.changed.map((lease) => lease.id),
+      moved,
+    );
+    const accepted = value(acceptLeases(apply(before, change), ANA, moved));
+    assert.equal(accepted.changed.length + accepted.ended.length, moved.length, listed);
+  }
+});
+
 test('you can hand off only what is yours, and one bad id stops the whole handoff', () => {
   const mine = live('l_1', 3, ['a']);
   const rows: [name: string, lease: Lease, claimant: Claimant, allowed: boolean][] = [
