@@ -336,6 +336,25 @@ test('a text too large for the patterns is removed whole instead of throwing', (
   assert.ok(redact(huge).length < 100);
 });
 
+test('longer names of secret options count too', () => {
+  for (const name of ['access-token', 'auth-token', 'client-secret', 'api_key']) {
+    assertRows([[`koala --${name} a --host x`, `koala --${name} ${MARK} --host x`]]);
+  }
+});
+
+test('a longer rule does not take the name that another rule needs', () => {
+  const secret = `${mixed(12)}x`;
+  for (const name of ['token', 'password', 'api-key']) {
+    assertRows([
+      [`--${name} = ${secret}`, `--${name} = ${MARK}`],
+      [`--${name} : ${secret}`, `--${name} : ${MARK}`],
+      [`--${name} = "${secret}"`, `--${name} = "${MARK}"`],
+    ]);
+    assert.ok(!redact(`--${name} token: ${secret}`).includes(secret), name);
+    assert.ok(!redact(`--token --${name} secret=${secret}`).includes(secret), name);
+  }
+});
+
 const PLAIN = [
   // Prose
   'Reset your password: it expires in 90 days.',
@@ -414,6 +433,14 @@ test('redacting mixed text twice is the same as once', () => {
         assert.equal(redact(once), once, text);
       }
     }
+  }
+});
+
+test('a long run of backslashes in a named value takes less than a second', () => {
+  for (const text of [`token=${'\\'.repeat(262_144)}a1 b`, `token=a1${'\\'.repeat(262_144)} b`]) {
+    const started = performance.now();
+    redact(text);
+    assert.ok(performance.now() - started < 1_000);
   }
 });
 

@@ -30,7 +30,7 @@ const UNQUOTED = '(?:[^\\s"\'`\\\\]|\\\\(?!["\'`]))';
 /** Not inside a longer word. The `n` of an escaped line break is not part of the word after it. */
 const WORD_START = '(?:(?<![\\w-])|(?<=\\\\[nrt]))';
 
-const OPTION_NAME = `${WORD_START}--(?:password|passwd|token|secret|api-key)`;
+const OPTION_NAME = `${WORD_START}--(?:(?:access|auth|client)-)?(?:password|passwd|token|secret|api[_-]key)`;
 
 // The patterns
 
@@ -85,9 +85,12 @@ const COOKIE = new RegExp(
   'gi',
 );
 
-/** `--password …` and `--password=…`. After a space, a word that starts with `-` is an option. */
+/**
+ * `--password …` and `--password=…`. After a space, a word that starts with `-` is an option, and a lone
+ * `=` or `:` is not the value.
+ */
 const OPTION = new RegExp(
-  `(${OPTION_NAME}(?:=|[ \\t]+(?!-)))(?:(?<open>${QUOTE})(?:${QUOTED})+|${UNQUOTED}+)`,
+  `(${OPTION_NAME}(?:=|[ \\t]+(?!-|[=:](?:\\s|$))))(?:(?<open>${QUOTE})(?:${QUOTED})+|${UNQUOTED}+)`,
   'gi',
 );
 
@@ -120,6 +123,7 @@ export function redact(text: string): string {
 }
 
 function removeSecrets(text: string): string {
+  // NAMED_VALUE comes before the options and passwords: they may take the name that it needs.
   return text
     .replace(PRIVATE_KEY, MARK)
     .replace(URL_LOGIN, `${MARK}@`)
@@ -132,14 +136,19 @@ function removeSecrets(text: string): string {
       // A quoted header with nothing in it stays.
       return value === '' ? all : `${quoted ?? line}${MARK}`;
     })
+    .replace(NAMED_VALUE, redactNamed)
     .replace(OPTION, `$1$<open>${MARK}`)
     .replace(LISTED_OPTION, `$1${MARK}`)
     .replace(QUOTED_PASSWORD, `$1${MARK}`)
-    .replace(PASSWORD, `$1${MARK}`)
-    .replace(NAMED_VALUE, (all, name: string, value: string) =>
-      // Words and plain numbers stay. Checked here, because in the pattern it would be slow.
-      /[a-z]/i.test(value) && /\d/.test(value) ? name + MARK : all,
-    );
+    .replace(PASSWORD, `$1${MARK}`);
+}
+
+function redactNamed(all: string, name: string, value: string): string {
+  // Words and plain numbers stay. Checked here, because in the pattern it would be slow.
+  if (!/[a-z]/i.test(value) || !/\d/.test(value)) return all;
+  // Backslashes at the end belong to the quote after them. The lookbehind keeps this linear.
+  const ending = /(?<!\\)\\+$/.exec(value)?.[0] ?? '';
+  return name + MARK + ending;
 }
 
 /**
