@@ -311,6 +311,7 @@ export function atOnce(
     room: Pick<Running, 'port' | 'answers'>;
     path: string;
     token?: string;
+    headers?: HeaderValues;
     body: object;
   }[],
 ): Promise<Answer[]> {
