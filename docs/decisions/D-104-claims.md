@@ -50,8 +50,12 @@ block someone for no reason.
   pending. Each handoff needs a person's confirmation.
 - **The server must not let time go back** (for the store in M3). A lease that expired would count again. The
   store ends expired leases in the same transaction as the next change.
-- **Very long globs full of `*` are slow to compare**, about 20 ms for each pair of 1,024 characters. The limits on
-  a claim have to become tighter before the server accepts one. This is a follow-up to KC-101.
+- **Many very long globs are still slow to compare.** The slowest pair found at 1,024 characters took 9 to 18 ms
+  on an Apple M5 laptop, busy with other work. It is one `*`, a long run of `ß` (which counts as `SS`) and an
+  ending that is missing from the other glob. With plain letters it is 2 to 4 ms. A claim compares each of its
+  globs with each glob of a lease, so 50 against one lease of 50 is 2,500 pairs. For the slowest pair that took
+  about 40 s, and each further lease adds as much. 2,500 pairs of ordinary short globs took about 11 ms. The
+  limits on a claim have to become tighter before the server accepts one.
 
 ## Considered
 

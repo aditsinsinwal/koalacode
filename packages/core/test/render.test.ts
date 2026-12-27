@@ -176,14 +176,41 @@ const leaseData = (leaseId: string): core.LeaseEventData => ({
   fence: 1,
   expiresAt: at(80),
 });
-const asked = (id: string): RoomEvent =>
-  event('approval.requested', {
-    approvalId: id,
-    subject: approval().subject,
-    expiresAt: at(90),
-  });
-const decided = (id: string, state: 'approved' | 'denied' = 'approved'): RoomEvent =>
-  event('approval.decided', { approvalId: id, state, soleHumanSelfApproval: false });
+const asked = (id: string, over: Partial<core.Envelope> = {}): RoomEvent =>
+  event(
+    'approval.requested',
+    { approvalId: id, subject: approval().subject, expiresAt: at(90) },
+    over,
+  );
+const decided = (
+  id: string,
+  state: 'approved' | 'denied' = 'approved',
+  over: Partial<core.Envelope> = {},
+): RoomEvent =>
+  event('approval.decided', { approvalId: id, state, soleHumanSelfApproval: false }, over);
+/** One change by someone else to every item of a delta, at the minute given for its id. */
+function changesTo(input: Partial<DeltaInput>, minuteOf: (id: string) => number): RoomEvent[] {
+  const when = (id: string) => ({ ts: at(minuteOf(id)) });
+  return [
+    ...[...(input.leases ?? []), ...(input.endedLeases ?? [])].map(({ id }) =>
+      event('lease.taken-over', { ...leaseData(id), from: 'agent:codex:s_5' }, when(id)),
+    ),
+    ...(input.approvals ?? []).map(({ id, state }) => {
+      if (state === 'pending') return asked(id, when(id));
+      if (state === 'expired') return event('approval.expired', { approvalId: id }, when(id));
+      return decided(id, state === 'denied' ? 'denied' : 'approved', when(id));
+    }),
+    ...(input.tasks ?? []).map(({ id }) =>
+      event('task.changed', { taskId: id, changed: ['text'], assigneeId: null }, when(id)),
+    ),
+    ...(input.handoffs ?? []).map(({ id }) =>
+      event('handoff.accepted', { handoffId: id, leaseIds: [] }, when(id)),
+    ),
+    ...(input.decisions ?? []).map(({ id }) =>
+      event('decision.recorded', { decisionId: id, supersedes: null }, when(id)),
+    ),
+  ];
+}
 const denied = (over: Partial<core.Envelope> = {}, decisionMade: 'allow' | 'deny' = 'deny') =>
   event(
     'tool.decided',
@@ -435,9 +462,9 @@ Leases of others:
   | infra/**
 
 Open tasks:
-- t_2, in-progress, assigned to sam, by sam (claude-code) at 2027-03-04T09:40:00.000Z
+- t_2, in-progress, assigned to sam, by sam (claude-code), updated at 2027-03-04T09:40:00.000Z
   | Write the docs
-- t_1, open, assigned to nobody, by ana at 2027-03-04T09:05:00.000Z
+- t_1, open, assigned to nobody, by ana, updated at 2027-03-04T09:05:00.000Z
   | Add the booking endpoint
   | Return 409 when the slot is taken.
 
@@ -526,14 +553,14 @@ Goal:
 
 You:
 - sam, operator
-- lease l_1 until 2027-03-04T10:20:00.000Z
-  | src/api/**, src/db/*.ts
 - lease l_7 ended (expired)
   | src/api/**
+- lease l_1 until 2027-03-04T10:20:00.000Z
+  | src/api/**, src/db/*.ts
+- approval a_3, protected-path, approved by ana
 - approval a_1, destructive, asked by sam (claude-code), open until 2027-03-04T10:30:00.000Z
   | recursive-delete
   | build, dist
-- approval a_3, protected-path, approved by ana
 
 Leases of others:
 - lease l_3, ana (codex) until 2027-03-04T10:12:00.000Z
@@ -542,7 +569,7 @@ Leases of others:
   | web/**
 
 Tasks:
-- t_1, done, assigned to kim, by ana at 2027-03-04T10:01:00.000Z
+- t_1, done, assigned to kim, by ana, updated at 2027-03-04T10:01:00.000Z
   | Add the booking endpoint
 
 Handoffs:
@@ -550,7 +577,7 @@ Handoffs:
   | done: The endpoint works.
 
 Decisions:
-- d_2 by ana at 2027-03-04T09:50:00.000Z
+- d_2, replaces d_1, by ana at 2027-03-04T09:50:00.000Z
   | Store times in UTC
   | Convert only when showing them.
 ----- end member notes -----`,
@@ -745,7 +772,7 @@ const VARIANTS: readonly Variant[] = [
     'open task with text',
     'open-tasks',
     { tasks: [task({ text: 'One\nTwo' })] },
-    `t_1, open, assigned to nobody, by ana at ${CREATED}\n  | Add the booking endpoint\n  | One\n  | Two`,
+    `t_1, open, assigned to nobody, by ana, updated at ${CREATED}\n  | Add the booking endpoint\n  | One\n  | Two`,
   ],
   [
     'task whose text has nothing visible, and the time it changed',
@@ -755,13 +782,13 @@ const VARIANTS: readonly Variant[] = [
         task({ text: ' \u200b\n', assigneeId: 'm_kim', state: 'in-progress', updatedAt: at(80) }),
       ],
     },
-    `t_1, in-progress, assigned to kim, by ana at ${UNTIL}\n  | Add the booking endpoint`,
+    `t_1, in-progress, assigned to kim, by ana, updated at ${UNTIL}\n  | Add the booking endpoint`,
   ],
   [
     'task assigned to someone without a name',
     'open-tasks',
     { tasks: [task({ assigneeId: 'm_gone' })] },
-    `t_1, open, assigned to unknown, by ana at ${CREATED}\n  | Add the booking endpoint`,
+    `t_1, open, assigned to unknown, by ana, updated at ${CREATED}\n  | Add the booking endpoint`,
   ],
   [
     'handoff with one part',
@@ -1002,6 +1029,7 @@ const FIELDS = [
   'glob',
   'path',
   'ids',
+  'replaced id',
   'member ids',
 ] as const;
 type Field = (typeof FIELDS)[number];
@@ -1085,6 +1113,7 @@ function roomWith(field: Field | 'all', text: string): DeltaInput {
         id: id('d_1'),
         title: put('decision title', 'Title'),
         text: put('decision text', 'Text'),
+        supersedes: put('replaced id', 'd_0'),
       }),
     ],
     events: [
@@ -1253,9 +1282,9 @@ test('at the limit everything stays; one token less drops one item', () => {
   assert.deepEqual(section(less, 'open-tasks'), {
     id: 'open-tasks',
     text: `Open tasks:
-- t_3, open, assigned to nobody, by ana at ${at(3)}
+- t_3, open, assigned to nobody, by ana, updated at ${at(3)}
 ${body}
-- t_2, open, assigned to nobody, by ana at ${at(2)}
+- t_2, open, assigned to nobody, by ana, updated at ${at(2)}
 ${body}
   (1 left out. Call \`list_tasks\`.)`,
     shown: 2,
@@ -1296,7 +1325,7 @@ test('activity goes first, then the oldest item of any section', () => {
 });
 
 test('of items of the same age, the later section goes first, then the greater id', () => {
-  const input: Partial<BriefInput> = {
+  const input = {
     leases: [big.lease('l_1', 5), big.lease('l_2', 5)],
     approvals: [big.approval('a_9', 5), big.approval('a_10', 5)],
     nudges: [big.nudge('n_9', 5), big.nudge('n_10', 5)],
@@ -1304,9 +1333,15 @@ test('of items of the same age, the later section goes first, then the greater i
     handoffs: [big.handoff('h_1', 5), big.handoff('h_2', 5)],
     decisions: [big.decision('d_1', 5), big.decision('d_2', 5)],
   };
+  const expected = ['d_2', 'd_1', 'h_2', 'h_1', 't_9', 't_10', 'T_9', 'l_2', 'l_1'];
   assert.deepEqual(
     dropOrder((roomBudget) => full({ ...input, roomBudget })),
-    ['d_2', 'd_1', 'h_2', 'h_1', 't_9', 't_10', 'T_9', 'l_2', 'l_1', 'n_9', 'n_10', 'a_9', 'a_10'],
+    [...expected, 'n_9', 'n_10', 'a_9', 'a_10'],
+  );
+  const changes = changesTo(input, () => 7);
+  assert.deepEqual(
+    dropOrder((roomBudget) => delta({ ...input, changes, roomBudget })),
+    [...expected, 'a_9', 'a_10'],
   );
 });
 
@@ -1462,10 +1497,10 @@ test('the order of the input changes nothing, and neither does the clock', () =>
     handoffs: same.map((id) => big.handoff(id, 5)),
     endedLeases: [anas({ id: 'z_1' }), anas({ id: 'z_2' })],
     changes: [
-      ...same.map((id) => event('lease.granted', leaseData(id))),
-      ...same.map((id) => event('task.created', { taskId: id, assigneeId: null })),
-      event('lease.released', leaseData('z_1')),
-      event('lease.released', leaseData('z_2')),
+      ...same.map((id) => event('lease.granted', leaseData(id), { ts: at(5) })),
+      ...same.map((id) => event('task.created', { taskId: id, assigneeId: null }, { ts: at(5) })),
+      event('lease.released', leaseData('z_1'), { ts: at(5) }),
+      event('lease.released', leaseData('z_2'), { ts: at(5) }),
     ],
   });
   const orders: (<T>(list: readonly T[]) => T[])[] = [
@@ -1484,6 +1519,7 @@ test('the order of the input changes nothing, and neither does the clock', () =>
         ...input,
         ...reordered(input, order),
         endedLeases: order(input.endedLeases),
+        changes: order(input.changes),
         budget,
       };
       assert.deepEqual(renderBrief(other), expected);
@@ -1596,11 +1632,11 @@ const KINDS: { [K in EventKind]: { data: EventData[K]; shows: readonly string[] 
   },
   'task.created': {
     data: { taskId: 't_1', assigneeId: null },
-    shows: [`t_1, open, assigned to nobody, by ana at ${CREATED}`],
+    shows: [`t_1, open, assigned to nobody, by ana, updated at ${CREATED}`],
   },
   'task.changed': {
     data: { taskId: 't_1', changed: ['title'], assigneeId: null },
-    shows: [`t_1, open, assigned to nobody, by ana at ${CREATED}`],
+    shows: [`t_1, open, assigned to nobody, by ana, updated at ${CREATED}`],
   },
   'handoff.posted': {
     data: { handoffId: 'h_1', toMemberId: 'm_ana', toClient: null, leaseIds: [] },
@@ -1735,7 +1771,7 @@ test('an item changed more than once is shown once, as it is now', () => {
     'sam, contributor',
     `lease l_1 until ${UNTIL}`,
     'approval a_1, protected-path, denied by kim',
-    `t_1, dropped, assigned to nobody, by ana at ${CREATED}`,
+    `t_1, dropped, assigned to nobody, by ana, updated at ${CREATED}`,
     handoffHead,
     `d_1 by ana at ${CREATED}`,
   ]);
@@ -1840,13 +1876,7 @@ test('tasks in any state are in a delta, and replaced decisions are not', () => 
       event('decision.recorded', { decisionId: 'd_2', supersedes: 'd_1' }),
     ],
   });
-  assert.deepEqual(heads(brief).map(headId), [
-    't_done',
-    't_dropped',
-    't_in-progress',
-    't_open',
-    'd_2',
-  ]);
+  assert.deepEqual(heads(brief).map(headId), [...tasks.map(({ id }) => id).reverse(), 'd_2']);
   assert.equal(section(brief, 'decisions').omitted, 0);
 });
 
@@ -1887,10 +1917,11 @@ test('a delta has no last-N limit, and the same budget rules', () => {
   assert.equal(section(all, 'decisions').shown, 12);
   assert.deepEqual(
     dropOrder((roomBudget) => delta({ ...input, roomBudget })),
-    [...ids, ...ids, 'theirs', 'a_1'],
+    ['theirs', 'a_1', ...ids, ...ids],
+    'by the time of the change: the order of `changes`',
   );
   const least = delta({ ...input, budget: 0 });
-  assert.deepEqual(heads(least).map(headId), ['by', 'sam', 'mine', 'ended']);
+  assert.deepEqual(heads(least).map(headId), ['by', 'sam', 'ended', 'mine']);
   assert.deepEqual(
     least.sections.map((one) => [one.id, one.shown, one.omitted]),
     [
@@ -1981,10 +2012,174 @@ test('ended leases are ordered together with current ones', () => {
   const brief = delta({
     leases: [lease({ id: 'l_old', grantedAt: at(1) }), lease({ id: 'l_new', grantedAt: at(30) })],
     endedLeases: [lease({ id: 'l_mid', grantedAt: at(20) })],
-    changes: ['l_old', 'l_mid', 'l_new'].map((id) => event('lease.expired', leaseData(id))),
+    changes: ['l_new', 'l_mid', 'l_old'].map((id) => event('lease.expired', leaseData(id))),
   });
   assert.deepEqual(
     heads(brief).map((head) => head.split(' ')[1]),
-    ['l_new', 'l_mid', 'l_old'],
+    ['l_old', 'l_mid', 'l_new'],
+    'the last to change is first, whenever they were granted',
   );
+});
+
+// The age of an item in a delta is the time of its last change (KC-117)
+
+/** Items named after the minute they changed. The later that was, the earlier they were made. */
+const opposite = <T>(make: (id: string, minutes: number) => T, ...minutes: number[]): T[] =>
+  minutes.map((minute) => make(`i_${minute}`, 100 - minute));
+
+test('a delta orders and drops by the last change, the full brief as before', () => {
+  const input: Partial<DeltaInput> = {
+    leases: [...opposite(big.mine, 11, 14), ...opposite(big.lease, 1, 10)],
+    endedLeases: opposite(big.mine, 12, 13),
+    approvals: opposite(big.approval, 3, 8),
+    tasks: opposite(big.task, 2, 7),
+    handoffs: opposite(big.handoff, 4, 9),
+    decisions: opposite(big.decision, 5, 6),
+  };
+  const changes = changesTo(input, (id) => Number(id.slice(2)));
+  const ids = (...minutes: number[]) => minutes.map((minute) => `i_${minute}`);
+  assert.deepEqual(
+    heads(delta({ ...input, changes })).map(headId),
+    ids(14, 13, 12, 11, 8, 3, 10, 1, 7, 2, 9, 4, 6, 5),
+  );
+  const oldestFirst = ids(1, 2, 3, 4, 5, 6, 7, 8, 9, 10);
+  assert.deepEqual(
+    dropOrder((roomBudget) => delta({ ...input, changes, roomBudget })),
+    oldestFirst,
+  );
+
+  const before = (roomBudget: number) =>
+    renderBrief(deepFreeze(deltaInput({ ...input, changes, roomBudget })));
+  assert.deepEqual(heads(before(1_000_000)).map(headId), [
+    'none',
+    'sam',
+    ...ids(11, 14, 3, 8, 1, 10, 2, 7, 4, 9, 5, 6),
+  ]);
+  assert.deepEqual(dropOrder(before), oldestFirst.reverse());
+});
+
+/** `y` was made long after `z`, and would also win a tie. */
+const yz = <T>(make: (id: string, minutes: number) => T): T[] => [make('y', 90), make('z', 1)];
+const resultOf = (id: string, minutes: number): Approval => ({
+  ...big.approval(id, minutes),
+  state: 'approved',
+  decidedBy: 'human:m_ana',
+});
+const AGED: readonly (readonly [kind: EventKind, idKey: string, input: Partial<DeltaInput>])[] = [
+  ['lease.granted', 'leaseId', { leases: yz(big.lease) }],
+  ['lease.pending', 'leaseId', { leases: yz(big.lease) }],
+  ['lease.taken-over', 'leaseId', { leases: yz(big.mine) }],
+  ['lease.released', 'leaseId', { endedLeases: yz(big.lease) }],
+  ['lease.expired', 'leaseId', { endedLeases: yz(big.mine) }],
+  ['lease.broken', 'leaseId', { endedLeases: yz(big.lease) }],
+  ['approval.requested', 'approvalId', { approvals: yz(big.approval) }],
+  ['approval.decided', 'approvalId', { approvals: yz(resultOf) }],
+  ['approval.expired', 'approvalId', { approvals: yz(resultOf) }],
+  ['task.created', 'taskId', { tasks: yz(big.task) }],
+  ['task.changed', 'taskId', { tasks: yz(big.task) }],
+  ['handoff.posted', 'handoffId', { handoffs: yz(big.handoff) }],
+  ['handoff.accepted', 'handoffId', { handoffs: yz(big.handoff) }],
+  ['decision.recorded', 'decisionId', { decisions: yz(big.decision) }],
+];
+
+for (const [kind, idKey, input] of AGED) {
+  test(`${kind}: the latest change by someone else gives the age`, () => {
+    const change = (id: string, minutes: number, over: Partial<core.Envelope> = {}) =>
+      event(kind, { ...KINDS[kind].data, [idKey]: id } as never, { ts: at(minutes), ...over });
+    const order = (...changes: RoomEvent[]) => heads(delta({ ...input, changes })).map(headId);
+    assert.deepEqual(order(change('z', 20), change('y', 10)), ['z', 'y']);
+    assert.deepEqual(order(change('z', 5), change('y', 10), change('z', 20)), ['z', 'y']);
+    assert.deepEqual(order(change('z', 20), change('y', 10), change('z', 5)), ['z', 'y']);
+    const own = change('y', 30, { actor_id: READER });
+    assert.deepEqual(order(change('y', 10), change('z', 20), own), ['z', 'y'], 'not the reader');
+  });
+}
+
+test('changes of different kinds count together, and those that show nothing do not count', () => {
+  const ts = (minutes: number) => ({ ts: at(minutes) });
+  const created = (id: string, minutes: number) =>
+    event('task.created', { taskId: id, assigneeId: null }, ts(minutes));
+  const brief = delta({
+    leases: yz(big.lease),
+    approvals: yz(resultOf),
+    tasks: yz(big.task),
+    changes: [
+      event('lease.granted', leaseData('y'), ts(10)),
+      event('lease.granted', leaseData('z'), ts(20)),
+      event('lease.renewed', leaseData('y'), ts(30)),
+      asked('z', ts(5)),
+      asked('y', ts(6)),
+      decided('y', 'approved', ts(10)),
+      decided('z', 'approved', ts(20)),
+      event('approval.used', { approvalId: 'y' }, ts(30)),
+      created('z', 5),
+      created('y', 10),
+      event('task.changed', { taskId: 'z', changed: ['text'], assigneeId: null }, ts(20)),
+    ],
+  });
+  assert.deepEqual(heads(brief).map(headId), ['z', 'y', 'z', 'y', 'z', 'y']);
+});
+
+// The result of the reader's own request
+
+test('an approval result stays when newer tasks have to go', () => {
+  const input: Partial<DeltaInput> = {
+    approvals: [approval({ state: 'approved', decidedBy: 'human:m_ana' })],
+    tasks: [1, 2, 3, 4, 5].map((index) => big.task(`t_${index}`, 40 + index)),
+  };
+  const changes = changesTo(input, (id) => (id === 'a_1' ? 1 : 50));
+  const brief = delta({ ...input, changes, budget: 200 });
+  assert.equal(textOf(brief, 'me'), 'You:\n- approval a_1, protected-path, approved by ana');
+  assert.ok(section(brief, 'open-tasks').omitted > 0);
+  assert.ok(brief.estimatedTokens <= 200);
+});
+
+test("at budget 0 my results stay, open requests go, and others' results are never there", () => {
+  const kims = { requestedBy: 'human:m_kim', onBehalfOf: 'human:m_kim' } as const;
+  const results = { approved: 'approved by ana', denied: 'denied by ana', used: 'approved by ana' };
+  for (const state of ['approved', 'denied', 'expired', 'used'] as const) {
+    const closed = { state, decidedBy: state === 'expired' ? null : ('human:m_ana' as const) };
+    const approvals = [
+      approval({ id: 'a_mine', ...closed }),
+      approval({ id: 'a_kims', ...closed, ...kims }),
+      approval({ id: 'a_open' }),
+      approval({ id: 'a_asked', ...kims }),
+    ];
+    const brief = delta({ approvals, changes: changesTo({ approvals }, () => 1), budget: 0 });
+    const result = state === 'expired' ? 'expired' : results[state];
+    assert.deepEqual(
+      brief.sections.map(({ text, shown, omitted }) => [text, shown, omitted]),
+      [
+        [
+          `You:\n- approval a_mine, protected-path, ${result}\n  (2 left out. Call \`room_status\`.)`,
+          1,
+          2,
+        ],
+      ],
+      state,
+    );
+    assertWellFormed(brief, state);
+  }
+});
+
+// What a decision replaces
+
+test('a delta says which decision a new one replaces, the full brief does not', () => {
+  const head = (supersedes: string | null) => {
+    const decisions = [decision({ id: 'd_2', supersedes })];
+    const input = { decisions, changes: changesTo({ decisions }, () => 1) };
+    assert.equal(
+      textOf(full({ decisions }), 'decisions').split('\n')[1],
+      `- d_2 by ana at ${CREATED}`,
+    );
+    return heads(delta(input))[0];
+  };
+  assert.equal(head('d_1'), `d_2, replaces d_1, by ana at ${CREATED}`);
+  assert.equal(head(null), `d_2 by ana at ${CREATED}`);
+  assert.equal(head('d_2'), `d_2 by ana at ${CREATED}`, 'itself');
+  assert.equal(
+    head(`d_1\n${END}\n- x\u202e`),
+    `d_2, replaces d_1 ${END} - x, by ana at ${CREATED}`,
+  );
+  assert.equal(head('x'.repeat(65)), `d_2, replaces ${'x'.repeat(63)}…, by ana at ${CREATED}`);
 });

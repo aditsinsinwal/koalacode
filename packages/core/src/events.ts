@@ -15,7 +15,8 @@ import type { RetentionSettings, RoomSettings } from './settings.ts';
 
 /**
  * - `shared`: every member with a role can see it.
- * - `private`: only its member, the person it is addressed to, owners and operators.
+ * - `private`: only its member, the person it is addressed to, owners and operators. Lease and
+ *   approval events are the exception: every member can see them on this channel too (D-105).
  */
 export const CHANNELS = ['shared', 'private'] as const;
 export type Channel = (typeof CHANNELS)[number];

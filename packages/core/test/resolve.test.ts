@@ -7,6 +7,7 @@ import {
   type ErrorParams,
   type KnownSession,
   type KnownSubagent,
+  LIMITS,
   resolveActor,
   SUBAGENT_HOP_LIMIT,
 } from '../src/index.ts';
@@ -131,6 +132,9 @@ for (const [name, who, subagents, reason] of [
   ['a cycle of two', claim('s_1', 'c_1'), chain(2, 'c_1'), 'cycle'],
   ['a cycle that leaves out the start', claim('s_1', 'c_1'), chain(4, 'c_3'), 'cycle'],
   ['a cycle as long as the limit', claim('s_1', 'c_1'), chain(8, 'c_1'), 'cycle'],
+  // The last hop that counts is the only one left to notice it.
+  ['its own parent at the limit', claim('s_1', 'c_1'), chain(8, 'c_8'), 'cycle'],
+  ['its own parent past the limit', claim('s_1', 'c_1'), chain(9, 'c_9'), 'too-deep'],
   ['a cycle longer than the limit', claim('s_1', 'c_1'), chain(9, 'c_1'), 'too-deep'],
   ['a chain one over the limit', claim('s_1', 'c_1'), chain(9), 'too-deep'],
   ['an unknown parent past the limit', claim('s_1', 'c_1'), chain(8, 'sa_none'), 'too-deep'],
@@ -144,6 +148,33 @@ for (const [name, who, subagents, reason] of [
 test('the hop limit is 8', () => {
   assert.equal(SUBAGENT_HOP_LIMIT, 8);
 });
+
+test('the hop limit is the one in LIMITS', () => {
+  assert.equal(SUBAGENT_HOP_LIMIT, LIMITS.subagentHops);
+});
+
+const missing = undefined as unknown as string;
+for (const [name, who, reason] of [
+  ['session', claim(missing), 'unknown-session'],
+  ['session of a sub-agent', claim(missing, 'sa_1'), 'unknown-session'],
+  ['sub-agent', { ...claim('s_1'), subagentId: missing }, 'unknown-subagent'],
+  ['member', { ...claim(null), memberId: missing }, 'unknown-session'],
+  ["session's member", { ...claim('s_1'), memberId: missing }, 'unknown-session'],
+  // Two unknown members are not the same member.
+  ['member on both sides', { ...claim('s_nobody'), memberId: missing }, 'unknown-session'],
+  [
+    'member, session and sub-agent',
+    { memberId: missing, sessionId: missing, subagentId: missing },
+    'unknown-session',
+  ],
+] as const) {
+  test(`refuses an undefined ${name}: ${reason}`, () => {
+    const facts = known(NESTED, [...SESSIONS, session('s_nobody', { memberId: missing })]);
+    for (const allowEnded of [false, true]) {
+      assert.deepEqual(resolveActor(who, facts, { allowEnded }), refused(reason));
+    }
+  });
+}
 
 test('allowing ended sessions relaxes nothing else', () => {
   const allow = { allowEnded: true };

@@ -1,0 +1,167 @@
+/**
+ * KC-110. The tables of the store and the rules the database itself enforces (D-110).
+ *
+ * Reads and writes: nothing. `store.ts` runs the SQL and registers `eventFits` as `event_fits`.
+ *
+ * A migration on `main` is never edited, because files made with it exist. Add a new one instead. The
+ * lists of allowed values repeat core's, and a test compares them.
+ */
+import { type RoomEvent, verifyChain } from '@koalacode/core';
+
+/**
+ * Whether an event's text can follow the event with the hash `prev`. Its own hash has to be right, and
+ * the text has to be what `JSON.stringify` writes. Otherwise it could name a key twice, and SQLite reads
+ * the first one but JavaScript the last.
+ */
+export function eventFits(body: string, prev: string | null): 1 | 0 {
+  try {
+    const event = JSON.parse(body) as RoomEvent;
+    return JSON.stringify(event) === body && verifyChain([event], prev).ok ? 1 : 0;
+  } catch {
+    return 0;
+  }
+}
+
+const FIRST = `
+create table room (
+  only_row integer primary key check (only_row = 1),
+  id text not null,
+  settings text not null check (json_valid(settings))
+) strict;
+
+create table members (
+  seq integer primary key, -- the order they were added in
+  id text not null unique,
+  name text not null unique,
+  role text not null check (role in ('owner', 'operator', 'contributor', 'viewer')),
+  state text not null check (state in ('invited', 'active', 'forgotten')),
+  tool_calls_per_day integer,
+  approvals_per_day integer,
+  joined_at text
+) strict;
+
+create table sessions (
+  id text primary key,
+  client text not null check (client in ('claude-code', 'codex')),
+  member_id text not null references members (id),
+  ended integer not null check (ended in (0, 1))
+) strict;
+
+create table subagents (
+  id text primary key,
+  session_id text not null references sessions (id),
+  parent_id text,
+  unique (id, session_id),
+  foreign key (parent_id, session_id) references subagents (id, session_id)
+) strict;
+
+-- The log. Only the text is stored. The other columns are read from it.
+create table events (
+  seq integer primary key autoincrement,
+  body text not null,
+  event_id text not null unique generated always as (body ->> '$.event_id') virtual,
+  -- Null, and so refused, for anyone but a person.
+  member_id text not null references members (id) generated always as (
+    iif(body ->> '$.on_behalf_of' glob 'human:*', substr(body ->> '$.on_behalf_of', 7), null)
+  ) virtual,
+  client text not null generated always as (body ->> '$.client') virtual
+    check (client in ('claude-code', 'codex', 'cli', 'dashboard', 'server')),
+  channel text not null generated always as (body ->> '$.channel') virtual
+    check (channel in ('shared', 'private')),
+  ts text not null generated always as (body ->> '$.ts') virtual
+    check (ts glob '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9]Z'),
+  prev_hash text generated always as (body ->> '$.prev_hash') virtual,
+  hash text not null generated always as (body ->> '$.hash') virtual
+) strict;
+
+-- One row: where the log ends, and the highest fence so far. Triggers keep it up to date.
+create table head (
+  events integer not null,
+  last_hash text,
+  last_ts text,
+  last_fence integer not null
+) strict;
+insert into head values (0, null, null, 0);
+
+create trigger head_insert before insert on head begin
+  select raise(abort, 'head has one row');
+end;
+
+create trigger head_delete before delete on head begin
+  select raise(abort, 'head has one row');
+end;
+
+-- Only a new last event moves the end of the log, by one. So this also checks the event's seq.
+create trigger head_update_log before update of events, last_hash, last_ts on head
+when new.events is not old.events + 1 or not exists (
+  select 1 from events where seq = new.events and hash = new.last_hash and ts = new.last_ts
+) begin
+  select raise(abort, 'head follows the log');
+end;
+
+-- Every new fence is written here, so it is at least 1 and higher than all before it.
+create trigger head_update_fence before update of last_fence on head
+when new.last_fence <= old.last_fence begin
+  select raise(abort, 'fences go up');
+end;
+
+-- INSERT OR REPLACE would remove an event with the same id without running events_delete.
+create trigger events_insert before insert on events begin
+  select raise(abort, 'event exists')
+    where exists (select 1 from events where event_id = new.event_id);
+  select raise(abort, 'event does not follow the last one')
+    where not event_fits(new.body, (select last_hash from head));
+  select raise(abort, 'event is older than the last one')
+    where new.ts < (select last_ts from head);
+end;
+
+create trigger events_inserted after insert on events begin
+  update head set events = events + 1, last_hash = new.hash, last_ts = new.ts;
+end;
+
+create trigger events_update before update on events begin
+  select raise(abort, 'events never change');
+end;
+
+create trigger events_delete before delete on events begin
+  select raise(abort, 'events are never deleted');
+end;
+
+create table leases (
+  id text primary key,
+  state text not null check (state in ('live', 'pending')),
+  holder text not null,
+  member_id text not null references members (id),
+  reserved_for text references members (id),
+  fence integer not null,
+  task_id text,
+  granted_at text not null,
+  expires_at text not null,
+  check ((state = 'pending') = (reserved_for is not null)),
+  unique (id, state)
+) strict;
+
+create trigger leases_inserted after insert on leases begin
+  update head set last_fence = new.fence;
+end;
+
+create trigger leases_updated after update of fence on leases when new.fence <> old.fence begin
+  update head set last_fence = new.fence;
+end;
+
+-- The state is that of the lease, repeated here for the index below.
+create table lease_globs (
+  lease_id text not null,
+  state text not null,
+  position integer not null,
+  glob text not null,
+  glob_key text not null, -- the same for every spelling of a glob
+  primary key (lease_id, glob_key),
+  foreign key (lease_id, state) references leases (id, state) on update cascade on delete cascade
+) strict;
+
+create unique index lease_globs_live on lease_globs (glob_key) where state = 'live';
+`;
+
+/** Each runs in a transaction of its own, which also sets `user_version` to its number. */
+export const MIGRATIONS: readonly { number: number; sql: string }[] = [{ number: 1, sql: FIRST }];
