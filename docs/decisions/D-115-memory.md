@@ -25,6 +25,17 @@ log says about private ones.
 8. **Lists are newest first, and `cursor` is the id of the last item**, as for approvals. One that is unknown, or that the caller
    can't see, is `notFound`.
 9. **A claim may name any existing task.** It doesn't assign it.
+10. **A handoff can't go to a viewer**, who could never accept it. The answer is `invalidInput` for `to.memberId` with
+    `not-allowed`. A nudge can, and it can go to oneself, for another session of one's own.
+11. **Lengths and changes are taken from the redacted text**, so the same secret sent twice is no change. A text that
+    redaction made longer than its limit is cut to the limit.
+12. **A handoff accepted outside a session keeps its leases for the person.** They get them with their next claim.
+13. **`unread=false` filters nothing**, like leaving it out.
+
+## Known limits
+
+- The leases of a private handoff are open, as D-105 says. So others see that leases are kept for someone, but not the
+  handoff, its id or its text.
 
 ## Considered
 

@@ -193,7 +193,6 @@ test('a claim is all or nothing, and conflicts with everyone but its own session
     ['another session', () => claim(room, ana, as('s_ana2'), ['src/**']), conflict()],
     ['kept for someone else', () => claim(room, ben, as('s_ben'), ['lib/a.ts']), pending],
     ['a viewer', () => claim(room, kim, as('s_kim'), ['x']), viewer],
-    // Tasks come with KC-119.
     ['an unknown task', () => claim(room, ana, as('s_ana'), ['x'], { taskId: 't_1' }), noItem],
   ]);
   ok(await claim(room, ben, as('s_ben'), ['ok.ts']));
