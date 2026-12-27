@@ -15,6 +15,7 @@ import {
   ENDPOINTS,
   type Failure,
   type Id,
+  LIMITS,
   ROLES,
   type Role,
   type StatusResponse,
@@ -31,6 +32,7 @@ import {
 import { block, oneLine } from './render.ts';
 import {
   type Args,
+  checked,
   definition,
   SESSION_ARG,
   SUBAGENT_ARG,
@@ -55,7 +57,10 @@ export interface ServerOptions {
 
 /** Newest first. Later revisions have no handshake, and their clients fall back to this one. */
 const PROTOCOLS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
-const BRIEF_CHARS = 40_000;
+/** The largest budget a room can have, at the contract's 4 characters to a token. */
+const BRIEF_CHARS = 4 * LIMITS.briefTokens.max;
+/** How long `connect` may take before the call is answered without it. */
+const CONNECT_MS = 10_000;
 const ITEM_CHARS = 4_000;
 
 interface Identity {
@@ -119,24 +124,38 @@ export async function runServer({ connect, env, input, output }: ServerOptions):
     output.write(`${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`);
   };
 
+  /** `connect`, but it always answers, and within `CONNECT_MS`. */
+  async function load(): Promise<ClientResult<ConnectionSettings>> {
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<ClientResult<ConnectionSettings>>((resolve) => {
+      const params = { reason: 'timeout', failMode: null } as const;
+      timer = setTimeout(
+        () => resolve(clientFailure({ code: 'roomUnreachable', params })),
+        CONNECT_MS,
+      );
+    });
+    try {
+      return await Promise.race([connect(), late]);
+    } catch {
+      // The cause is not shown, because it could hold the token.
+      return clientFailure({ code: 'tokenInvalid', params: { reason: 'missing' } });
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   /** A client for this session, and what the room says about its member. */
   async function open(
     args: Args,
   ): Promise<Outcome<{ client: Client; status: StatusResponse; identity: Identity; role: Role }>> {
     const identity = identify(env, args);
     if (!identity.ok) return identity;
-    let settings: ClientResult<ConnectionSettings>;
-    try {
-      settings = await connect();
-    } catch {
-      // The cause is not shown, because it could hold the token.
-      return clientFailure({ code: 'tokenInvalid', params: { reason: 'missing' } });
-    }
+    const settings = await load();
     if (!settings.ok) return settings;
-    const client = createClient({ ...settings.value, ...identity.value });
+    const client = checked(createClient({ ...settings.value, ...identity.value }));
     const status = await client.call('GET /v1/status');
     if (!status.ok) return status;
-    const role = ROLES.find((known) => known === status.value.me?.role);
+    const role = ROLES.find((known) => known === status.value.me.role);
     if (role === undefined) {
       // A role added after this version. We cannot tell what it may do.
       const params = {
@@ -172,10 +191,11 @@ export async function runServer({ connect, env, input, output }: ServerOptions):
     const ownArgs = Object.fromEntries(
       Object.entries(args).filter(([key]) => Object.hasOwn(tool.fields, key)),
     );
+    // Before the write, so that nothing can go wrong between it and its report.
+    const names = new Map(status.members.map((member) => [member.id, member.name]));
     const result = await tool.run(client, ownArgs, status);
     if (!result.ok) return result;
     if (Object.keys(result.value).length === 0) return { ok: true, value: 'Done.' };
-    const names = new Map(status.members.map((member) => [member.id, member.name]));
     const max = tool.name === 'room_brief' ? BRIEF_CHARS : ITEM_CHARS;
     return { ok: true, value: block(result.value, names, max) };
   }

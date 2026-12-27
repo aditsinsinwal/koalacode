@@ -108,7 +108,6 @@ function pendingCheck(id: string, command: string, reason: string): Check {
   return { id, run: () => ({ status: 'not_run', command, reason }) };
 }
 
-export const MUTANTS_PENDING = 'mutants arrive with the gates they break (KC-123)';
 export const BENCH_PENDING = 'there is no server to measure yet (KC-115)';
 
 export const CHECKS: readonly Check[] = [
@@ -120,7 +119,7 @@ export const CHECKS: readonly Check[] = [
   scanCheck('workflow-rules', scanWorkflows),
   packageScriptCheck('adapter-fixture', 'test:fixtures', 'Clients lane, M3'),
   packageScriptCheck('scenario', 'test:scenarios', 'Clients lane, packages/evals'),
-  pendingCheck('mutants', 'scripts/kc mutants', MUTANTS_PENDING),
+  { id: 'mutants', run: (root) => runCommand(root, 'scripts/kc', ['mutants']) },
   pendingCheck('latency', 'scripts/kc bench', BENCH_PENDING),
 ];
 

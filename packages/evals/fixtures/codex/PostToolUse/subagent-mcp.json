@@ -1,0 +1,19 @@
+{
+  "hook_event_name": "PostToolUse",
+  "session_id": "synthetic-session_id",
+  "cwd": "synthetic-cwd",
+  "model": "synthetic-model",
+  "permission_mode": "default",
+  "transcript_path": null,
+  "turn_id": "synthetic-turn_id",
+  "tool_name": "mcp__synthetic__lookup",
+  "tool_input": {
+    "key": "synthetic-key"
+  },
+  "tool_response": {
+    "result": "synthetic-result"
+  },
+  "tool_use_id": "synthetic-child-call",
+  "agent_id": "synthetic-agent_id",
+  "agent_type": "worker"
+}

@@ -1,0 +1,9 @@
+{
+  "hook_event_name": "SessionStart",
+  "session_id": "synthetic-session_id",
+  "cwd": "synthetic-cwd",
+  "model": "synthetic-model",
+  "permission_mode": "default",
+  "transcript_path": null,
+  "source": "resume"
+}
