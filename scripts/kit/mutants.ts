@@ -28,22 +28,7 @@ export interface Mutant {
   test: string;
 }
 
-const pending = [
-  ['no lease', 'KC-103'],
-  ['stale fence', 'KC-103'],
-  ['protected path', 'KC-103'],
-  ['approval required', 'KC-103'],
-  ['self-approval', 'KC-105'],
-  ['channel filter on each read path', 'KC-104'],
-  ['caps', 'KC-107'],
-  ['brief', 'KC-106'],
-  ['UPDATE or DELETE on events', 'KC-110'],
-].map(([gate, task]) => ({
-  gate,
-  task,
-  result: 'pending',
-  ...(task === 'KC-103' ? { area: 'leases and arbiter' } : {}),
-}));
+const pending = [{ gate: 'UPDATE or DELETE on events', task: 'KC-110', result: 'pending' }];
 
 type Result = 'killed' | 'survived' | 'timeout' | 'error';
 type Outcome = { result: Result; reason?: string };
@@ -217,7 +202,8 @@ export async function mutants(root: string, args: string[]): Promise<number> {
   const json = args.includes('--json');
   try {
     const { coreMutants } = await import('../../packages/core/mutants.ts');
-    const report = await runMutants(root, coreMutants, args);
+    const { claudeCodeMutants } = await import('../../packages/adapter-claude-code/mutants.ts');
+    const report = await runMutants(root, [...coreMutants, ...claudeCodeMutants], args);
     if (json) console.log(JSON.stringify(report));
     else {
       if ('catalogue' in report) {
@@ -232,8 +218,7 @@ export async function mutants(root: string, args: string[]): Promise<number> {
             .join(' '),
         );
       }
-      for (const p of pending)
-        console.log([p.result, p.gate, p.task, p.area].filter(Boolean).join(' '));
+      for (const p of pending) console.log([p.result, p.gate, p.task].filter(Boolean).join(' '));
     }
     return 'results' in report ? exitCode(report.results) : 0;
   } catch (error) {

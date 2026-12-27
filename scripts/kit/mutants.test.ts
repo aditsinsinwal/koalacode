@@ -53,6 +53,8 @@ function fixture(t: TestContext, catalogue: Mutant[] = [killed, survivor]) {
     JSON.stringify({ type: 'module', scripts: { test: 'node --test value.test.ts' } }),
   );
   write('packages/core/mutants.ts', `export const coreMutants = ${JSON.stringify(catalogue)};`);
+  mkdirSync(join(root, 'packages/adapter-claude-code'));
+  write('packages/adapter-claude-code/mutants.ts', 'export const claudeCodeMutants = [];');
   write('value.ts', original);
   write(
     'value.test.ts',
