@@ -9,7 +9,8 @@
  */
 import { readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
-import { type CliError, EXIT, EXIT_MEANINGS, localError, usageError } from './errors.ts';
+import { type CliError, EXIT, EXIT_MEANINGS, localError, roomError, usageError } from './errors.ts';
+import { joinCommand, uninstallCommand } from './join.ts';
 import { type Ask, createPrompt, type Prompt } from './prompt.ts';
 import { detectSession, type Session } from './session.ts';
 
@@ -49,6 +50,10 @@ export interface Command {
   maxArgs?: number;
   /** True when it sends requests, which then need to know who is acting. */
   talksToRoom: boolean;
+  /** True when an agent session is refused (api-v1, "People only"). */
+  peopleOnly?: boolean;
+  /** True when a plain word can be a secret, so it is never repeated. */
+  secretArgs?: boolean;
   run: (context: Context) => Promise<Outcome>;
 }
 
@@ -60,7 +65,11 @@ const VERSION_FLAG: Record<string, Flag> = {
   version: { type: 'boolean', description: 'Show the version.' },
 };
 
-export const redact = (text: string) => text.replace(/kc_[A-Za-z0-9_-]+/g, 'kc_[redacted]');
+/** Hides room tokens, and the code in an invite link. */
+export const redact = (text: string) =>
+  text
+    .replace(/kc_[A-Za-z0-9_-]+/g, 'kc_[redacted]')
+    .replace(/(\/join#)[^\s"'`]+/g, '$1[redacted]');
 
 /** Removes control, bidirectional and zero-width characters, which can rewrite a terminal. */
 const printable = (text: string) => text.replace(/[\p{C}\p{Zl}\p{Zp}]/gu, '');
@@ -116,7 +125,7 @@ function helpCommand(commands: () => readonly Command[]): Command {
   };
 }
 
-export const COMMANDS: readonly Command[] = [];
+export const COMMANDS: readonly Command[] = [joinCommand, uninstallCommand];
 
 async function dispatch(argv: string[], io: Io, commands: Command[]): Promise<Outcome> {
   const at = argv.findIndex((word) => !word.startsWith('-'));
@@ -154,7 +163,11 @@ async function dispatch(argv: string[], io: Io, commands: Command[]): Promise<Ou
     }
   }
   if (args.length > (command?.maxArgs ?? 0)) {
-    return refuse(`\`${printable(args[command?.maxArgs ?? 0] ?? '')}\` was not expected there.`);
+    return refuse(
+      command?.secretArgs
+        ? `There are too many words after \`koala ${command.name}\`.`
+        : `\`${printable(args[command?.maxArgs ?? 0] ?? '')}\` was not expected there.`,
+    );
   }
 
   if (given['help']) return help(commands, command?.name);
@@ -165,6 +178,13 @@ async function dispatch(argv: string[], io: Io, commands: Command[]): Promise<Ou
   }
 
   let session: Session | null = null;
+  if (command.peopleOnly) {
+    const detected = detectSession(io.env);
+    if (!detected.ok || detected.value.kind !== 'person') {
+      const params = { reason: 'person-only' };
+      return { ok: false, error: roomError({ code: 'roleDenied', params, message: '', next: '' }) };
+    }
+  }
   if (command.talksToRoom) {
     const detected = detectSession(io.env);
     if (!detected.ok) return { ok: false, error: localError(detected.code) };
