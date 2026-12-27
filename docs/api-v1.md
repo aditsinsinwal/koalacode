@@ -43,6 +43,7 @@ missing field.
 - **Paths** have at most 64 parts, no empty, `.` or `..` part, no `\`, and no drive letter. In a glob, `**` is a whole
   part, as in `src/**`. Only `*` and `**` are special, so `app/[id]/page.tsx` is a plain path.
   A glob that contains something like a secret is `bad-format`, because every member sees globs.
+- **Ids** are made of `A-Z a-z 0-9 _ -`. One that contains something like a secret is `bad-format`, also in a header or path.
 - `commit` is 7 to 64 lowercase hex digits, and hashes are lowercase too. `worktree` is a folder name,
   never a path, `.` or `..`.
 - Codes and cursors are made of `A-Z a-z 0-9 _ - . ~`.

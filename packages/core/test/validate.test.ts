@@ -488,6 +488,24 @@ test('a glob with a secret in it is refused everywhere, but a path is not', () =
   assert.ok(parseRequest('POST /v1/decide', withField(request, 'paths', [`src/${secret}`])).ok);
 });
 
+test('an id that looks like a secret is refused in a body, a path and a header', () => {
+  const secret = `${'gh'}p_${'aB3dE6gH9'.repeat(4)}`;
+  const rows: [Endpoint, string][] = [
+    ['POST /v1/sessions', 'sessionId'],
+    ['POST /v1/sessions/{id}/subagents', 'subagentId'],
+    ['POST /v1/decide', 'callId'],
+  ];
+  for (const [endpoint, path] of rows) {
+    const { request } = EXAMPLES[endpoint];
+    const result = parseRequest(endpoint, withField(request, path, secret));
+    assert.deepEqual(result, refused(path, 'bad-format'), endpoint);
+    for (const plain of ['toolu_01aB3dE6gH9', '0b9c1f7e-3a52-4c1d-9e8f-6a7b8c9d0e1f']) {
+      assert.ok(parseRequest(endpoint, withField(request, path, plain)).ok, endpoint);
+    }
+  }
+  assert.deepEqual(parseId('id', secret), refused('id', 'bad-format'));
+});
+
 test('over-long ids and commits, and repeated roles, are refused', () => {
   const roles = ['owner', 'operator', 'owner'];
   const rows: [Endpoint, string, unknown, InputProblem, string?][] = [

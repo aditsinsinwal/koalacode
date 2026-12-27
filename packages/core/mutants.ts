@@ -62,6 +62,14 @@ export const coreMutants = [
     'Accept a glob that has a secret in it.',
   ),
   change(
+    'validate.id-secret',
+    validation,
+    'validate',
+    '/^[\\w-]+$/.test(value) && redact(value) === value',
+    '/^[\\w-]+$/.test(value)',
+    'Accept an id that looks like a secret.',
+  ),
+  change(
     'validate.claim',
     validation,
     'validate',

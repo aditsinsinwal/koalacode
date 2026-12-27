@@ -40,7 +40,7 @@ import {
 
 const from = (client: AgentClient, session: Id) => ({
   ...{ 'Koala-Client': client, 'Koala-Session': session },
-  'Koala-Subagent': undefined,
+  'Koala-Subagent': undefined as Id | undefined,
 });
 /** What a call relied on. */
 const relies = ({ id, expiresAt }: Lease) => [{ id, expiresAt }];
@@ -98,7 +98,19 @@ test('two people and their agents work in one repository without overwriting eac
   allowed(await write(ana, claude, 'src/api/a.ts', api), null, relies(api));
   allowed(await write(sam, codex, 'src/web/a.ts', web), null, relies(web));
 
-  // Three writes that must not happen.
+  // A sub-agent works with the leases and the role of the person who started it.
+  const inside = async (who: Person, agent: Agent, subagentId: Id): Promise<Agent> => {
+    const id = agent.headers['Koala-Session'];
+    const body = { subagentId, parentSubagentId: null };
+    const { token } = who;
+    const { headers } = agent;
+    ok(await call(room, 'POST /v1/sessions/{id}/subagents', { token, id, headers, body }));
+    return { ...agent, headers: { ...headers, 'Koala-Subagent': subagentId } };
+  };
+  const helper = await inside(ana, claude, 'a_ana');
+  allowed(await write(ana, helper, 'src/api/b.ts', api), null, relies(api));
+
+  // Writes that must not happen.
   denied(await write(ana, claude, 'docs/a.md'), {
     code: 'leaseRequired',
     params: { paths: ['docs/a.md'] },
@@ -110,10 +122,12 @@ test('two people and their agents work in one repository without overwriting eac
       expiresAt: web.expiresAt,
     },
   });
-  denied(await write(kim, viewer, 'docs/a.md'), {
-    code: 'roleDenied',
-    params: { reason: 'role', role: 'viewer', needs: ['owner', 'operator', 'contributor'] },
-  });
+  for (const agent of [viewer, await inside(kim, viewer, 'a_kim')]) {
+    denied(await write(kim, agent, 'docs/a.md'), {
+      code: 'roleDenied',
+      params: { reason: 'role', role: 'viewer', needs: ['owner', 'operator', 'contributor'] },
+    });
+  }
 
   // A deletion needs the other person, and happens once.
   const removal = (id: Id): Partial<DecideRequest> => ({
@@ -127,6 +141,10 @@ test('two people and their agents work in one repository without overwriting eac
   assert.deepEqual([asked.state, asked.onBehalfOf], ['pending', `human:${ana.id}`]);
   const seen = ok(await call(room, 'GET /v1/status', { token: sam.token }));
   assert.deepEqual(seen.approvals, [asked]);
+  refused(await settle(room, ana, asked.id), {
+    code: 'roleDenied',
+    params: { reason: 'own-request' },
+  });
   assert.equal(ok(await settle(room, sam, asked.id)).state, 'approved');
   allowed(await remove(second), asked.id);
   denied(await remove(third), noApproval('used', third));

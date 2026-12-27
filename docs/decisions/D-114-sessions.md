@@ -13,7 +13,7 @@ back with other details, and what the end of a session, or of a member's access,
 2. **On a resume, `channel` changes the channel of later events** when it is sent. Without it the channel stays. Events
    that are already recorded keep theirs.
 3. **A resumed session gets back no leases.** Those kept as `pending` are claimed again, with a new fence.
-4. **Only the session itself, or its person outside a session, may name it in the path.** Another session in
+4. **Only the session itself with its sub-agents, or its person outside a session, may name it in the path.** Another session in
    `Koala-Session` is `invalidInput`, `not-allowed`. A session of another member, or an unknown one, is
    `principalUnresolved`.
 5. **Ending an ended session succeeds**, records nothing and returns no leases. Hooks have little time at the end
@@ -30,9 +30,13 @@ back with other details, and what the end of a session, or of a member's access,
 9. **The model, worktree and branch of a session are not stored.** Nothing reads them yet. Each event has its own model.
 10. **`GET /v1/status` lists active members only**, and answers an agent session like its person.
 11. **A session that was never ended stays open.** It holds nothing: its leases expire by themselves.
+12. **An id that redaction would change is refused** as `bad-format`, everywhere. The client chooses the ids of sessions, sub-agents and
+    calls, members see them, and the log would have another one than the store. Of 600,000 random ids in the usual forms
+    (UUID, `toolu_…`, `call_…`, ours) redaction changed 2, both random text of 64 characters.
 
 ## Known limits
 
+- `GET /v1/status` has no limit on its size.
 - The number of sessions and sub-agents of a member has no limit but the request rate. Requests look up only their own.
 
 ## Considered
