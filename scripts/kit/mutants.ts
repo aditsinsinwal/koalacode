@@ -29,10 +29,7 @@ export interface Mutant {
   test: string;
 }
 
-const pending = [
-  ['channel filter on each read path', 'KC-112'],
-  ['brief', 'KC-106'],
-].map(([gate, task]) => ({
+const pending = [['channel filter on each read path', 'KC-112']].map(([gate, task]) => ({
   gate,
   task,
   result: 'pending',
