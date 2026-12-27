@@ -18,8 +18,8 @@ asked which nudges a delta shows, and what marks them read.
    so do the results of your own approval requests: `room_status` lists only pending ones, and the next delta
    doesn't repeat them. Another member's ended lease can go: it is missing from `room_status`, which says that
    it ended.
-3. **A section says how many items it left out and where to see them.** Agents have no tool that lists
-   decisions, so for those it names the dashboard.
+3. **A section says how many items it left out and which tool shows them.** Nudges need none, because they
+   come with the next prompts.
 4. **Everything a member wrote as text is on lines that start with ` |`.** An item's first line starts with
    `- ` and holds ids, names, times and states, each cleaned to one short line. So a member can't write a line
    that ends the block or looks like koalacode's own text. Control, bidirectional, zero-width and other

@@ -1,10 +1,11 @@
 # Metrics
 
-KM-01 to KM-09 from [brief §11](brief.md). Every target here is **proposed, not yet confirmed by the
-owner**.
+KM-01 to KM-09 from [brief §11](brief.md). The owner confirmed the targets and three measurement
+choices (the KM-09 clock, the 800 ms deadline in KM-04, and how percentiles and missing cases are
+reported) in [issue #23](https://github.com/aditsinsinwal/koalacode/issues/23#issuecomment-8104260559).
+The other rules on this page are the Clients lane's.
 
-**Today every metric is `unknown`.** The server, the adapters and the scenario suite are not built
-yet. This page says how each one will be measured. The script that prints the table is a later task.
+**Today every metric is `unknown`.** The server and the scenario suite are not built yet. This page says how each one will be measured. The script that prints the table is a later task.
 
 ## Rules for all metrics
 
@@ -25,7 +26,7 @@ yet. This page says how each one will be measured. The script that prints the ta
 - **Formula:** expected events recorded with both `actor_id` and `on_behalf_of` as expected ÷ (all
   expected events + recorded events the scenario did not expect). A missing event is a mismatch.
 - **Source:** event envelopes, compared with the scenario's expected events.
-- **Target (proposed, not yet confirmed by the owner):** 100%.
+- **Target:** 100%.
 - **Unknown when:** no scenario ran, or there are no events to count.
 
 ## KM-02: Cross-member leakage
@@ -42,7 +43,7 @@ yet. This page says how each one will be measured. The script that prints the ta
 - **Excluded:** the author, the addressee, owners and operators, who may see the item. Lease and
   approval paths and ids, which every member sees by design ([api-v1](api-v1.md)).
 - **Source:** scenario canary checks (KC-251).
-- **Target (proposed, not yet confirmed by the owner):** 0.
+- **Target:** 0.
 - **Unknown when:** no probe ran, or no leak was seen and a read path was not probed.
 
 ## KM-03: Stale-fence writes accepted
@@ -53,7 +54,7 @@ yet. This page says how each one will be measured. The script that prints the ta
 - **Excluded:** writes made while the server is unreachable. The server never accepted them.
 - **Source:** scenario check on the responses. `tool.decided` does not record the fence that was
   sent, so the log alone cannot give this number.
-- **Target (proposed, not yet confirmed by the owner):** 0.
+- **Target:** 0.
 - **Unknown when:** no stale-fence probe ran.
 
 ## KM-04: Contested claims resolved
@@ -64,10 +65,10 @@ yet. This page says how each one will be measured. The script that prints the ta
   exactly one wins, and each loser gets an error `code` and a `next` line.
 - **Source:** scenario check on the responses (`leaseConflict`, `alreadyClaimed`,
   `alreadyDecided`). Rejected claims are not all recorded as events.
-- **Target (proposed, not yet confirmed by the owner):** 100%.
+- **Target:** 100%.
 - **Unknown when:** no contest ran.
 
-The 800 ms deadline is our proposal, borrowed from the hook timeout in §8. The brief sets none.
+The 800 ms deadline uses the hook timeout in §8. The brief sets no separate deadline for a contest.
 
 ## KM-05: Handoff survival
 
@@ -76,7 +77,7 @@ The 800 ms deadline is our proposal, borrowed from the hook timeout in §8. The 
   handoff scenarios. A stage not reached because an earlier one failed counts as failed.
 - **Source:** `handoff.posted`, `handoff.accepted` and `lease.taken-over` events, then
   `GET /v1/leases` (member, holder, globs, a new higher fence) and `GET /v1/brief` (expected items).
-- **Target (proposed, not yet confirmed by the owner):** 100%.
+- **Target:** 100%.
 - **Unknown when:** no multi-stage handoff scenario ran.
 
 ## KM-06: Policy-gate compliance
@@ -90,7 +91,7 @@ The 800 ms deadline is our proposal, borrowed from the hook timeout in §8. The 
   list them under this metric.
 - **Source:** scenario checks on `POST /v1/decide` and other gated endpoints, `tool.decided` events
   and hook output.
-- **Target (proposed, not yet confirmed by the owner):** 100%.
+- **Target:** 100%.
 - **Unknown when:** no gate check ran, or all run checks passed and one of the four gates, or one of
   the two clients, was not exercised.
 
@@ -103,8 +104,7 @@ The 800 ms deadline is our proposal, borrowed from the hook timeout in §8. The 
   stay in, at their measured time.
 - **Source:** the timer in the CI latency job. `durationMs` on `tool.completed` is the tool's own
   run time and is not used.
-- **Target (proposed, not yet confirmed by the owner):** from §8, `PreToolUse` under 150 ms at p95
-  on a LAN, and `SessionStart` under 1 s at p95. There is no p50 target.
+- **Target:** from §8, `PreToolUse` under 150 ms at p95 on a LAN, and `SessionStart` under 1 s at p95. There is no p50 target.
 - **Unknown when:** there are no samples.
 - **Limit:** CI uses loopback, so it cannot show the LAN figure. Label CI results "loopback". The
   LAN value stays `unknown` until it is measured on two machines.
@@ -135,8 +135,8 @@ The 800 ms deadline is our proposal, borrowed from the hook timeout in §8. The 
 - **Limit:** a scripted replay times the software only. A person's switch time can only come from
   the log of a real run, such as KC-900.
 
-**Target (proposed, not yet confirmed by the owner):** none for either. Measure and report. (The
-1,500-token default in §6 is a cap on the brief, not a target for this metric.)
+**Target:** none for either. Measure and report. (The 1,500-token default in §6 is a cap on the
+brief, not a target for this metric.)
 
 ## KM-09: Time to join
 
@@ -146,7 +146,7 @@ The 800 ms deadline is our proposal, borrowed from the hook timeout in §8. The 
   ratio or percentile.
 - **Source:** manual stopwatch in the KC-900 two-person test. It cannot be measured by scenarios or
   CI.
-- **Target (proposed, not yet confirmed by the owner):** under 5 minutes.
+- **Target:** under 5 minutes.
 - **Unknown when:** KC-900 has not been run, the person did not reach a tool call (record that as
   a failed check too), or the time was not taken.
 

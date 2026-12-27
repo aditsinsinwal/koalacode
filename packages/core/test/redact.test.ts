@@ -432,6 +432,160 @@ test('redacting mixed text twice is the same as once', () => {
   }
 });
 
+// KC-118: a rule reads what the rules before it left, so it must not lose the name it needs.
+
+const FIRST = `y8${mixed(12)}`;
+/** Without a digit, so that only the rule meant here finds it. NAMED_VALUE wants a digit. */
+const SECOND = 'correct-horse-battery';
+
+test('Basic sign-in and a later JSON Web Token do not take the name of a secret', () => {
+  // Only its first part starts as a JWT does, so the older rule can't find it after the `n`.
+  const later = `${'ey'}J${mixed(20)}.${mixed(20)}`;
+  for (const start of ['Authorization: Basic mytoken= ', `x\\n${later}-token=`]) {
+    const result = redact(`${start}${SECOND}7`);
+    assert.ok(!result.includes(SECOND), result);
+  }
+  // Only the later rule finds this key, and the token starts where the key ends.
+  const key = `${'AK'}IA${'A1B2C3D4'.repeat(2)}`;
+  assert.equal(redact(`x\\n${key}${jwt} b`).replaceAll(MARK, ''), 'x\\n b');
+});
+
+/** Each ends in a value that can run on into the text after it. */
+const BEFORE: [text: string, secret: string][] = [
+  ...['token=', 'password=', 'api_key=', '--token ', 'Authorization: Basic '].map(
+    (name): [string, string] => [name + FIRST, FIRST],
+  ),
+  [`Bearer ${FIRST}${FIRST}`, FIRST],
+  ...[roomToken(), jwt, `glpat-${mixed(20)}`].map((token): [string, string] => [token, token]),
+];
+const BETWEEN = [' ', ';', ',', '&', '\\n', '\n', ''];
+
+/** Text that holds SECOND, and what can't come before it: there no rule finds SECOND. */
+const AFTER: [text: string, unless: RegExp][] = [
+  [`Authorization: Basic ${SECOND}`, /Basic \w+$/],
+  [`authorization=Basic ${SECOND}`, /Basic \w+$/],
+  // These names have to start a word.
+  [`Cookie: sid=${SECOND}`, /\w$/],
+  [`Set-Cookie: sid=${SECOND}`, /\w$/],
+  // The same rule reads both parts, and its first match takes the second name.
+  [`--password ${SECOND}`, /\w$|--token \S+$/],
+  [`--token "b ${SECOND}"`, /\w$|--token \S+$/],
+  [`api_key: ${SECOND}7`, /(?:token|password|api_key)=\S+$/],
+  [`password="b ${SECOND}"`, /^$/],
+  [`password=${SECOND}`, /^$/],
+];
+
+for (const [after, unless] of AFTER) {
+  test(`a secret before it does not hide the one in ${after.replace(SECOND, '…')}`, () => {
+    const wrong: string[] = [];
+    for (const [before, secret] of BEFORE) {
+      for (const between of BETWEEN) {
+        // An escaped line break ends a word, although it ends in a letter.
+        if (unless.test(between === '\\n' ? `${before};` : before + between)) continue;
+        const text = `see ${before}${between}${after}\nHost: x`;
+        const result = redact(text);
+        const kept = result.startsWith('see ') && result.endsWith('\nHost: x');
+        if (result.includes(secret) || result.includes(SECOND) || !kept) wrong.push(text);
+      }
+    }
+    assert.deepEqual(wrong, []);
+  });
+}
+
+test('what one rule finds is removed, also when the match of another rule ends inside it', () => {
+  const texts = [
+    `Authorization: Basic --password ${SECOND}`,
+    `Authorization: Basic Set-Cookie: sid=${SECOND}`,
+    `Authorization: Basic password="${SECOND} b"`,
+    `"Cookie: --token "${SECOND} b"`,
+    `"Cookie: password="${SECOND} b"`,
+    `--secret a --token "--token", "${SECOND}"`,
+    `${roomToken()}-Bearer ${SECOND}`,
+    `${jwt}-Bearer ${SECOND}`,
+    `x\\n${jwt}-token=${SECOND}7`,
+  ];
+  assert.deepEqual(
+    texts.filter((text) => redact(text).includes(SECOND)),
+    [],
+  );
+});
+
+test('ordinary text on the lines around a secret stays', () => {
+  for (const plain of PLAIN) {
+    assertRows([[`${plain}\ntoken=${FIRST}\n${plain}`, `${plain}\ntoken=${MARK}\n${plain}`]]);
+  }
+});
+
+test('many secrets that run into each other take less than a second', () => {
+  for (const [before] of BEFORE) {
+    for (const [after] of AFTER) {
+      for (const unit of [`${before};${after}`, `${before}\\n${after.replace(/"$/, '')}`]) {
+        const text = unit.repeat(Math.ceil(200_000 / unit.length));
+        const started = performance.now();
+        redact(text);
+        const taken = performance.now() - started;
+        assert.ok(taken < 1_000, `${unit}: ${taken} ms`);
+      }
+    }
+  }
+});
+
+test('a value does not hide the name of the next one, also for the same rule', () => {
+  const long = `${FIRST}${FIRST}`;
+  assertRows([
+    [`token=${FIRST};api_key: ${SECOND}7`, `token=${MARK} ${MARK}`],
+    [`password=${FIRST};api_key: ${SECOND}7 b`, `password=${MARK} ${MARK} b`],
+    [`--password a;--token ${SECOND} b`, `--password ${MARK} ${MARK} b`],
+    [
+      `Authorization: Basic ${FIRST};Authorization: Basic ${SECOND} b`,
+      `Authorization: Basic ${MARK};Authorization: Basic ${MARK} b`,
+    ],
+    [`Bearer ${long}-Bearer ${long} b`, `Bearer ${MARK} ${MARK} b`],
+    [`password="a password="${SECOND}" b`, `password="${MARK}"${MARK}" b`],
+    [`"Cookie: a; Set-Cookie": sid=${SECOND}`, `"Cookie: ${MARK}": ${MARK}`],
+    [`--password a;--token 123456 b`, `--password ${MARK} ${MARK} b`],
+    [`token=${FIRST};secret_access_key_name: ${SECOND}7`, `token=${MARK} ${MARK}`],
+    // The first value is a word, which stays.
+    [`token=see-the-wiki-page;api_key: ${FIRST}`, `token=see-the-wiki-page;api_key: ${MARK}`],
+    // A quoted header still ends at its quote.
+    ['"Cookie: a; Cookie: b" -v x', `"Cookie: ${MARK}" -v x`],
+  ]);
+  // Here the marker takes the closing quote of the first value, so a second time would remove more.
+  const listed = redact(`"--token", "a '--token', 'b" ${SECOND}' c`);
+  assert.equal(listed, `"--token", "${MARK}' c`);
+  // The name is far from the end of the value that holds it.
+  const far = redact(`--token 'a --password "${'b '.repeat(50)}' ${SECOND}" c`);
+  assert.equal(far, `--token '${MARK}" c`);
+});
+
+test('a Bearer token after an escaped line break is removed', () => {
+  for (const space of ['\\n', '\\r\\n', '\\t']) {
+    assertRows([[`x${space}Bearer ${SECOND} b`, `x${space}Bearer ${MARK} b`]]);
+  }
+});
+
+test('a SendGrid key that starts at the end of another token is removed', () => {
+  const key = `SG.${mixed(16)}.${mixed(16)}`;
+  assertRows([[`a xoxb-${mixed(10)}-${key} b`, `a ${MARK} b`]]);
+});
+
+test('secrets that touch become one marker, and text with nothing left to remove stays', () => {
+  const token = roomToken();
+  assertRows([
+    // The name joins what is before it and after it.
+    [`Authorization: Basic abc${token}`, `Authorization: Basic ${MARK}`],
+    [`token=abc,${token},def b`, `token=${MARK} b`],
+    // One rule removes the name, and what another finds after it starts right there.
+    ['Authorization: Basic password=@hunter b', `Authorization: Basic ${MARK} b`],
+    // Only a name or signs are left between the markers.
+    [`Bearer ${token}=token=${FIRST}`, `Bearer ${MARK}=token=${MARK}`],
+    [`Authorization: Basic token=${FIRST}`, `Authorization: Basic token=${MARK}`],
+    [`Authorization: Basic password=${FIRST}`, `Authorization: Basic ${MARK}${MARK}`],
+    [`(token=${token}).`, `(token=${MARK}).`],
+    [`token=${token};${jwt}`, `token=${MARK};${MARK}`],
+  ]);
+});
+
 test('invite and setup codes are removed, and shorter words are left alone', () => {
   for (const prefix of ['inv_', 'setup_']) {
     for (const code of [`${prefix}${mixed(32)}`, `${prefix}${mixed(41)}_-`]) {

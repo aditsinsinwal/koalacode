@@ -18,6 +18,7 @@ everything written to the log has to be redacted first.
 - **Redaction prefers to remove too much.** When a value might be a secret, it goes. Redaction is a
   safety net. The real protection is that commands, tool input and prompts are never sent at all.
   It knows the common forms only: a secret with no telling name or shape gets through.
+  Each rule also reads the original text, so no rule hides a secret from another (KC-118).
 - **The chain can't show that events are missing at the end.** A log that was cut short is still a valid,
   shorter chain. Whoever checks a log compares its `lastHash` with one kept somewhere else. The store keeps
   the last hash apart from the events (M3). In an exported log, events after the last signed checkpoint
