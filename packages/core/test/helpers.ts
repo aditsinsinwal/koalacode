@@ -85,6 +85,19 @@ export const SECRETS: Record<string, string> = {
   'AWS temporary key id': `${'AS'}IA${filler(16).toUpperCase()}`,
   'Slack bot token': `${'xox'}b-${'1234567890'}-${filler(24)}`,
   'Slack user token': `${'xox'}p-${'1234567890'}-${filler(24)}`,
+  'Slack app token': `${'xa'}pp-1-${filler(24)}`,
+  'shortest Slack app token': `${'xa'}pp-${filler(10)}`,
+  'GitLab token': `${'gl'}pat-${filler(9)}_-${filler(9)}`,
+  ...Object.fromEntries(
+    ['sk_live', 'sk_test', 'rk_live', 'rk_test'].map((kind) => [
+      `Stripe ${kind}`,
+      `${kind}_${filler(16)}`,
+    ]),
+  ),
+  'Google key': `${'AI'}za${filler(33)}_-`,
+  'Hugging Face token': `${'h'}f_${filler(30)}`,
+  'SendGrid key': `${'S'}G.${filler(20)}_-.${filler(41)}-_`,
+  'shortest SendGrid key': `${'S'}G.${filler(16)}.${filler(16)}`,
   JWT: jwt,
   'room token': roomToken(),
   'shortest room token': roomToken(32),
@@ -93,3 +106,18 @@ export const SECRETS: Record<string, string> = {
   'OpenSSH private key': pemBlock('OPENSSH '),
   'private key that is cut off': pemCut('EC '),
 };
+
+/** Letters in both cases and digits, as a synthetic token has. */
+export const mixed = (length: number) => 'a1B2c3D4'.repeat(20).slice(0, length);
+
+/** Known token prefixes, each with the length of what follows. */
+export const PREFIXES: [string, number][] = [
+  ['glpat-', 20],
+  ['sk_live_', 16],
+  ['sk_test_', 16],
+  ['rk_live_', 16],
+  ['rk_test_', 16],
+  ['AIza', 35],
+  ['hf_', 30],
+  ['xapp-', 10],
+];
