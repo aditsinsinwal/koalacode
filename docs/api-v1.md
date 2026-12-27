@@ -1132,7 +1132,7 @@ Response:
 Changes only the fields you send. To take or pass on a task, send `assigneeId` with
 `expectedAssigneeId`, who you think has it now. If that is out of date, the answer is
 `alreadyClaimed`, so two people racing for a task get one winner. When the task has become
-unassigned instead, the change goes through.
+unassigned instead, the change goes through. Any member who isn't forgotten can be the assignee, also a viewer.
 
 Errors: `notFound`, `alreadyClaimed`.
 
@@ -1272,6 +1272,7 @@ Response:
 
 Takes the work over. Only the recipient can. Leases that are still pending move to the calling
 session with new fences. Leases that expired are left out, so claim them again.
+Without a session, the leases stay pending for the person, who gets them with their next claim.
 
 Errors: `notFound`, `alreadyDecided`.
 
@@ -2274,7 +2275,7 @@ Example:
 ## Limits
 
 Anything over a limit is refused with `invalidInput`, never cut short. Text is counted in
-characters.
+characters, as it was sent. If redaction makes a text longer than its limit, the stored text is cut there.
 
 | What                                              | Limit                                |
 | ------------------------------------------------- | ------------------------------------ |
