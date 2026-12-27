@@ -3,10 +3,13 @@
  * Purity: I/O through prompts, the local server and koalacode's private files.
  * Reads: flags, terminal answers, git metadata and server replies.
  */
+import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import {
   FAIL_MODES,
+  type Invite,
   LIMITS,
+  type Member,
   parseRequest,
   RETENTION_DAY_CHOICES,
   type RequestOf,
@@ -15,10 +18,12 @@ import {
   ROLES,
   SUGGESTED_SETTINGS,
 } from '@koalacode/core';
-import type { Command, Context, Outcome } from './cli.ts';
-import { createClient } from './client/index.ts';
-import { prepareConnection, saveConnection } from './config/index.ts';
-import { localError, roomError, usageError } from './errors.ts';
+import type { Command, Context, Invitations, Outcome } from './cli.ts';
+import { type Client, createClient } from './client/index.ts';
+import { loadConnection, prepareConnection, saveConnection } from './config/index.ts';
+import { isToken } from './config/keychain.ts';
+import { timestamp, validName, validServerUrl } from './config/record.ts';
+import { type CliError, localError, roomError, usageError } from './errors.ts';
 import { parseInvite, parseServerUrl } from './invite.ts';
 import type { Answer } from './prompt.ts';
 
@@ -58,16 +63,141 @@ const flag = (description: string) => ({ type: 'string', description }) as const
 const membersHelp = `Members as name:role separated by commas. Roles: ${ROLES.join(', ')}.`;
 const loopback = /^(localhost|127\.\d+\.\d+\.\d+|\[::1\])$/;
 
+type NewMember = RequestOf<'POST /v1/members'>;
+
+async function askMembers({ prompt }: Context, owner: string): Promise<Answer<NewMember[]>> {
+  const list = await prompt.answer('members', membersHelp);
+  if (!list.ok) return list;
+  const members: NewMember[] = [];
+  const names = new Set([owner]);
+  for (const entry of list.value.split(',')) {
+    const [name, role, extra] = entry.trim().split(':');
+    const member = parseRequest('POST /v1/members', { name, role });
+    if (!member.ok || extra !== undefined || names.has(member.value.name)) {
+      return invalid(
+        'Each entry in --members needs a unique member name and a valid role.',
+        membersHelp,
+      );
+    }
+    names.add(member.value.name);
+    members.push(member.value);
+  }
+  return { ok: true, value: members };
+}
+
+async function inviteBase({ prompt }: Context, serverUrl: string): Promise<Answer<string>> {
+  const network = await prompt.answer(
+    'network',
+    'Only this computer (local) or the server’s HTTPS address for other computers?',
+    'local',
+  );
+  if (!network.ok) return network;
+  if (network.value === 'local') return { ok: true, value: serverUrl };
+  const base = parseServerUrl(network.value);
+  if (!base?.startsWith('https://'))
+    return invalid('Use local or the server’s HTTPS URL for --network.');
+  return { ok: true, value: base };
+}
+
+function ownerMissing(error: CliError, uncertain = false): Outcome {
+  return {
+    ok: false,
+    error: {
+      ...error,
+      message: uncertain
+        ? 'Setup was interrupted. The room may exist without a saved owner sign-in.'
+        : 'The room exists without a usable owner sign-in on this computer.',
+      next: 'Check the server and your config folder. If the room was created, stop the server and keep its store aside. Start with a fresh store, run `koala uninstall` to clear any incomplete connection, then run `koala init` with the new setup code.',
+    },
+  };
+}
+
+async function issueInvites(
+  client: Client,
+  members: NewMember[],
+  base: string,
+  setupCode?: string,
+): Promise<Outcome> {
+  const local = loopback.test(new URL(base).hostname);
+  const invitations: Invitations = {
+    invites: [],
+    remaining: [],
+    notice: `Each invite link works once and expires after ${LIMITS.inviteHours} hours.${local ? ' These links work only on this computer.' : ''}`,
+  };
+  function failed(error: CliError, reason: string): Outcome {
+    const pending = members.slice(invitations.invites.length);
+    invitations.remaining = pending.map(({ name }) => name);
+    const list = pending.map(({ name, role }) => `${name}:${role}`).join(',');
+    const network = local ? '' : ` --network '${base.replaceAll("'", "'\\''")}'`;
+    return {
+      ok: false,
+      invitations,
+      error: {
+        ...error,
+        message: `The room exists. ${reason} Still to invite: ${invitations.remaining.join(', ')}.`,
+        next: `Check the server, then run \`koala init --resume --members ${list}${network}\`.`,
+      },
+    };
+  }
+  let existing: Member[] = [];
+  if (setupCode === undefined) {
+    const result = await client.call('GET /v1/members');
+    if (!result.ok) return failed(roomError(result.error), 'Could not list the members.');
+    if (!Array.isArray(result.value.items))
+      return failed(localError('invalidInput'), 'Invalid member list.');
+    existing = result.value.items;
+  }
+  for (const body of members) {
+    const prior = existing.find((item) => item?.name === body.name);
+    let invite: Invite;
+    if (prior) {
+      if (prior.state !== 'invited' || prior.role !== body.role || typeof prior.id !== 'string')
+        return failed(
+          localError('invalidInput'),
+          `Check the role and membership of ${body.name} before retrying.`,
+        );
+      const result = await client.call('POST /v1/members/{id}/invites', { id: prior.id, body: {} });
+      if (!result.ok)
+        return failed(roomError(result.error), `Could not renew the invite for ${body.name}.`);
+      invite = result.value;
+    } else {
+      const result = await client.call('POST /v1/members', { body });
+      if (!result.ok) return failed(roomError(result.error), `Could not invite ${body.name}.`);
+      if (result.value.member?.name !== body.name || result.value.member.role !== body.role)
+        return failed(localError('invalidInput'), 'The server returned the wrong member.');
+      invite = result.value.invite;
+    }
+    const code = invite?.code;
+    const link = `${base}/join#${code}`;
+    if (
+      typeof code !== 'string' ||
+      isToken(code) ||
+      code === setupCode ||
+      !parseInvite(link) ||
+      !timestamp(invite.expiresAt)
+    )
+      return failed(localError('invalidInput'), 'The server returned an invalid invite.');
+    invitations.invites.push({ name: body.name, link });
+  }
+  return { ok: true, invitations };
+}
+
 export const initCommand: Command = {
   name: 'init',
-  summary:
-    'Create a room, save the owner connection in private files and print single-use invite links.',
+  summary: 'Create a room, save the owner connection and print single-use invite links.',
   talksToRoom: true,
   peopleOnly: true,
   secretArgs: true,
   flags: {
+    resume: {
+      type: 'boolean',
+      description:
+        'Finish invitations with the saved owner connection, --members and optional --network.',
+    },
     server: flag('Local server URL printed at startup.'),
-    'setup-code': flag('One-time setup code from the server terminal.'),
+    'setup-code': flag(
+      'Prefer the prompt. Other programs can see the setup code in command-line flags.',
+    ),
     name: flag('Room name.'),
     owner: flag('Your member name.'),
     members: flag(membersHelp),
@@ -75,10 +205,34 @@ export const initCommand: Command = {
     'fail-mode': flag(`When offline: ${FAIL_MODES.join(', ')}. Suggested: open-reads.`),
     'protected-paths': flag('Comma-separated protected globs, or none.'),
     'approval-policy': flag('Use suggested or supply a v1 approval policy as JSON.'),
-    network: flag('Invite address: local for this machine or a private HTTPS URL.'),
+    network: flag('Invite address: local for this machine or the server’s HTTPS URL.'),
   },
   run: async (context): Promise<Outcome> => {
     const { prompt, cwd, env } = context;
+    const system = { env, platform: process.platform };
+    const options = { client: 'cli', timeoutMs: 10_000, correlationId: randomUUID() } as const;
+    if (context.flags['resume']) {
+      if (
+        Object.keys(context.flags).some(
+          (key) => !['resume', 'members', 'network', 'json'].includes(key),
+        )
+      )
+        return invalid('Use --resume with only --members, --network and --json.');
+      const saved = loadConnection(cwd, system);
+      if (!saved.ok) return { ok: false, error: localError(saved.code) };
+      const { serverUrl, token, member } = saved.value;
+      if (!loopback.test(new URL(serverUrl).hostname))
+        return invalid('Resume from the local owner connection.');
+      const members = await askMembers(context, member.name);
+      if (!members.ok) return members;
+      const base = await inviteBase(context, serverUrl);
+      if (!base.ok) return base;
+      return issueInvites(
+        createClient({ ...options, serverUrl, token }),
+        members.value,
+        base.value,
+      );
+    }
     const server = await prompt.answer('server', 'Local server URL?');
     if (!server.ok) return server;
     const serverUrl = parseServerUrl(server.value);
@@ -93,22 +247,12 @@ export const initCommand: Command = {
       'Your member name (lowercase letters, digits and hyphens)?',
     );
     if (!owner.ok) return owner;
-    const list = await prompt.answer('members', membersHelp);
-    if (!list.ok) return list;
-    const members: RequestOf<'POST /v1/members'>[] = [];
-    const names = new Set([owner.value]);
-    for (const entry of list.value.split(',')) {
-      const [name, role, extra] = entry.trim().split(':');
-      const member = parseRequest('POST /v1/members', { name, role });
-      if (!member.ok || extra !== undefined || names.has(member.value.name)) {
-        return invalid(
-          'Each entry in --members needs a unique member name and a valid role.',
-          membersHelp,
-        );
-      }
-      names.add(member.value.name);
-      members.push(member.value);
-    }
+    if (!validName(name.value) || !validName(owner.value) || !validServerUrl(serverUrl))
+      return invalid(
+        'The room name, owner name or server address cannot be saved. Remove control and invisible characters.',
+      );
+    const members = await askMembers(context, owner.value);
+    if (!members.ok) return members;
     const retention = await askRetention(context);
     if (!retention.ok) return retention;
     const defaults = SUGGESTED_SETTINGS;
@@ -138,15 +282,8 @@ export const initCommand: Command = {
         return invalid('Use suggested or valid JSON for --approval-policy.');
       }
     }
-    const network = await prompt.answer(
-      'network',
-      'Reachable on this machine only (local) or at which private HTTPS URL?',
-      'local',
-    );
-    if (!network.ok) return network;
-    const base = network.value === 'local' ? serverUrl : parseServerUrl(network.value);
-    if (!base || (network.value !== 'local' && !base.startsWith('https://')))
-      return invalid('Use local or a private HTTPS URL for --network.');
+    const base = await inviteBase(context, serverUrl);
+    if (!base.ok) return base;
     const room = parseRequest('POST /v1/room', {
       setupCode: setup.value,
       ownerName: owner.value,
@@ -162,7 +299,6 @@ export const initCommand: Command = {
     });
     if (!room.ok) return invalid(`Check the value for ${room.params.field ?? 'room settings'}.`);
 
-    const system = { env, platform: process.platform, fileOnly: true };
     const store = prepareConnection(cwd, system);
     if (!store.ok) return { ok: false, error: localError(store.code) };
     if (existsSync(store.value.recordFile) || existsSync(store.value.tokenFile)) {
@@ -171,48 +307,30 @@ export const initCommand: Command = {
         'Use a different repository or run `koala uninstall` first.',
       );
     }
-    const options = { serverUrl, client: 'cli', timeoutMs: 10_000 } as const;
-    const created = await createClient({ ...options, token: setup.value }).call('POST /v1/room', {
-      body: room.value,
-    });
-    if (!created.ok) return { ok: false, error: roomError(created.error) };
+    const created = await createClient({ ...options, serverUrl, token: setup.value }).call(
+      'POST /v1/room',
+      {
+        body: room.value,
+      },
+    );
+    if (!created.ok) {
+      const error = roomError(created.error);
+      return error.code === 'roomUnreachable' ? ownerMissing(error, true) : { ok: false, error };
+    }
     const { room: identity, member, token, expiresAt } = created.value;
     if (identity?.name !== name.value || member?.name !== owner.value || member.role !== 'owner')
-      return { ok: false, error: localError('invalidInput') };
+      return ownerMissing(localError('invalidInput'));
     const saved = saveConnection(
       cwd,
       { serverUrl, room: identity, member, token, expiresAt },
       system,
     );
-    if (!saved.ok) return { ok: false, error: localError(saved.code) };
-    const client = createClient({ ...options, token });
-    const invites = [];
-    for (const body of members) {
-      const result = await client.call('POST /v1/members', { body });
-      if (!result.ok) {
-        const error = roomError(result.error);
-        return {
-          ok: false,
-          error: {
-            ...error,
-            message: `The room was created, but inviting ${body.name} failed. ${error.message}`,
-            next: `Keep the saved owner connection. ${error.next}`,
-          },
-        };
-      }
-      const code = result.value.invite?.code;
-      const link = `${base}/join#${code}`;
-      if (
-        result.value.member?.name !== body.name ||
-        result.value.member.role !== body.role ||
-        typeof code !== 'string' ||
-        code.startsWith('kc_') ||
-        code === setup.value ||
-        !parseInvite(link)
-      )
-        return { ok: false, error: localError('invalidInput') };
-      invites.push({ name: body.name, link });
-    }
-    return { ok: true, invites };
+    if (!saved.ok) return ownerMissing(localError(saved.code));
+    return issueInvites(
+      createClient({ ...options, serverUrl, token }),
+      members.value,
+      base.value,
+      setup.value,
+    );
   },
 };

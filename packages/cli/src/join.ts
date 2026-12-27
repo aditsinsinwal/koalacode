@@ -8,6 +8,7 @@
  * The invite code and the token are never put in output or errors.
  */
 import { randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import type { Command, Outcome } from './cli.ts';
 import { createClient } from './client/index.ts';
 import {
@@ -145,16 +146,17 @@ export const joinCommand: Command = {
 
 export const uninstallCommand: Command = {
   name: 'uninstall',
-  summary: 'Remove what `koala join` added for this repository.',
+  summary: 'Remove the room connection for this repository.',
   flags: { yes },
   talksToRoom: false,
   peopleOnly: true,
   run: async ({ env, cwd, prompt }) => {
     const system: System = { env, platform: process.platform };
     const current = loadConnection(cwd, system);
-    if (!current.ok && current.code === 'notConnected') return unchanged({ removed: false });
     const store = prepareConnection(cwd, system);
     if (!store.ok) return { ok: false, error: localError(store.code) };
+    if (!current.ok && current.code === 'notConnected' && !existsSync(store.value.tokenFile))
+      return unchanged({ removed: false });
     const changes = describeStore(store.value);
     const agreed = await prompt.confirm(
       'yes',

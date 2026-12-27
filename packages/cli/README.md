@@ -2,8 +2,50 @@
 
 The `koala` command, also installed as `koalacode`.
 
-So far it has `koala help`, `koala --version`, `koala join` and `koala uninstall`. The full list of
-names is in [D-203](../../docs/decisions/D-203-cli-names.md).
+Commands include `koala help`, `koala --version`, `koala init`, `koala join` and `koala uninstall`.
+The full list of names is in [D-203](../../docs/decisions/D-203-cli-names.md).
+
+## Creating a room
+
+Start the server on this computer, then run `koala init` inside the repository. Enter the setup
+code at the prompt. Other programs can see command-line flags, including `--setup-code`.
+The wizard saves your owner connection and prints a link for each person you invite.
+Share each link privately. It works once and expires after 72 hours.
+
+For scripts, supply all six required flags. Run `koala help init` for the full list.
+
+| Required flag  | Value                                                                                                                       |
+| -------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `--server`     | The server's loopback URL on this computer                                                                                  |
+| `--setup-code` | The one-time code from the server terminal                                                                                  |
+| `--name`       | Room name                                                                                                                   |
+| `--owner`      | Your member name                                                                                                            |
+| `--members`    | Comma-separated names and roles, such as `sam:contributor,pat:operator`. Roles are owner, operator, contributor and viewer. |
+| `--retention`  | Events first, then content, such as `30,until-deleted`. Choose each explicitly.                                             |
+
+Retention offers 7, 30, 90, 180 or 365 days, a custom 1 to 3,650 days, or `until-deleted`.
+Neither question has a default. The remaining flags have suggestions.
+
+- `--fail-mode` takes `open-reads` (suggested), `closed` or `open`.
+- `--protected-paths` takes comma-separated globs or `none`. The suggestions protect CI,
+  lockfiles and `.koalacode/`.
+- `--approval-policy` takes `suggested` or a JSON policy from [API v1](../../docs/api-v1.md).
+- `--network local` produces links that work only on this computer. For other computers,
+  pass the server's HTTPS address with `--network` (D-118). Plain HTTP is loopback-only.
+  This sets the invite address and leaves the server configuration unchanged. If the server
+  uses a private certificate authority, set `NODE_EXTRA_CA_CERTS` to the path of its PEM
+  certificate bundle before starting the CLI on each computer that connects over HTTPS.
+
+With `--json`, `invites` lists each member's `name` and `link`, `notice` explains the link limits,
+and `remaining` lists names still to invite. If an invitation fails, the command exits nonzero
+and keeps the issued links in the result. In text mode, links go to stdout and recovery steps
+go to stderr. In JSON, follow `next` in the same result. For example,
+`koala init --resume --members pat:operator` uses the saved owner connection to add Pat or
+issue a fresh link for a pending invitation. Repeat the original `--network` for remote links.
+
+If the creation reply was lost, check whether the server created the room. If it did and you
+have no owner sign-in, stop the server, preserve its store and restart with a fresh store.
+Clear any incomplete local connection with `koala uninstall` and run `koala init` again.
 
 ## Joining a room
 
@@ -52,7 +94,7 @@ folders stay.
 
 Inside Claude Code (`CLAUDE_CODE_SESSION_ID`) requests must carry `Koala-Session`. If the id is
 missing or unusable there, commands that talk to the room refuse. In a Codex shell
-(`CODEX_THREAD_ID` or `CODEX_SESSION_ID`, an unverified lead) they always refuse. `join` and
+(`CODEX_THREAD_ID` or `CODEX_SESSION_ID`, an unverified lead) they always refuse. `init`, `join` and
 `uninstall` refuse in any agent session. This guards against mistakes and is not a security
 boundary.
 

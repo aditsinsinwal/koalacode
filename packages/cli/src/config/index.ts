@@ -147,10 +147,7 @@ export interface Store {
  * Where a connection for this folder would be saved. It fails if the config directory cannot be
  * written, so that nobody uses up a single-use code first.
  */
-export function prepareConnection(
-  cwd: string,
-  system: System & { fileOnly?: boolean } = thisSystem(),
-): ConfigResult<Store> {
+export function prepareConnection(cwd: string, system: System = thisSystem()): ConfigResult<Store> {
   try {
     const place = locate(cwd, system);
     if (!place.ok) return place;
@@ -159,7 +156,7 @@ export function prepareConnection(
       writePrivateFile(dirs, `${file}.probe`, '');
       removeFile(`${file}.probe`);
     }
-    const keychain = system.fileOnly ? null : (findKeychain(system)?.store ?? null);
+    const keychain = findKeychain(system)?.store ?? null;
     return { ok: true, value: { keychain, account, recordFile: record, tokenFile } };
   } catch {
     return fail('configDirUnusable');
@@ -170,7 +167,7 @@ export function prepareConnection(
 export function saveConnection(
   cwd: string,
   connection: Connection,
-  system: System & { fileOnly?: boolean } = thisSystem(),
+  system: System = thisSystem(),
 ): ConfigResult<{ tokenStore: TokenStore }> {
   try {
     const place = locate(cwd, system);
@@ -188,7 +185,7 @@ export function saveConnection(
     };
     if (!isToken(token) || !isRoomRecord(record)) return fail('invalidInput');
 
-    const keychain = system.fileOnly ? undefined : findKeychain(system);
+    const keychain = findKeychain(system);
     if (keychain?.save(account, token)) record.tokenStore = keychain.store;
     // Do not leave an older or half-written entry behind when the file is used.
     else keychain?.remove(account);
@@ -212,7 +209,12 @@ export function removeConnection(
     if (!place.ok) return place;
     const { account, commonDir, tokenFile } = place.value;
     const file = readPrivateFile(place.value.record);
-    if (file.state === 'missing') return { ok: true, value: { removed: false } };
+    if (file.state === 'missing') {
+      if (readPrivateFile(place.value.tokenFile).state === 'missing')
+        return { ok: true, value: { removed: false } };
+      removeFile(place.value.tokenFile);
+      return { ok: true, value: { removed: true } };
+    }
     const record = file.state === 'read' ? parseRecord(file.text, commonDir) : undefined;
     const keychain = findKeychain(system);
     if (record && record.tokenStore !== 'file') {

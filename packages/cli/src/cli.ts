@@ -41,8 +41,14 @@ export interface Context {
 export type Outcome =
   /** `value` is what `--json` prints. `text` is for a person. */
   | { ok: true; value: unknown; text: string }
-  | { ok: true; invites: { name: string; link: string }[] }
-  | { ok: false; error: CliError };
+  | { ok: true; invitations: Invitations }
+  | { ok: false; error: CliError; invitations?: Invitations };
+
+export interface Invitations {
+  invites: { name: string; link: string }[];
+  notice: string;
+  remaining: string[];
+}
 
 export interface Command {
   name: string;
@@ -219,16 +225,23 @@ export async function run(
     outcome = { ok: false, error: localError('internal') };
   }
 
+  const invitations = 'invitations' in outcome ? outcome.invitations : undefined;
+  if (invitations && !json) {
+    const links = invitations.invites.map(({ name, link }) => `${name}: ${link}`);
+    io.stdout(`${[...links, invitations.notice].join('\n')}\n`);
+  }
   if (outcome.ok) {
-    if ('invites' in outcome) {
-      const invites = outcome.invites;
-      const links = invites.map(({ name, link }) => `${name}: ${link}`).join('\n');
-      io.stdout(`${json ? JSON.stringify({ invites }) : links}\n`);
+    if ('invitations' in outcome) {
+      if (json) io.stdout(`${JSON.stringify(outcome.invitations)}\n`);
     } else io.stdout(redact(`${json ? JSON.stringify(outcome.value) : outcome.text}\n`));
     return EXIT.ok;
   }
   const { code, params, message, next, exit } = outcome.error;
-  if (json) io.stdout(redact(`${JSON.stringify({ code, params, message, next })}\n`));
-  else io.stderr(redact(`${printable(message)}\n${printable(next)}\n`));
+  if (json) {
+    const error = redact(JSON.stringify({ code, params, message, next }));
+    io.stdout(
+      `${invitations ? JSON.stringify({ ...JSON.parse(error), ...invitations }) : error}\n`,
+    );
+  } else io.stderr(redact(`${printable(message)}\n${printable(next)}\n`));
   return exit;
 }
