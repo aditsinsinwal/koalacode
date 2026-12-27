@@ -304,6 +304,15 @@ export const serverMutants = [
     'http-leases',
   ),
   change(
+    'lease.ended-session',
+    'an ended session does nothing',
+    'routes/index',
+    "'POST /v1/leases': { write: claimLease }",
+    "'POST /v1/leases': { write: claimLease, allowEnded: true }",
+    'Let an ended session claim.',
+    'http-checks',
+  ),
+  change(
     'approval.own-request',
     'nobody approves their own request',
     'routes/approvals',

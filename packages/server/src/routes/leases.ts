@@ -14,9 +14,6 @@ import { claimantOf, leaseFacts, settingsOf, useApproval } from '../rules.ts';
 import type { ReadTx, WriteTx } from '../store/store.ts';
 import type { Call } from './route.ts';
 
-/** Characters in the globs of all leases that a member holds. */
-const MEMBER_GLOBS = 16_384;
-
 export function readLeases(
   _call: Call<'GET /v1/leases'>,
   tx: ReadTx,
@@ -37,7 +34,7 @@ export function claimLease(
   const { lease, outcome } = claimed;
   tx.applyLeases(claimed);
   const held = globsHeld(tx.leaseTable().leases, claimant.memberId);
-  if (held > MEMBER_GLOBS && held > globsHeld(table.leases, claimant.memberId)) {
+  if (held > core.LIMITS.memberGlobs && held > globsHeld(table.leases, claimant.memberId)) {
     refuseInput('globs', 'too-long');
   }
 
