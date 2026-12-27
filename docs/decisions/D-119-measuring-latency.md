@@ -1,0 +1,32 @@
+# D-119: How the waiting time of hooks is measured
+
+- **Status:** Decided, 2026-12-27, by the Room lead (KC-115).
+
+## Context
+
+Brief §8 sets targets for two hooks and wants them measured in CI with a loopback server. KM-07 in `docs/metrics.md`
+measures from the start of the hook's command to its exit. The size of the room and the number of runs are open.
+
+## Decision
+
+1. **`scripts/kc bench` runs the real hook commands** of both adapters against a real server on 127.0.0.1, one at a time, each
+   with a temporary home folder and a token in a file. Claude Code and Codex are never started.
+2. **Two rooms.** A small one has 2 people and a short log. A full one has 10 members, 200 leases, 500 approvals, 20,000 events,
+   200 decisions, 200 tasks and 50 handoffs. The targets count for both.
+3. **40 runs for each hook, client and room**, after 5 that don't count. Percentiles use the nearest rank.
+4. **Every answer is checked.** A run that crashed, or whose answer is wrong or missing, is an error and not a sample, and one error
+   fails the bench. With too few samples the value is `unknown`, which fails too.
+5. **The server's own time is shown next to it**, for a decision, a claim, the start of a session, the brief and the status, and for
+   the dearest claim that the limits allow (D-113). These have no target.
+6. **It is the check `latency`**, the last one of `scripts/kc verify`, so nothing else of it runs at the same time.
+7. **Every figure is labelled "loopback".** A figure for a LAN needs two computers and stays `unknown`.
+
+## Known limits
+
+- The keychain isn't used, so its time is missing. The adapters give it at most 2 seconds.
+- A busy computer gives higher figures. The bench doesn't try to correct for that.
+
+## Considered
+
+- Calling the adapters in one process: it would leave out the start of Node, which is most of the wait.
+- Comparing with earlier runs: runners in CI differ too much from one another.
