@@ -1,0 +1,173 @@
+/**
+ * KC-231. `koala join <invite-link>`, and `koala uninstall`, which removes what `join` added.
+ *
+ * Purity: I/O. Calls the server named in the link, and saves through `./config`.
+ * Reads: the link, and koalacode's own files and keychain entries. Never anything of Claude Code's
+ * or Codex's.
+ *
+ * The invite code and the token are never put in output or errors.
+ */
+import { randomUUID } from 'node:crypto';
+import type { Command, Outcome } from './cli.ts';
+import { createClient } from './client/index.ts';
+import {
+  loadConnection,
+  prepareConnection,
+  removeConnection,
+  type System,
+  saveConnection,
+} from './config/index.ts';
+import { localError, roomError, usageError } from './errors.ts';
+import { parseInvite } from './invite.ts';
+import { bullets, describeStore, remainingSteps } from './setup.ts';
+
+/** A person is waiting, so this is longer than a hook's deadline. */
+const TIMEOUT_MS = 10_000;
+const SPENT = 'The invite is now used, so ask the room owner for a new one once this is fixed.';
+
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const yes = { type: 'boolean', description: 'Make the changes without asking.' } as const;
+const unchanged = (value: object): Outcome => ({ ok: true, value, text: 'Nothing was changed.' });
+
+export const joinCommand: Command = {
+  name: 'join',
+  summary: 'Join a room: koala join <invite-link>.',
+  flags: { yes },
+  maxArgs: 1,
+  secretArgs: true,
+  talksToRoom: true,
+  peopleOnly: true,
+  run: async ({ env, cwd, args, prompt }) => {
+    const [link] = args;
+    const invite = link === undefined ? undefined : parseInvite(link);
+    if (!invite) {
+      return {
+        ok: false,
+        error: usageError(
+          link === undefined ? 'No invite link was given.' : 'That is not an invite link.',
+          'Run `koala join <invite-link>` with the whole link, which starts with https:// and has `/join#` in it.',
+        ),
+      };
+    }
+    const system: System = { env, platform: process.platform };
+    const store = prepareConnection(cwd, system);
+    if (!store.ok) return { ok: false, error: localError(store.code) };
+    const current = loadConnection(cwd, system);
+
+    const changes = [
+      `Use the invite at ${invite.serverUrl}. It works once.`,
+      ...describeStore(store.value),
+      ...(current.ok
+        ? [`This replaces your connection to "${current.value.room.name}" for this repository.`]
+        : []),
+      'Nothing in Claude Code or Codex is changed.',
+    ];
+    const agreed = await prompt.confirm(
+      'yes',
+      `koala join will:\n${bullets(changes)}\nJoin the room?`,
+    );
+    if (!agreed.ok) return agreed;
+    if (!agreed.value) return unchanged({ joined: false });
+
+    const client = createClient({
+      serverUrl: invite.serverUrl,
+      token: '',
+      client: 'cli',
+      correlationId: randomUUID(),
+      timeoutMs: TIMEOUT_MS,
+    });
+    const reply = await client.call('POST /v1/join', { body: { inviteCode: invite.code } });
+    if (!reply.ok) {
+      // A server could repeat the code back.
+      const hidden: typeof reply.error = JSON.parse(
+        JSON.stringify(reply.error).replaceAll(invite.code, '[redacted]'),
+      );
+      return { ok: false, error: roomError(hidden) };
+    }
+
+    const body: unknown = reply.value;
+    const invalid: Outcome = {
+      ok: false,
+      error: {
+        ...localError('invalidInput'),
+        message: "The server's answer was not in the expected format.",
+        next: `Check that the server is up to date. ${SPENT}`,
+      },
+    };
+    if (!isObject(body)) return invalid;
+    const { room, member, token, expiresAt } = body;
+    if (!isObject(room) || !isObject(member)) return invalid;
+    const saved = saveConnection(
+      cwd,
+      {
+        serverUrl: invite.serverUrl,
+        // `saveConnection` checks each value and refuses what is not in the contract's shape.
+        token: token as string,
+        room: room as { id: string; name: string },
+        member: member as { id: string; name: string },
+        expiresAt: expiresAt as string | null,
+      },
+      system,
+    );
+    if (!saved.ok) {
+      if (saved.code === 'invalidInput') return invalid;
+      const error = localError(saved.code);
+      return { ok: false, error: { ...error, next: `${error.next} ${SPENT}` } };
+    }
+
+    const role = /^[a-z-]{1,32}$/.test(String(member['role'])) ? String(member['role']) : 'unknown';
+    const { tokenStore } = saved.value;
+    const steps = remainingSteps(env);
+    const where =
+      tokenStore === 'file'
+        ? `The token is in a file only you can read: ${store.value.tokenFile}`
+        : 'The token is in your keychain.';
+    return {
+      ok: true,
+      value: {
+        joined: true,
+        room: { id: room['id'], name: room['name'] },
+        member: { id: member['id'], name: member['name'], role },
+        tokenStore,
+        changes,
+        steps,
+      },
+      text: [
+        `You joined "${String(room['name'])}" as ${String(member['name'])} (${role}).`,
+        where,
+        `Not done:\n${bullets(steps.map((s) => `${s.step}: ${s.result}. ${s.reason}`))}`,
+      ].join('\n'),
+    };
+  },
+};
+
+export const uninstallCommand: Command = {
+  name: 'uninstall',
+  summary: 'Remove what `koala join` added for this repository.',
+  flags: { yes },
+  talksToRoom: false,
+  peopleOnly: true,
+  run: async ({ env, cwd, prompt }) => {
+    const system: System = { env, platform: process.platform };
+    const current = loadConnection(cwd, system);
+    if (!current.ok && current.code === 'notConnected') return unchanged({ removed: false });
+    const store = prepareConnection(cwd, system);
+    if (!store.ok) return { ok: false, error: localError(store.code) };
+    const changes = describeStore(store.value);
+    const agreed = await prompt.confirm(
+      'yes',
+      `koala uninstall will remove:\n${bullets(changes)}\nRemove them?`,
+    );
+    if (!agreed.ok) return agreed;
+    if (!agreed.value) return unchanged({ removed: false });
+    const removed = removeConnection(cwd, system);
+    if (!removed.ok) return { ok: false, error: localError(removed.code) };
+    return {
+      ok: true,
+      value: removed.value,
+      text: "Removed this repository's room token and details. The room still lists you as a member.",
+    };
+  },
+};
