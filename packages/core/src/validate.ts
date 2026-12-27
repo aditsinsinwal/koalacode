@@ -103,7 +103,12 @@ const saltedHash = text(Number.POSITIVE_INFINITY, (value) =>
 );
 const time = text(Number.POSITIVE_INFINITY, (value) => parseTime(value) !== null);
 const path = text(LIMITS.path, isPath, LIMITS.pathParts);
-const glob = text(LIMITS.path, isGlob, LIMITS.pathParts);
+/** Every member sees globs, and redacted ones would match other paths, so one with a secret is refused (D-113, 10). */
+const glob = text(
+  LIMITS.path,
+  (value) => isGlob(value) && redact(value) === value,
+  LIMITS.pathParts,
+);
 const model = line(LIMITS.model);
 const branch = line(LIMITS.branch);
 const worktree = text(LIMITS.worktree, isFolderName);

@@ -71,6 +71,8 @@ export const LIMITS = {
   leaseGlobs: 50,
   /** All globs of one claim together (D-113). */
   claimGlobs: 4_096,
+  /** All globs of the leases a member holds (D-113). */
+  memberGlobs: 16_384,
   eventsPerBatch: 100,
   pageSize: 100,
   leaseMinutes: { default: 60, max: 480 },
