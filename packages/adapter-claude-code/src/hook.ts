@@ -1,13 +1,15 @@
 /**
  * KC-220, KC-221. Claude Code hook handlers.
  * Purity: I/O through the shared room adapter.
- * Reads: hook payload, repository metadata and adapter state.
+ * Reads: hook payload, repository metadata and adapter state. The repository is the room's, as
+ * `findRoom` places it from the file, the working folder and `CLAUDE_PROJECT_DIR`.
  */
 import {
   BLOCKED,
   classify,
   type Deps,
   dispatch,
+  findRoom,
   gate,
   type HookResult,
   isObject,
@@ -88,8 +90,18 @@ function wasRead(stdinText: string): boolean {
   }
 }
 
+/** What a hook answers when it cannot do its work: only a read goes ahead. */
+export const crashed = (event: string, stdinText: string): HookResult =>
+  event === 'PreToolUse' && !wasRead(stdinText) ? BLOCKED : silent();
+
 export async function runHook(event: string, stdinText: string, deps: Deps): Promise<HookResult> {
-  return dispatch(event, stdinText, deps, 'claude-code', handle, () =>
-    event === 'PreToolUse' && !wasRead(stdinText) ? BLOCKED : silent(),
+  return dispatch(
+    event,
+    stdinText,
+    deps,
+    'claude-code',
+    handle,
+    () => crashed(event, stdinText),
+    (text, lookup) => findRoom(text, deps.env['CLAUDE_PROJECT_DIR'], process.cwd(), lookup),
   );
 }

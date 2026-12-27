@@ -2,8 +2,9 @@
  * KC-220, KC-221. Shared room hook handling.
  *
  * Purity: I/O. Calls the room server through `koalacode/client`, and reads and writes `stateDir`.
- * Reads: the payload it is given, the repository around its `cwd`, and `stateDir`. The connection
- * comes from `connect`. It reads no configuration, token file or transcript.
+ * Reads: the payload it is given, the repository of its room (the one `locate` gives, else the one
+ * around its `cwd`), and `stateDir`. The connection comes from `connect`. It reads no
+ * configuration, token file or transcript.
  *
  */
 import { createHmac } from 'node:crypto';
@@ -14,6 +15,7 @@ import {
   FAIL_MODES,
   type FailMode,
   type LeaseProof,
+  LIMITS,
   type ReportedEvent,
   type RequestOf,
   type ResponseOf,
@@ -32,9 +34,14 @@ import { describe, findRoot, placer } from './repo.ts';
 import { fileName, openStore, type Store } from './state.ts';
 
 export interface Deps {
-  /** `notConnected` means this folder has no room. Any other code means the room cannot be used. */
   createClient?: typeof createClient;
-  connect: () => Promise<
+  /**
+   * The room of the repository at `root`. `notConnected` means it has none. Any other code means the
+   * room cannot be used. An adapter that finds its repository another way may ignore `root`.
+   */
+  connect: (
+    root: string,
+  ) => Promise<
     | { ok: true; value: Pick<ClientOptions, 'serverUrl' | 'token' | 'allowPlainHttp'> }
     | { ok: false; code: string }
   >;
@@ -57,6 +64,8 @@ const DEFAULT_TIMEOUT_MS = 800;
 /** Claude Code cuts `additionalContext` here, so we stay under it. */
 const CONTEXT_CHARS = 10_000;
 const NOTE_CHARS = 500;
+/** What a prompt keeps back for a nudge when the brief's changes would fill everything. */
+const NUDGE_CHARS = 1_500;
 const silent = (): HookResult => ({ exitCode: 0, stdout: '', stderr: '' });
 const answer = (hookEventName: string, fields: object): HookResult => ({
   ...silent(),
@@ -99,19 +108,24 @@ const reasonOf = (error: ClientError): Unreachable | undefined =>
     ? ((error.params as { reason?: Unreachable }).reason ?? 'server-error')
     : undefined;
 
+/** A hook call's repository root, and what `connect` said for it. */
+export interface Found {
+  root: string;
+  connection: Awaited<ReturnType<Deps['connect']>>;
+}
+
 /** Everything one hook run needs to talk to the room and remember things. */
 function open(
   deps: Deps,
-  connection: Awaited<ReturnType<Deps['connect']>>,
+  { root, connection }: Found,
   payload: Payload,
   deadline: AbortSignal,
   platform: 'claude-code' | 'codex',
 ) {
-  const { sessionId, cwd, agentId, raw } = payload;
+  const { sessionId, agentId, raw } = payload;
   const store: Store = openStore(
     platform === 'codex' ? join(deps.stateDir, platform) : deps.stateDir,
   );
-  const root = findRoot(cwd);
   const room = join('rooms', fileName(root));
   // The server and the token say which room this is. Only a hash of them reaches the disk.
   const joined = connection.ok
@@ -361,6 +375,53 @@ function notes(value: object, names: ReadonlyMap<string, string>, max: number): 
   return [kept.slice(0, kept.lastIndexOf('\n')), more, end].join('\n');
 }
 
+/**
+ * A brief budget, in tokens, whose text fits in `max` characters once each line is prefixed. The
+ * server counts about four characters a token, and the prefixes and frame need the rest.
+ */
+const budgetFor = (max: number) =>
+  Math.min(LIMITS.briefTokens.max, Math.max(LIMITS.briefTokens.min, Math.floor(max / 5)));
+
+const shownLength = (brief: ResponseOf<'GET /v1/brief'>, max: number) =>
+  typeof brief.text === 'string' ? block({ brief: brief.text }, new Map(), max).length : 0;
+
+/**
+ * Asks for a brief that fits in `max` characters. `budget` can only lower the room's, and the server
+ * drops the oldest items to meet it, saying how many it left out. When the prefixes still make it
+ * too long, it asks once more with a budget lowered by as much as it was over.
+ */
+async function fittingBrief(run: Run, since: string | undefined, max: number) {
+  const ask = (budget: number) =>
+    knownCall(run, () =>
+      run
+        .me()
+        .call('GET /v1/brief', { query: since === undefined ? { budget } : { budget, since } }),
+    );
+  const budget = budgetFor(max);
+  const first = await ask(budget);
+  if (!first.ok) return first;
+  const length = shownLength(first.value, max);
+  if (length <= max || budget === LIMITS.briefTokens.min) return first;
+  const second = await ask(budgetFor(Math.floor((budget * 5 * max * 0.9) / length)));
+  return second.ok ? second : first;
+}
+
+/**
+ * The brief for one hook. Only Claude Code asks for one that fits (KC-220). Codex still asks for the
+ * room's whole brief, as KC-221 built it, until its adapter takes the same rule.
+ */
+function briefFor(run: Run, since: string | undefined, max: number) {
+  if (run.platform === 'claude-code') return fittingBrief(run, since, max);
+  return knownCall(run, () =>
+    run.me().call('GET /v1/brief', since === undefined ? {} : { query: { since } }),
+  );
+}
+
+/**
+ * The cursor always moves past a brief asked for with `fittingBrief`: that is as short as the room
+ * can make it, so asking again would only repeat it (KC-220 B2). What the server left out, and any
+ * line cut here, the agent can still read with `room_brief`.
+ */
 function briefNotes(run: Run, brief: ResponseOf<'GET /v1/brief'>, max: number): string {
   if (typeof brief.text !== 'string') return '';
   if (isId(brief.cursor)) run.store.write({ cursor: brief.cursor }, run.folder, 'cursor');
@@ -369,7 +430,10 @@ function briefNotes(run: Run, brief: ResponseOf<'GET /v1/brief'>, max: number): 
 
 async function sessionStart(run: Run): Promise<HookResult> {
   if (!(await run.register()).ok) return silent();
-  const brief = await run.me().call('GET /v1/brief');
+  const brief =
+    run.platform === 'claude-code'
+      ? await briefFor(run, undefined, CONTEXT_CHARS)
+      : await run.me().call('GET /v1/brief');
   const context = brief.ok ? briefNotes(run, brief.value, CONTEXT_CHARS) : '';
   await flush(run);
   return context === '' ? silent() : answer('SessionStart', { additionalContext: context });
@@ -404,14 +468,13 @@ async function userPrompt(deps: Deps, run: Run): Promise<HookResult> {
   if (!run.session() && !(await run.register()).ok) return silent();
 
   const cursor = run.store.read(run.folder, 'cursor')?.['cursor'];
-  const brief = await knownCall(run, () =>
-    run.me().call('GET /v1/brief', isId(cursor) ? { query: { since: cursor } } : {}),
-  );
+  const max = run.platform === 'claude-code' ? CONTEXT_CHARS - NUDGE_CHARS : CONTEXT_CHARS / 2;
+  const brief = await briefFor(run, isId(cursor) ? cursor : undefined, max);
   // A cursor the room no longer accepts is forgotten, and the next prompt gets the whole brief.
   if (!brief.ok && ['notFound', 'invalidInput'].includes(brief.error.code)) {
     run.store.remove(run.folder, 'cursor');
   }
-  const changes = brief.ok ? briefNotes(run, brief.value, CONTEXT_CHARS / 2) : '';
+  const changes = brief.ok ? briefNotes(run, brief.value, max) : '';
   const nudges = await nudgeNotes(run, CONTEXT_CHARS - changes.length - 2);
 
   const session = run.session();
@@ -594,6 +657,14 @@ export async function dispatch(
   platform: Run['platform'],
   handle: (event: string, deps: Deps, run: Run) => Promise<HookResult>,
   failed: () => HookResult,
+  /**
+   * Which repository the call is for, asking `lookup` for each folder it tries. Without it,
+   * `connect` is asked once and the repository is the one around the payload's `cwd`.
+   */
+  locate?: (
+    stdinText: string,
+    lookup: (root: string) => Promise<Found['connection']>,
+  ) => Promise<Found>,
 ): Promise<HookResult> {
   const deadline = new AbortController();
   const timer = setTimeout(() => deadline.abort(), deps.timeoutMs ?? DEFAULT_TIMEOUT_MS);
@@ -601,12 +672,17 @@ export async function dispatch(
     const late = new Promise<{ ok: false; code: string }>((done) => {
       deadline.signal.addEventListener('abort', () => done({ ok: false, code: 'timeout' }));
     });
-    const connection = await Promise.race([
-      deps.connect().catch(() => ({ ok: false as const, code: 'failed' })),
-      late,
-    ]);
+    const lookup = (root: string) =>
+      Promise.race([
+        deps.connect(root).catch(() => ({ ok: false as const, code: 'failed' })),
+        late,
+      ]);
+    const found = locate ? await locate(stdinText, lookup) : undefined;
+    const connection = found ? found.connection : await lookup(process.cwd());
     if (!connection.ok && connection.code === 'notConnected') return silent();
-    const run = open(deps, connection, parse(stdinText), deadline.signal, platform);
+    const payload = parse(stdinText);
+    const root = found ? found.root : findRoot(payload.cwd);
+    const run = open(deps, { root, connection }, payload, deadline.signal, platform);
     return await handle(event, deps, run);
   } catch {
     // The cause is not shown: it could hold tool input or the token.
@@ -616,7 +692,17 @@ export async function dispatch(
   }
 }
 
-export { type Classification, isReadTool, located, type Place, quoted } from './classify.ts';
+export {
+  type Classification,
+  destructiveIn,
+  isReadTool,
+  located,
+  type Place,
+  quoted,
+  toolPath,
+} from './classify.ts';
+export { findRoot, real } from './repo.ts';
+export { findRoom, type Lookup } from './room.ts';
 export { fileName } from './state.ts';
 export {
   answer,
