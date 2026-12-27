@@ -31,8 +31,14 @@ The owner decided on 2026-12-27 that a second computer reaches the room over HTT
 9. **Exit codes:** 0 when stopped, 1 when it can't start, 2 for a wrong option. Each problem says what to do next. A certificate or key that
    can't be read, has expired, doesn't belong to the other or lacks a `--name` is such a problem. The text never has what is in the files.
 
+10. **`--host` is an IP address of one network, and `--name` a full name or an IP address.** OpenSSL would take a name that starts with
+    a dot for every name below it.
+11. **The same signal again within 100 ms counts as one**, because npm passes on the Ctrl+C that the terminal has already sent.
+
 ## Known limits
 
+- Only the command refuses `0.0.0.0` together with a certificate. `startServer` in code takes it.
+- After a second signal the file isn't closed in order. SQLite puts that right at the next start.
 - A new certificate counts after a restart.
 - **A proxy on the same computer isn't supported.** Its requests look as if they came from this computer (D-111), so the setup code would
   work from elsewhere and all members would share one limit. That needs a setting for trusted proxies first.

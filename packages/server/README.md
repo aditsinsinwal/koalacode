@@ -8,6 +8,38 @@ The room server and its dashboard (`dashboard/`). It never calls a model.
 `startServer` in `src/server.ts` runs the HTTP API ([D-111](../../docs/decisions/D-111-access.md)).
 `src/checks.ts` holds every check on a request, in order, and runs before any handler.
 
+## Start it
+
+`npm run server` starts the server on this computer, at port 5625, until you press Ctrl+C
+([D-118](../../docs/decisions/D-118-starting-the-server.md)). While there is no room, it shows the setup
+code that `koala init` needs. Outside a terminal it shows the code only with `--show-setup-code`.
+
+The room is in `koalacode/room.sqlite` in your data folder: `$XDG_DATA_HOME`, or `~/.local/share`.
+Options go after `--`, as in `npm run server -- --port 5700`:
+
+- `--port <number>`: another port.
+- `--file <path>`: another file. npm runs the server in the top folder of the repository, so use a full
+  path here and for the certificate.
+- `--log`: a line for each request, without who sent it.
+
+Members on other computers reach the room over HTTPS. That takes a certificate, such as one that
+`tailscale cert` makes, and all four of these options:
+
+```sh
+npm run server -- --host 192.0.2.7 --name den.example \
+  --tls-cert /path/to/den.crt --tls-key /path/to/den.key
+```
+
+- `--host`: this computer's address in the network that the members use.
+- `--name`: the name in the certificate that members use. It can be repeated.
+- `--tls-cert` and `--tls-key`: the certificate and its key, as PEM files. The key has no password. A new
+  certificate counts after a restart.
+
+The tools on this computer keep using `http://127.0.0.1`, at the same port. The setup code works only
+there. A proxy on this computer isn't supported.
+
+## Change it
+
 To add an endpoint of the contract:
 
 1. Write its handler in `src/routes/`. It gets the checked request, with who is acting, and the

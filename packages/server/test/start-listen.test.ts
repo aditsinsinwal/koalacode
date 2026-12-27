@@ -152,10 +152,11 @@ test('closing finishes the requests at both addresses, then nobody listens', asy
   const near = raw(reachedAt(here.reach()), { path, body, hold });
   await within(Promise.all(arrived), 'the requests', LIMIT);
   // It never says anything, not even to agree on a key.
+  const accepted = once(away.server, 'connection');
   const silent = connect(away.reach(), '127.0.0.1');
   t.after(() => silent.destroy());
   silent.on('error', () => {});
-  await once(silent, 'connect');
+  await within(accepted, 'the silent client', LIMIT);
   let closed = false;
   const closing = server.close().then(() => {
     closed = true;
@@ -180,12 +181,12 @@ test('when one of the two addresses fails, the other one is closed too', async (
     { host: ABSENT, port: 0, code: 'cannotListen' },
   ];
   for (const { host, port, code } of cases) {
-    doors.length = 0;
+    const before = doors.length;
     const options = { file, ...secureOptions(t, host, port) };
     const result = await startServer(options);
     if (result.ok) await result.value.close();
     assert.equal(result.ok ? 'it started' : result.code, code, `${host}, port ${port}`);
-    for (const door of doors) assert.equal(door.server.listening, false, door.host);
+    for (const door of doors.slice(before)) assert.equal(door.server.listening, false, door.host);
     if (host === ABSENT && port !== 0) assert.equal(await refusedAt(port), 'ECONNREFUSED');
     assert.equal(existsSync(`${file}-wal`), false, 'the store is closed');
     await (await started({ file })).close();

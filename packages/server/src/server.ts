@@ -1,14 +1,16 @@
 /**
- * KC-111. Starts and stops the room server (D-111).
+ * KC-111. KC-128. Starts and stops the room server (D-111, D-118).
  *
- * Reads and writes: the store's file, the socket it listens on, and the clocks it is given.
+ * Reads and writes: the store's file, the sockets it listens on, and the clocks it is given.
  */
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { createServer as createSecureServer } from 'node:https';
+import type { Socket } from 'node:net';
 
 import type { Endpoint } from '@koalacode/core';
 
 import { SetupCode } from './access.ts';
-import { expectedNames, isEveryAddress, isLoopback } from './address.ts';
+import { expectedNames, isEveryAddress, isLoopback, urlHost } from './address.ts';
 import { Checks } from './checks.ts';
 import { findTarget, sendRefusal, sendResult } from './http.ts';
 import { Refusal } from './refusal.ts';
@@ -22,9 +24,14 @@ export interface StartOptions {
   host?: string;
   /** The default is 0: the system chooses one. */
   port?: number;
-  /** Says that the network is private and encrypted. Needed for a host that isn't loopback. */
+  /**
+   * A certificate and its key, as PEM text. With it, `host` speaks HTTPS, and 127.0.0.1 speaks plain
+   * HTTP on the same port.
+   */
+  tls?: { cert: string; key: string };
+  /** Says that the network is private and encrypted. A host that isn't loopback needs this or `tls`. */
   privateNetwork?: boolean;
-  /** More names for the `Host` header. Needed for a host such as 0.0.0.0. */
+  /** More names for the `Host` header. Needed with `tls`, and for a host such as 0.0.0.0. */
   allowedHosts?: string[];
   clock?: () => Date;
   /** Milliseconds that never go back. */
@@ -41,7 +48,10 @@ export interface LogEntry {
 }
 
 export interface RunningServer {
+  /** With `tls`, the address for this computer. */
   url: string;
+  /** With `tls`, the address for other computers. Otherwise `null`. */
+  privateUrl: string | null;
   /** Makes the room. `null` once there is one. */
   readonly setupCode: string | null;
   /** Finishes the requests in progress, then closes the store. Safe to call twice. */
@@ -51,21 +61,34 @@ export interface RunningServer {
 export interface StartFailure {
   ok: false;
   /**
-   * - `notPrivate`: the host isn't loopback, and nobody said that the network is private.
-   * - `noAllowedHosts`: the host stands for every address, so the names to expect are missing.
+   * - `notPrivate`: the host isn't loopback, without `tls` or the word that the network is private.
+   * - `noAllowedHosts`: the names to expect are missing, with `tls` or a host for every address.
+   * - `badCertificate`: the certificate and key can't be used.
    */
-  code: OpenFailure['code'] | 'notPrivate' | 'noAllowedHosts' | 'portInUse' | 'cannotListen';
+  code:
+    | OpenFailure['code']
+    | 'notPrivate'
+    | 'noAllowedHosts'
+    | 'badCertificate'
+    | 'portInUse'
+    | 'cannotListen';
 }
 
 export async function startServer(
   options: StartOptions,
 ): Promise<{ ok: true; value: RunningServer } | StartFailure> {
-  const { file, host = '127.0.0.1', port = 0, privateNetwork = false, allowedHosts = [] } = options;
-  const { clock = () => new Date(), ticks = () => performance.now(), log = () => {} } = options;
-  if (!isLoopback(host) && !privateNetwork) return { ok: false, code: 'notPrivate' };
-  if (isEveryAddress(host) && allowedHosts.length === 0) {
+  const { file, host = '127.0.0.1', port = 0, tls, privateNetwork = false } = options;
+  const { allowedHosts = [], log = () => {} } = options;
+  const { clock = () => new Date(), ticks = () => performance.now() } = options;
+  if (!isLoopback(host) && !privateNetwork && tls === undefined) {
+    return { ok: false, code: 'notPrivate' };
+  }
+  const [mainName] = allowedHosts;
+  if ((isEveryAddress(host) || tls !== undefined) && mainName === undefined) {
     return { ok: false, code: 'noAllowedHosts' };
   }
+  const listeners = makeListeners(host, tls);
+  if (listeners === null) return { ok: false, code: 'badCertificate' };
   const opened = openStore({ file, clock });
   if (!opened.ok) return opened;
   const store = opened.value;
@@ -73,16 +96,7 @@ export async function startServer(
   const setup = new SetupCode();
   const names = expectedNames(host, allowedHosts);
   const checks = new Checks({ store, routes: routesWith(setup), names, ticks });
-  const server = createServer({
-    // The checks refuse a missing Host in our own form.
-    requireHostHeader: false,
-    headersTimeout: 10_000,
-    requestTimeout: 30_000,
-    connectionsCheckingInterval: 1_000,
-  });
-  server.maxConnections = 200;
-  const stop = stopper(server);
-  server.on('request', async (request, response) => {
+  const onRequest = async (request: IncomingMessage, response: ServerResponse) => {
     const start = ticks();
     const { method = '' } = request;
     const endpoint = await respond(checks, store, request, response);
@@ -95,29 +109,82 @@ export async function startServer(
     } catch {
       // A log that can't be written doesn't stop the room.
     }
+  };
+  const stops = listeners.map(({ server }) => {
+    server.maxConnections = 200;
+    const stop = stopper(server);
+    server.on('request', onRequest);
+    return stop;
   });
-
-  const problem = roomProblem(store, setup) ?? (await listen(server, port, host));
-  if (problem !== null) {
+  const closeAll = async () => {
+    await Promise.all(stops.map((stop) => stop()));
     store.close();
-    return { ok: false, code: problem };
+  };
+
+  const used = roomProblem(store, setup) ?? (await listenAll(listeners, port));
+  if (typeof used === 'string') {
+    await closeAll();
+    return { ok: false, code: used };
   }
-  const address = server.address();
-  const usedPort = typeof address === 'object' ? address?.port : undefined;
+  const own = tls === undefined ? host : '127.0.0.1';
   let closed: Promise<void> | undefined;
   return {
     ok: true,
     value: {
-      url: `http://${host.includes(':') ? `[${host}]` : host}:${usedPort}`,
+      url: `http://${own.includes(':') ? `[${own}]` : own}:${used}`,
+      privateUrl:
+        tls === undefined || mainName === undefined
+          ? null
+          : `https://${urlHost(mainName) ?? mainName}:${used}`,
       get setupCode() {
         return setup.code;
       },
       close: () => {
-        closed ??= stop().then(() => store.close());
+        closed ??= closeAll();
         return closed;
       },
     },
   };
+}
+
+interface Listener {
+  host: string;
+  server: Server;
+}
+
+/** `null` when the certificate and key can't be used. */
+function makeListeners(host: string, tls: StartOptions['tls']): Listener[] | null {
+  const limits = {
+    // The checks refuse a missing Host in our own form.
+    requireHostHeader: false,
+    headersTimeout: 10_000,
+    requestTimeout: 30_000,
+    connectionsCheckingInterval: 1_000,
+  };
+  if (tls === undefined) return [{ host, server: createServer(limits) }];
+  const { cert, key } = tls;
+  try {
+    const secure = createSecureServer({ ...limits, handshakeTimeout: 10_000, cert, key });
+    const here = { host: '127.0.0.1', server: createServer(limits) };
+    return [here, { host, server: secure }];
+  } catch {
+    return null;
+  }
+}
+
+/** Listens on one port at every address. Returns the port, or what went wrong. */
+async function listenAll(
+  listeners: Listener[],
+  port: number,
+): Promise<number | 'portInUse' | 'cannotListen'> {
+  let used = port;
+  for (const { server, host } of listeners) {
+    const problem = await listen(server, used, host);
+    if (problem !== null) return problem;
+    const address = server.address();
+    if (typeof address === 'object' && address !== null) used = address.port;
+  }
+  return used;
 }
 
 /** Spends the setup code if there is a room already. */
@@ -179,10 +246,18 @@ function listen(
 /** Makes the function that stops the server: no new connections, and each one ends with its answer. */
 function stopper(server: Server): () => Promise<void> {
   const running = new Set<ServerResponse>();
+  // `closeAllConnections` leaves out those that haven't agreed on a key for HTTPS yet.
+  const sockets = new Set<Socket>();
   let stopping = false;
   const endIdle = () => {
-    if (stopping && running.size === 0) server.closeAllConnections();
+    if (!stopping || running.size > 0) return;
+    server.closeAllConnections();
+    for (const socket of sockets) socket.destroy();
   };
+  server.on('connection', (socket: Socket) => {
+    sockets.add(socket);
+    socket.on('close', () => sockets.delete(socket));
+  });
   server.on('request', (_request, response) => {
     running.add(response);
     if (stopping) response.shouldKeepAlive = false;

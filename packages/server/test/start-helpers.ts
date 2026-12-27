@@ -81,13 +81,18 @@ function comesFromElsewhere(server: Server): void {
  * From now on, servers that listen on PRIVATE or TAILNET listen on some port of 127.0.0.1, but say
  * that they have the address and port they were asked for, and that their requests come from another
  * computer. ABSENT fails as on a real computer.
- * `ports` replaces ports of 127.0.0.1 in the same way. Returns every door, in the order asked for.
+ * `ports` replaces ports of 127.0.0.1 in the same way. Returns every door, in the order asked for, and
+ * closes them after the test.
  */
 export async function fakeNetwork(
   t: TestContext,
   ports: Readonly<Record<number, number>> = {},
 ): Promise<Door[]> {
   const doors: Door[] = [];
+  // What a broken server leaves open would keep the process alive.
+  t.after(() => {
+    for (const { server } of doors) server.close();
+  });
   const spare = await freePort();
   const { listen, address } = Server.prototype;
   t.mock.method(Server.prototype, 'listen', function (this: Server, ...args: unknown[]) {
@@ -128,7 +133,12 @@ export async function fakeNetwork(
 
 /** What `call` and `raw` need to reach a port of 127.0.0.1. */
 export const reachedAt = (port: number): Pick<Running, 'server' | 'port' | 'answers'> => ({
-  server: { url: `http://127.0.0.1:${port}`, setupCode: null, close: async () => {} },
+  server: {
+    url: `http://127.0.0.1:${port}`,
+    privateUrl: null,
+    setupCode: null,
+    close: async () => {},
+  },
   port,
   answers: [],
 });

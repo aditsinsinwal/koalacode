@@ -1,5 +1,5 @@
 /**
- * KC-110. KC-111. KC-112. Pure data. Reads only the literal changes below, one per fresh copy.
+ * KC-110. KC-111. KC-112. KC-128. Pure data. Reads only the literal changes below, one per fresh copy.
  */
 import type { Mutant } from '../../scripts/kit/mutants.ts';
 
@@ -291,5 +291,59 @@ export const serverMutants = [
           call = check();`,
     'Check in one transaction and write in another.',
     'http-checks',
+  ),
+  change(
+    'start.tls',
+    'HTTPS for other computers',
+    'server',
+    'if (!isLoopback(host) && !privateNetwork && tls === undefined) {',
+    'if (false) {',
+    'Listen for other computers with plain HTTP, and nobody said that it is private.',
+    'http-lifecycle',
+  ),
+  change(
+    'start.every-address',
+    'HTTPS for other computers',
+    'start',
+    ' || isEveryAddress(host)',
+    '',
+    'Take an address that stands for all networks.',
+    'start-options',
+  ),
+  change(
+    'start.here',
+    'HTTPS for other computers',
+    'server',
+    'return [here, { host, server: secure }];',
+    'return [{ host, server: secure }];',
+    'With HTTPS, stop listening on this computer.',
+    'start-listen',
+  ),
+  change(
+    'start.setup-code',
+    'setup code only in a terminal',
+    'start',
+    'const isShown = isTerminal || wanted.showSetupCode;',
+    'const isShown = true;',
+    'Print the setup code into a log file.',
+    'start-options',
+  ),
+  change(
+    'start.folder',
+    'files for this user only',
+    'start',
+    '{ recursive: true, mode: 0o700 }',
+    '{ recursive: true }',
+    'Let other users look into a new folder.',
+    'start-options',
+  ),
+  change(
+    'start.origin',
+    'Host and Origin',
+    'checks',
+    "'encrypted' in request.socket ?",
+    "headers['origin']?.startsWith('https:') ?",
+    'Take an Origin with the other scheme.',
+    'start-listen',
   ),
 ];
