@@ -54,6 +54,14 @@ export const coreMutants = [
     'Drop the text length limit.',
   ),
   change(
+    'validate.glob-secret',
+    validation,
+    'validate',
+    'isGlob(value) && redact(value) === value',
+    'isGlob(value)',
+    'Accept a glob that has a secret in it.',
+  ),
+  change(
     'validate.claim',
     validation,
     'validate',

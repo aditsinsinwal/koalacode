@@ -10,7 +10,7 @@ log says about private ones.
 ## Decision
 
 1. **Every text is redacted before it is stored**, with core's `redact`, as brief §10 asks. The answer shows the stored text.
-   So does a branch or worktree name. Globs and ids are kept as they are.
+   So does a branch or worktree name. Ids are kept as they are, and a glob with a secret is refused (D-113, 10).
 2. **The event of a handoff or nudge is private when the item or the session is.** A private nudge from a shared session
    never shows in the shared log. Accepting and reading use the item's channel in the same way.
 3. **What an item names must exist**, or the answer is `notFound`: the replaced decision, a task, leases, and a member who is

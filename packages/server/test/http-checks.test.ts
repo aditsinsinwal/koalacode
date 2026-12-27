@@ -135,21 +135,30 @@ for (const role of ROLES) {
   });
 }
 
-test('every endpoint but the start of a session refuses a session it does not know', async (t) => {
-  const room = await newRoom(t);
-  await changesNothing(room, async () => {
-    for (const endpoint of GUARDED) {
-      // Its body names the session (D-114).
-      if (endpoint === 'POST /v1/sessions') continue;
-      const answer = await example(room, endpoint, room.owner.token, 's_nobody');
-      const params = { reason: 'unknown-session' } as const;
-      const failure = { code: 'principalUnresolved', params } as const;
-      // For `decide` this is a denial like any other (D-112, 4).
-      if (endpoint === 'POST /v1/decide') denied(answer as Answer<typeof endpoint>, failure);
-      else refused(answer, failure, endpoint);
-    }
+/** Its body names the session (D-114). */
+const START: Endpoint = 'POST /v1/sessions';
+/** These answer a session that has ended. */
+const LATE: Endpoint[] = ['POST /v1/events', 'POST /v1/sessions/{id}/end'];
+
+for (const [reason, session, exceptions] of [
+  ['unknown-session', 's_nobody', [START]],
+  ['session-ended', 's_ended', [START, ...LATE]],
+] as const) {
+  test(`every endpoint refuses a session: ${reason}`, async (t) => {
+    const room = await newRoom(t);
+    addSession(room, 's_ended', room.owner, true);
+    await changesNothing(room, async () => {
+      for (const endpoint of GUARDED) {
+        if (exceptions.some((name) => name === endpoint)) continue;
+        const answer = await example(room, endpoint, room.owner.token, session);
+        const failure = { code: 'principalUnresolved', params: { reason } } as const;
+        // For `decide` this is a denial like any other (D-112, 4).
+        if (endpoint === 'POST /v1/decide') denied(answer as Answer<typeof endpoint>, failure);
+        else refused(answer, failure, endpoint);
+      }
+    });
   });
-});
+}
 
 test('an actor that cannot be resolved is never taken for the person', async (t) => {
   const room = await newRoom(t);

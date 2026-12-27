@@ -466,6 +466,28 @@ test('retention that is kept until deleted has no number of days', () => {
   );
 });
 
+test('a glob with a secret in it is refused everywhere, but a path is not', () => {
+  const secret = `${'gh'}p_${'aB3dE6gH9'.repeat(4)}`;
+  const rows: [Endpoint, string][] = [
+    ['POST /v1/leases', 'globs'],
+    ['POST /v1/tasks', 'globs'],
+    ['PATCH /v1/tasks/{id}', 'globs'],
+    ['POST /v1/room', 'settings.protectedPaths'],
+    ['PATCH /v1/settings', 'protectedPaths'],
+  ];
+  for (const [endpoint, path] of rows) {
+    const { request } = EXAMPLES[endpoint];
+    for (const glob of [secret, `src/${secret}/**`, `config/token=${secret}`]) {
+      const result = parseRequest(endpoint, withField(request, path, ['src/**', glob]));
+      assert.deepEqual(result, refused(`${path}[1]`, 'bad-format'), endpoint);
+    }
+    const plain = ['**/*token*', '**/.env', 'src/password-reset/**', 'secrets/*.pem'];
+    assert.ok(parseRequest(endpoint, withField(request, path, plain)).ok, endpoint);
+  }
+  const { request } = EXAMPLES['POST /v1/decide'];
+  assert.ok(parseRequest('POST /v1/decide', withField(request, 'paths', [`src/${secret}`])).ok);
+});
+
 test('over-long ids and commits, and repeated roles, are refused', () => {
   const roles = ['owner', 'operator', 'owner'];
   const rows: [Endpoint, string, unknown, InputProblem, string?][] = [
