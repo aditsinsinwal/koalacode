@@ -72,6 +72,8 @@ export const BRIEF_LAST = { handoffs: 5, decisions: 10 };
 /** What to show, before it is ordered, rendered and cut to the budget. */
 interface Selection {
   kind: Brief['kind'];
+  /** Gives the items of a delta their age. `null` in the full brief. */
+  changed: Changes | null;
   /** `undefined` leaves the section out. `null` says that none is set. */
   goal: Goal | null | undefined;
   role: boolean;
@@ -87,9 +89,22 @@ interface Selection {
   last: { handoffs: number; decisions: number };
 }
 
+/** What others changed: by id, when it last did. */
+interface Changes {
+  goal: boolean;
+  role: boolean;
+  leases: Map<Id, Timestamp>;
+  requests: Map<Id, Timestamp>;
+  results: Map<Id, Timestamp>;
+  tasks: Map<Id, Timestamp>;
+  handoffs: Map<Id, Timestamp>;
+  decisions: Map<Id, Timestamp>;
+}
+
 export function renderBrief(input: BriefInput): Brief {
   return render(input, {
     kind: 'full',
+    changed: null,
     goal: input.goal,
     role: true,
     leases: input.leases,
@@ -111,6 +126,7 @@ export function renderDelta(input: DeltaInput): Brief {
   const reasons = endReasons(input.changes);
   return render(input, {
     kind: 'delta',
+    changed,
     goal: changed.goal ? (input.goal ?? undefined) : undefined,
     role: changed.role,
     leases: [...input.leases, ...endedLeases].filter(({ id }) => changed.leases.has(id)),
@@ -129,17 +145,16 @@ export function renderDelta(input: DeltaInput): Brief {
   });
 }
 
-/** The ids of what others changed. */
-function readChanges({ changes, reader, me }: DeltaInput) {
-  const changed = {
+function readChanges({ changes, reader, me }: DeltaInput): Changes {
+  const changed: Changes = {
     goal: false,
     role: false,
-    leases: new Set<Id>(),
-    requests: new Set<Id>(),
-    results: new Set<Id>(),
-    tasks: new Set<Id>(),
-    handoffs: new Set<Id>(),
-    decisions: new Set<Id>(),
+    leases: new Map(),
+    requests: new Map(),
+    results: new Map(),
+    tasks: new Map(),
+    handoffs: new Map(),
+    decisions: new Map(),
   };
   for (const event of changes) {
     if (event.actor_id === reader) continue;
@@ -156,29 +171,34 @@ function readChanges({ changes, reader, me }: DeltaInput) {
       case 'lease.taken-over':
       case 'lease.expired':
       case 'lease.broken':
-        changed.leases.add(event.data.leaseId);
+        setLatest(changed.leases, event.data.leaseId, event.ts);
         break;
       case 'approval.requested':
-        changed.requests.add(event.data.approvalId);
+        setLatest(changed.requests, event.data.approvalId, event.ts);
         break;
       case 'approval.decided':
       case 'approval.expired':
-        changed.results.add(event.data.approvalId);
+        setLatest(changed.results, event.data.approvalId, event.ts);
         break;
       case 'task.created':
       case 'task.changed':
-        changed.tasks.add(event.data.taskId);
+        setLatest(changed.tasks, event.data.taskId, event.ts);
         break;
       case 'handoff.posted':
       case 'handoff.accepted':
-        changed.handoffs.add(event.data.handoffId);
+        setLatest(changed.handoffs, event.data.handoffId, event.ts);
         break;
       case 'decision.recorded':
-        changed.decisions.add(event.data.decisionId);
+        setLatest(changed.decisions, event.data.decisionId, event.ts);
         break;
     }
   }
   return changed;
+}
+
+function setLatest(times: Map<Id, Timestamp>, id: Id, ts: Timestamp): void {
+  const known = times.get(id);
+  if (known === undefined || ts > known) times.set(id, ts);
 }
 
 /** By lease, from its last event, whoever caused it. */
@@ -217,20 +237,22 @@ function withoutReplaced(decisions: readonly Decision[]): Decision[] {
 
 function render(input: BriefInput, show: Selection): Brief {
   const { me, names } = input;
+  const { changed } = show;
   const leases = (mine: boolean): Item[] =>
     toItems(
       show.leases.filter((one) => (leaseOwner(one) === me.id) === mine),
-      (one) => one.grantedAt,
+      (one) => changed?.leases.get(one.id) ?? one.grantedAt,
       (one) => leaseText(one, mine, show.ended.get(one.id), names),
-      mine,
+      () => mine,
     );
   const byCreation = <T extends Authorship & { id: Id }>(
     list: readonly T[],
     textOf: (one: T, names: Names) => string,
+    changedAt?: ReadonlyMap<Id, Timestamp>,
   ): Item[] =>
     toItems(
       list,
-      (one) => one.createdAt,
+      (one) => changedAt?.get(one.id) ?? one.createdAt,
       (one) => textOf(one, names),
     );
   const handoffs = newestFirst(show.handoffs, (one) => one.createdAt);
@@ -248,8 +270,11 @@ function render(input: BriefInput, show: Selection): Brief {
         ...leases(true),
         ...toItems(
           show.approvals,
-          (one) => one.requestedAt,
+          ({ id, state, requestedAt }) =>
+            (state === 'pending' ? changed?.requests : changed?.results)?.get(id) ?? requestedAt,
           (one) => approvalText(one, names),
+          // A result is shown only once: `room_status` lists no closed approvals.
+          ({ state }) => state !== 'pending',
         ),
       ],
     },
@@ -259,18 +284,22 @@ function render(input: BriefInput, show: Selection): Brief {
       title: show.kind === 'full' ? 'Open tasks:' : 'Tasks:',
       items: toItems(
         show.tasks,
-        (one) => one.updatedAt,
+        (one) => changed?.tasks.get(one.id) ?? one.updatedAt,
         (one) => taskText(one, names),
       ),
     },
     handoffs: {
       title: 'Handoffs:',
-      items: byCreation(handoffs.slice(0, show.last.handoffs), handoffText),
+      items: byCreation(handoffs.slice(0, show.last.handoffs), handoffText, changed?.handoffs),
       omitted: Math.max(0, handoffs.length - show.last.handoffs),
     },
     decisions: {
       title: 'Decisions:',
-      items: byCreation(decisions.slice(0, show.last.decisions), decisionText),
+      items: byCreation(
+        decisions.slice(0, show.last.decisions),
+        (one) => decisionText(one, names, show.kind === 'delta'),
+        changed?.decisions,
+      ),
       omitted: Math.max(0, decisions.length - show.last.decisions),
     },
     activity: {
@@ -309,12 +338,12 @@ function toItems<T extends { id: Id }>(
   list: readonly T[],
   ageOf: (one: T) => Timestamp,
   textOf: (one: T) => string,
-  keep = false,
+  keep: (one: T) => boolean = () => false,
 ): Item[] {
   return newestFirst(list, ageOf).map((one) => ({
     id: one.id,
     age: ageOf(one),
-    keep,
+    keep: keep(one),
     text: textOf(one),
   }));
 }
