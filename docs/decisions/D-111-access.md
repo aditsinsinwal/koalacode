@@ -20,7 +20,7 @@ per token, and loopback by default. This record fills in the rest.
 4. **An invite works once, for 72 hours.** Making another one leaves earlier ones valid. Revoking cancels
    them all.
 5. **`member.joined` is recorded for every invite that is used**, so a second computer shows in the log.
-6. **The checks run in a fixed order:** address and method, version, size and form of the body, token, request
+6. **The checks run in a fixed order:** address and method, `Host` and `Origin`, version, size and form of the body, token, request
    limit, who is acting, role, and then the content. Someone without a token learns nothing about the rest.
 7. **Each token may send 100 requests at once and 20 a second after that.** That is far above what hooks need.
    Requests without a valid token are limited per address: 20 at once, then one every 3 seconds.
@@ -37,6 +37,9 @@ per token, and loopback by default. This record fills in the rest.
 ## Known limits
 
 - A request refused before its token is checked, for its `Host` or its body, isn't counted against its address.
+- An endpoint that isn't built yet answers `roomUnreachable`.
+- A proxy on the same machine makes calls from elsewhere look local, so the setup code would work through it.
+  Make the room before starting one.
 - The key for `callHash` is in the store in clear, because each session needs it.
 
 ## Considered

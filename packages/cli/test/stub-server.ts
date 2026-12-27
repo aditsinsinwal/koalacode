@@ -24,9 +24,19 @@ export interface Reply {
   headers?: Record<string, string>;
 }
 
+const INVITE_INVALID = {
+  error: {
+    code: 'tokenInvalid',
+    params: { reason: 'invite-invalid' },
+    message: 'This invite link has expired or was already used.',
+    next: 'Ask the room owner for a new invite link, then run `koala join <invite-link>`.',
+  },
+};
+
 export async function startStub() {
   const seen: Seen[] = [];
   const replies = new Map<string, Reply>();
+  const usedInvites = new Set<string>();
   const routes = (Object.keys(EXAMPLES) as Endpoint[]).map((endpoint) => {
     const [method, path = ''] = endpoint.split(' ');
     return { endpoint, method, pattern: new RegExp(`^${path.replace('{id}', '[^/]+')}$`) };
@@ -45,10 +55,16 @@ export async function startStub() {
         headers: request.headers,
         body: text === '' ? null : JSON.parse(text),
       });
-      const reply = (route && replies.get(route.endpoint)) ?? {
+      let reply = (route && replies.get(route.endpoint)) ?? {
         status: route ? 200 : 404,
         body: route ? EXAMPLES[route.endpoint].response : {},
       };
+      // An invite code works once (api-v1, `POST /v1/join`).
+      if (route?.endpoint === 'POST /v1/join' && (reply.status ?? 200) === 200) {
+        const { inviteCode } = JSON.parse(text) as { inviteCode: string };
+        if (usedInvites.has(inviteCode)) reply = { status: 401, body: INVITE_INVALID };
+        usedInvites.add(inviteCode);
+      }
       setTimeout(() => {
         response.writeHead(reply.status ?? 200, {
           'content-type': 'application/json',
@@ -63,6 +79,7 @@ export async function startStub() {
     url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     seen,
     replies,
+    usedInvites,
     close: () => {
       server.closeAllConnections();
       server.close();

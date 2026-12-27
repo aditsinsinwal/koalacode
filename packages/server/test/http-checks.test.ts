@@ -1,5 +1,6 @@
 /** KC-111. KC-114. Every endpoint of the contract behind the same checks, and the order of those checks. */
 import assert from 'node:assert/strict';
+import { StatementSync } from 'node:sqlite';
 import { test } from 'node:test';
 
 import {
@@ -284,6 +285,31 @@ test('the other headers are checked as core says', async (t) => {
   }
 });
 
+test('the checks and the answer share one transaction', async (t) => {
+  const room = await newRoom(t);
+  const viewer = await joined(room, 'ana', 'viewer');
+  const begins: string[] = [];
+  const run = StatementSync.prototype.run;
+  t.mock.method(
+    StatementSync.prototype,
+    'run',
+    function (this: StatementSync, ...values: Parameters<typeof run>) {
+      if (/^begin/.test(this.sourceSQL)) begins.push(this.sourceSQL);
+      return run.apply(this, values);
+    },
+  );
+  const body = { name: 'kim', role: 'viewer' } as const;
+  const { token } = room.owner;
+  assert.equal((await call(room, 'POST /v1/members', { token, body })).status, 200);
+  assert.deepEqual(begins.splice(0), ['begin immediate']);
+  // A check that refuses is in the same one.
+  const role = failureOf(checkEndpoint('POST /v1/members', 'viewer', `human:${viewer.id}`));
+  refused(await call(room, 'POST /v1/members', { token: viewer.token, body }), role);
+  assert.deepEqual(begins.splice(0), ['begin immediate']);
+  assert.equal((await call(room, 'GET /v1/health')).status, 200);
+  assert.deepEqual(begins, ['begin']);
+});
+
 // The order. Each request is wrong in two ways, and the first check answers.
 
 const TOO_LARGE = 'x'.repeat(LIMITS.bodyBytes + 1);
@@ -307,8 +333,8 @@ const ORDER: [string, RawOptions, ReturnType<typeof invalid>][] = [
   ['endpoint, then version', { path: '/v1/x', headers: OLD }, noEndpoint],
   ['endpoint, then Host', { path: '/v1/x', headers: EVIL }, noEndpoint],
   ['endpoint, then body', { path: '/v1/x', body: '{' }, noEndpoint],
-  ['version, then Host', { ...members, headers: { ...OLD, ...EVIL } }, versionMismatch],
-  ['version, then Origin', { ...members, headers: { ...OLD, ...ORIGIN } }, versionMismatch],
+  ['Host, then version', { ...members, headers: { ...OLD, ...EVIL } }, badHost],
+  ['Origin, then version', { ...members, headers: { ...OLD, ...ORIGIN } }, badHost],
   ['version, then token', { ...members, headers: OLD }, versionMismatch],
   ['Host, then size', { path: '/v1/members', body: TOO_LARGE, headers: EVIL }, badHost],
   ['Origin, then JSON', { path: '/v1/members', body: '{', headers: ORIGIN }, badHost],
