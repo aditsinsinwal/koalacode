@@ -1,10 +1,11 @@
 # Metrics
 
-KM-01 to KM-09 from [brief §11](brief.md). The owner confirmed the targets and measurement rules
-in [issue #23](https://github.com/aditsinsinwal/koalacode/issues/23#issuecomment-8104260559).
+KM-01 to KM-09 from [brief §11](brief.md). The owner confirmed the targets and three measurement
+choices (the KM-09 clock, the 800 ms deadline in KM-04, and how percentiles and missing cases are
+reported) in [issue #23](https://github.com/aditsinsinwal/koalacode/issues/23#issuecomment-8104260559).
+The other rules on this page are the Clients lane's.
 
-**Today every metric is `unknown`.** The server, the adapters and the scenario suite are not built
-yet. This page says how each one will be measured. The script that prints the table is a later task.
+**Today every metric is `unknown`.** The server and the scenario suite are not built yet. This page says how each one will be measured. The script that prints the table is a later task.
 
 ## Rules for all metrics
 
@@ -103,8 +104,7 @@ The 800 ms deadline uses the hook timeout in §8. The brief sets no separate dea
   stay in, at their measured time.
 - **Source:** the timer in the CI latency job. `durationMs` on `tool.completed` is the tool's own
   run time and is not used.
-- **Target:** from §8, `PreToolUse` under 150 ms at p95
-  on a LAN, and `SessionStart` under 1 s at p95. There is no p50 target.
+- **Target:** from §8, `PreToolUse` under 150 ms at p95 on a LAN, and `SessionStart` under 1 s at p95. There is no p50 target.
 - **Unknown when:** there are no samples.
 - **Limit:** CI uses loopback, so it cannot show the LAN figure. Label CI results "loopback". The
   LAN value stays `unknown` until it is measured on two machines.
@@ -135,8 +135,8 @@ The 800 ms deadline uses the hook timeout in §8. The brief sets no separate dea
 - **Limit:** a scripted replay times the software only. A person's switch time can only come from
   the log of a real run, such as KC-900.
 
-**Target:** none for either. Measure and report. (The
-1,500-token default in §6 is a cap on the brief, not a target for this metric.)
+**Target:** none for either. Measure and report. (The 1,500-token default in §6 is a cap on the
+brief, not a target for this metric.)
 
 ## KM-09: Time to join
 
