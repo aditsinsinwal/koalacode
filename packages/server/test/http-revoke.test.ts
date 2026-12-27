@@ -1,4 +1,4 @@
-/** KC-111. Revoking: the last owner, and the leases of the member. */
+/** KC-111. KC-114. Revoking: the last owner, and the leases and sessions of the member. */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
@@ -110,9 +110,14 @@ test("revoking ends the member's leases and those kept for them, and no others",
   );
   assert.deepEqual(
     recorded.filter(({ kind }) => kind !== 'lease.released').map(({ kind, data }) => [kind, data]),
-    [['member.revoked', { memberId: ana.id, tokensRevoked: 1 }]],
+    [
+      ['session.ended', { sessionId: `s_${ana.id}` }],
+      ['member.revoked', { memberId: ana.id, tokensRevoked: 1 }],
+    ],
   );
-  for (const { actor_id, on_behalf_of } of recorded) {
+  for (const { kind, actor_id, on_behalf_of } of recorded) {
+    // The session is the actor of its end (D-114).
+    if (kind === 'session.ended') continue;
     assert.deepEqual(
       [actor_id, on_behalf_of],
       [`human:${room.owner.id}`, `human:${room.owner.id}`],

@@ -1,5 +1,5 @@
 /**
- * KC-111. KC-112. KC-113. The handler of every endpoint. A new endpoint is one more line here.
+ * KC-111. KC-112. KC-113. KC-114. The handler of every endpoint. A new endpoint is one more line here.
  *
  * Reads and writes: nothing itself.
  */
@@ -13,6 +13,8 @@ import { breakLease, claimLease, readLeases, releaseLease } from './leases.ts';
 import { addMember, inviteMember, revokeMember } from './members.ts';
 import { createRoom } from './room.ts';
 import type { Routes } from './route.ts';
+import { endOwnSession, startSession, startSubagent } from './sessions.ts';
+import { readStatus } from './status.ts';
 
 export const routesWith = (setup: SetupCode): Routes => ({
   'GET /v1/health': { read: health },
@@ -21,6 +23,10 @@ export const routesWith = (setup: SetupCode): Routes => ({
   'POST /v1/members': { write: addMember },
   'POST /v1/members/{id}/invites': { write: inviteMember },
   'POST /v1/members/{id}/revoke': { write: revokeMember },
+  'GET /v1/status': { read: readStatus },
+  'POST /v1/sessions': { write: startSession, ignoreSession: true },
+  'POST /v1/sessions/{id}/subagents': { write: startSubagent },
+  'POST /v1/sessions/{id}/end': { write: endOwnSession, allowEnded: true },
   'POST /v1/decide': { write: decide, unresolved: deny },
   'POST /v1/events': { write: reportEvents, allowEnded: true },
   'GET /v1/events': { read: readEvents },

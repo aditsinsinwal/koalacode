@@ -47,10 +47,13 @@ To add an endpoint of the contract:
 2. Add a line to `src/routes/index.ts`: `read` for a handler that only reads, `write` for one that
    changes something. Before a `write` handler, `src/expiry.ts` ends the leases and approvals that ran
    out ([D-112](../../docs/decisions/D-112-decide-and-events.md)).
+   `allowEnded` lets a session that has ended call it. `ignoreSession` leaves the session headers unread
+   ([D-114](../../docs/decisions/D-114-sessions.md)).
 
 `record` in `src/record.ts` writes an event for the one who is acting, on the channel of their session.
 A handler that reads the log uses `isVisible` or `findVisible` from the same file. `src/rules.ts` has what
-decisions, leases and approvals share ([D-113](../../docs/decisions/D-113-leases-and-approvals.md)).
+handlers share ([D-113](../../docs/decisions/D-113-leases-and-approvals.md)). `actorOf` finds who acts,
+and `asSession` records as a session, whoever sent the request.
 
 **Owned by the Room lane.** The other lane does not edit files here. To ask for a change, open an
 issue labelled `lane:room`.

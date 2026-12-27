@@ -1,0 +1,19 @@
+{
+  "name": "@koalacode/adapter-shared",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Common room hook handling.",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "exports": {
+    ".": "./src/hook.ts"
+  },
+  "dependencies": {
+    "@koalacode/core": "0.0.0",
+    "@koalacode/mcp": "0.0.0",
+    "koalacode": "0.0.0"
+  }
+}

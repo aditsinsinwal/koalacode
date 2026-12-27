@@ -1,0 +1,20 @@
+[mcp_servers.koalacode]
+command = "koalacode-mcp"
+
+[mcp_servers.koalacode.env]
+KOALA_CLIENT = "codex"
+
+[mcp_servers.koalacode.tools.post_handoff]
+approval_mode = "prompt"
+
+[mcp_servers.koalacode.tools.send_nudge]
+approval_mode = "prompt"
+
+[mcp_servers.koalacode.tools.create_task]
+approval_mode = "prompt"
+
+[mcp_servers.koalacode.tools.record_decision]
+approval_mode = "prompt"
+
+[mcp_servers.koalacode.tools.set_goal]
+approval_mode = "prompt"

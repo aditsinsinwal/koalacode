@@ -32,7 +32,7 @@ function diskName(folder: string, name: string, stat: Stats): string {
  * Walks an absolute path the way the system does: `..` applies after links are followed.
  * Parts that do not exist yet are kept as written.
  */
-function real(path: string, followLast: boolean, depth = 0): string {
+export function real(path: string, followLast: boolean, depth = 0): string {
   const { root } = parse(path);
   const parts = path.slice(root.length).split(sep === '/' ? '/' : /[\\/]/);
   let at = root;

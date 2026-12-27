@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "koala": {
+      "command": "node",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/../../mcp/src/main.ts"],
+      "env": { "KOALA_CLIENT": "claude-code" }
+    }
+  }
+}
