@@ -1,6 +1,41 @@
 # Claude Code adapter
 
-The plugin that connects Claude Code to a room.
+The plugin that connects Claude Code to a room: hooks that check each tool call with the room, and
+the `koala` MCP server with the room's tools.
 
 **Owned by the Clients lane.** The other lane does not edit files here. To ask for a change, open an
 issue labelled `lane:clients`.
+
+## Install from a clone
+
+You need Node 22.18 or later as `node` on your PATH, git, and Claude Code 2.1.295 or later. Older
+versions ignore `onFailure`, so a crashed or hung hook lets the call through.
+
+1. In the koalacode clone, run `npm ci`.
+2. In the repository you work in, start Claude Code with
+   `claude --plugin-dir <clone>/packages/adapter-claude-code/plugin`.
+
+There is no `koala join` command yet, so nothing can connect a repository to a room from the command
+line. Until there is, the plugin loads and stays silent.
+
+The plugin runs from the clone, which must stay where it is. Do not copy the `plugin` folder or
+install it through a marketplace: it uses code outside that folder, and Node does not run `.ts` files
+under `node_modules`.
+
+In a folder with no room the hooks do nothing. State is kept in the plugin's data folder.
+
+## Known limits
+
+- A command of more than 10,000 characters, or nested more than 100 levels deep, is not read. The
+  room is asked to approve it, labelled `delete-files`.
+- Changes longer than a prompt can hold are cut, and the same changes are sent again with each
+  prompt until they fit. The agent can read the whole brief with `room_brief`.
+- A session that used two rooms ends only in the last one. The other room's leases last until they
+  expire.
+- A folder outside any git repository counts as having no room, so calls made from there are not
+  checked, whatever files they touch.
+- If koalacode's own config cannot be used (for example, when your home directory is itself a git
+  repository), the hooks cannot tell whether a folder has a room. They then refuse changes.
+- A broken install, such as a missing `npm ci`, makes Claude Code refuse changes in every folder
+  while the plugin is loaded.
+- Reading command text is not a security boundary.

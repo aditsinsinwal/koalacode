@@ -57,6 +57,8 @@ const DEFAULT_TIMEOUT_MS = 800;
 /** Claude Code cuts `additionalContext` here, so we stay under it. */
 const CONTEXT_CHARS = 10_000;
 const NOTE_CHARS = 500;
+/** What a prompt keeps back for a nudge when the brief's changes would fill everything. */
+const NUDGE_CHARS = 1_500;
 /** koalacode's own MCP tools. The plugin and its server are both named `koala`. */
 const OWN_TOOLS = 'mcp__plugin_koala_koala__';
 
@@ -339,8 +341,12 @@ function notes(value: object, names: ReadonlyMap<string, string>, max: number): 
 
 function briefNotes(run: Run, brief: ResponseOf<'GET /v1/brief'>, max: number): string {
   if (typeof brief.text !== 'string') return '';
-  if (isId(brief.cursor)) run.store.write({ cursor: brief.cursor }, run.folder, 'cursor');
-  return brief.text === '' ? '' : notes({ brief: brief.text }, new Map(), max);
+  const value = { brief: brief.text };
+  // The cursor moves only past what is shown whole. Cut changes are asked for again next time.
+  if (isId(brief.cursor) && block(value, new Map(), max).length <= max) {
+    run.store.write({ cursor: brief.cursor }, run.folder, 'cursor');
+  }
+  return brief.text === '' ? '' : notes(value, new Map(), max);
 }
 
 async function sessionStart(run: Run): Promise<HookResult> {
@@ -387,7 +393,7 @@ async function userPrompt(deps: Deps, run: Run): Promise<HookResult> {
   if (!brief.ok && ['notFound', 'invalidInput'].includes(brief.error.code)) {
     run.store.remove(run.folder, 'cursor');
   }
-  const changes = brief.ok ? briefNotes(run, brief.value, CONTEXT_CHARS / 2) : '';
+  const changes = brief.ok ? briefNotes(run, brief.value, CONTEXT_CHARS - NUDGE_CHARS) : '';
   const nudges = await nudgeNotes(run, CONTEXT_CHARS - changes.length - 2);
 
   const session = run.session();
@@ -589,6 +595,10 @@ function wasRead(stdinText: string): boolean {
   }
 }
 
+/** What a hook answers when it cannot do its work: only a read goes ahead. */
+export const crashed = (event: string, stdinText: string): HookResult =>
+  event === 'PreToolUse' && !wasRead(stdinText) ? BLOCKED : silent();
+
 export async function runHook(event: string, stdinText: string, deps: Deps): Promise<HookResult> {
   const deadline = new AbortController();
   const timer = setTimeout(() => deadline.abort(), deps.timeoutMs ?? DEFAULT_TIMEOUT_MS);
@@ -614,7 +624,7 @@ export async function runHook(event: string, stdinText: string, deps: Deps): Pro
     return await handle(event, deps, run);
   } catch {
     // The cause is not shown: it could hold tool input or the token.
-    return event === 'PreToolUse' && !wasRead(stdinText) ? BLOCKED : silent();
+    return crashed(event, stdinText);
   } finally {
     clearTimeout(timer);
   }

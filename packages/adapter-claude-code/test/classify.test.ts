@@ -8,7 +8,8 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { setup } from './support.ts';
+import { destructiveIn } from '../src/classify.ts';
+import { cpuMs, setup } from './support.ts';
 
 test('destructive commands are recognised', async (t) => {
   const s = await setup(t);
@@ -154,8 +155,21 @@ test('a command too long to read in time needs approval', async (t) => {
     s.bodies('POST /v1/decide').map((body) => body.destructive),
     [null, 'delete-files', 'delete-files'],
   );
-  // Each delete word once read every word after it, which took most of the deadline.
-  const started = performance.now();
-  await s.run('PreToolUse/bash', { tool_input: { command: 'rm '.repeat(3_333) } });
-  assert.ok(performance.now() - started < 400);
+  // Each delete word once read every word after it: some 200 ms of work, against 10.
+  const repeated = 'rm '.repeat(3_333);
+  assert.ok(cpuMs(() => destructiveIn(repeated, false)) < 80);
+});
+
+test('a built flag word cannot make reading a command slow', () => {
+  // The old patterns took over 100 ms on one such word, and seconds when many commands read it.
+  for (const letter of ['r', 'R']) {
+    const line = `rm -${letter.repeat(9_900)}!`;
+    assert.ok(cpuMs(() => destructiveIn(line, false)) < 50, `rm -${letter}`);
+  }
+  for (const command of ['git push ', 'git branch ', 'git clean ']) {
+    for (const letter of ['f', 'd', 'D', 'M']) {
+      const line = `${command.repeat(500)}-${letter.repeat(4_000)}!`.slice(0, 10_000);
+      assert.ok(cpuMs(() => destructiveIn(line, false)) < 500, `${command}-${letter}`);
+    }
+  }
 });

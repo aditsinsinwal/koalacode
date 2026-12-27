@@ -101,6 +101,14 @@ export async function setup(t: TestContext) {
   };
 }
 
+/** Processor time, which other load on the machine stretches far less than the clock. */
+export function cpuMs(work: () => void): number {
+  const started = process.cpuUsage();
+  work();
+  const { user, system } = process.cpuUsage(started);
+  return (user + system) / 1_000;
+}
+
 export const output = (result: HookResult) =>
   result.stdout === '' ? undefined : JSON.parse(result.stdout).hookSpecificOutput;
 

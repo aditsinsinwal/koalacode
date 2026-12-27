@@ -273,6 +273,30 @@ for (const [failMode, expected] of [
   });
 }
 
+test('changes too long to show whole are asked for again, not skipped', async (t) => {
+  const s = await setup(t);
+  const reply = (lines: number) => {
+    const text = `${'a change in the room\n'.repeat(lines)}approval a_1 was granted`;
+    const body = { ...EXAMPLES['GET /v1/brief'].response, text };
+    s.stub.replies.set('GET /v1/brief', { body });
+  };
+  const paths = () => s.sent('GET /v1/brief').map((seen) => seen.path);
+  const prompt = async () => output(await s.run('UserPromptSubmit/prompt')).additionalContext;
+
+  reply(600);
+  await s.run('SessionStart/startup');
+  assert.doesNotMatch(await prompt(), /approval a_1/);
+  assert.deepEqual(paths(), ['/v1/brief', '/v1/brief'], 'no cursor was kept from either');
+
+  // About 7,000 characters once prefixed: more than half the limit, and shown whole.
+  reply(250);
+  const shown = await prompt();
+  assert.ok(shown.length <= 10_000);
+  assert.match(shown, /approval a_1 was granted/);
+  await prompt();
+  assert.match(paths().at(-1) ?? '', /\?since=/);
+});
+
 test('a room never reached is closed', async (t) => {
   const s = await setup(t);
   assert.deepEqual(await verdicts(s, { connect: s.down }), ['deny', 'deny', 'deny']);
@@ -284,14 +308,15 @@ test('one deadline covers the whole hook, and running out counts as unreachable'
   const s = await setup(t);
   await s.run('SessionStart/startup');
   s.stub.replies.set('POST /v1/decide', {
-    delayMs: 150,
+    delayMs: 1_000,
     body: denial('leaseRequired').body,
   });
-  s.stub.replies.set('GET /v1/leases', { delayMs: 150, body: { items: [lease] } });
+  s.stub.replies.set('GET /v1/leases', { delayMs: 1_000, body: { items: [lease] } });
   const started = performance.now();
-  const out = output(await s.run('PreToolUse/edit', {}, { timeoutMs: 250 }));
+  const out = output(await s.run('PreToolUse/edit', {}, { timeoutMs: 1_500 }));
   assert.equal(out.permissionDecision, 'deny');
-  assert.ok(performance.now() - started < 400);
+  // Three requests of a second each. One deadline stops them at 1.5 s, one each would take over 3 s.
+  assert.ok(performance.now() - started < 2_900);
   const hung = () => new Promise<never>(() => {});
   const slow = output(await s.run('PreToolUse/edit', {}, { connect: hung, timeoutMs: 50 }));
   assert.match(slow.permissionDecisionReason, /too long/);
@@ -626,4 +651,36 @@ test('registering a sub-agent names no model', async (t) => {
   await s.run('SubagentStart/explore', { model: 'sub-model' });
   const [sent] = s.sent('POST /v1/sessions/{id}/subagents');
   assert.equal(sent?.headers['koala-model'], 'unknown');
+});
+
+test('a prompt_id that is not an id is not passed on', async (t) => {
+  const s = await setup(t);
+  await s.run('SessionStart/startup');
+  await s.run('PreToolUse/edit', { prompt_id: 'not an id!' });
+  await s.run('Stop/turn-end', { prompt_id: 'not an id!' });
+  assert.equal(s.sent('POST /v1/decide')[0]?.headers['koala-correlation'], undefined);
+  assert.equal(s.bodies('POST /v1/events')[0].events[0].correlationId, 'unknown');
+});
+
+test('no end is sent for a session that never started', async (t) => {
+  const s = await setup(t);
+  await s.run('SessionEnd/clear');
+  assert.equal(s.sent('POST /v1/sessions/{id}/end').length, 0);
+});
+
+test('a session end that fails keeps the leases', async (t) => {
+  const s = await setup(t);
+  await s.run('SessionStart/startup');
+  s.script('POST /v1/decide', denial('leaseRequired'), { body: { decision: 'allow' } });
+  s.script('GET /v1/leases', {
+    body: {
+      items: [{ id: 'l_1', fence: 3, state: 'live', holder: `agent:claude-code:${SESSION}` }],
+    },
+  });
+  await s.run('PreToolUse/edit');
+  s.script('POST /v1/sessions/{id}/end', { status: 500, body: 'down' });
+  await s.run('SessionEnd/clear');
+  s.stub.seen.length = 0;
+  await s.run('PreToolUse/edit');
+  assert.deepEqual(s.bodies('POST /v1/decide')[0].leases, [{ leaseId: 'l_1', fence: 3 }]);
 });
