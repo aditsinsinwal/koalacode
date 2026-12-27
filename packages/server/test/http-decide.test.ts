@@ -484,6 +484,8 @@ test('a log of 20,000 events does not slow a decision down', async (t) => {
     insert into events (body) select json_set(body, '$.event_id', 'e_many_' || i)
     from n, (select body from events order by seq desc limit 1);
     ${trigger?.['sql']}; commit`);
+  // Under load that takes longer than an idle connection lasts. Both ends have to notice before the next request.
+  await new Promise((done) => setTimeout(done, 50));
   const full = await time('b');
   assert.ok(full < 5 * empty + 500, `${empty} ms, then ${full} ms`);
 });
