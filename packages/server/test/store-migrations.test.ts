@@ -14,6 +14,7 @@ import { connect, dump, newRoom, opened, schema, tempFolder } from './helpers.ts
  */
 const SHIPPED: Record<number, string> = {
   1: 'a55cc3f97a2412102d3f7dcfe861bb34b465ffa4d520df8842873d7d5cd9a336',
+  2: 'b80cb4054fa80429095ccb6ee715e97744121e33c4a1d2e23c301f92f0ee04b0',
 };
 
 test('migrations are numbered from 1 without gaps', () => {
@@ -24,12 +25,15 @@ test('migrations are numbered from 1 without gaps', () => {
   );
 });
 
-test('a shipped migration is never edited', () => {
-  const hashes = MIGRATIONS.map(({ number, sql }) => [
-    number,
-    createHash('sha256').update(sql, 'utf8').digest('hex'),
-  ]);
-  assert.deepEqual(Object.fromEntries(hashes), SHIPPED);
+for (const [number, expected] of Object.entries(SHIPPED)) {
+  test(`migration ${number} is never edited`, () => {
+    const sql = MIGRATIONS[Number(number) - 1]?.sql ?? assert.fail('there is no such migration');
+    assert.equal(createHash('sha256').update(sql, 'utf8').digest('hex'), expected);
+  });
+}
+
+test('every migration has its hash here', () => {
+  assert.equal(Object.keys(SHIPPED).length, MIGRATIONS.length);
 });
 
 test('user_version is the number of the last migration, and running them again changes nothing', (t) => {

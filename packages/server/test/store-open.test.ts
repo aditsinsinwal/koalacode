@@ -5,11 +5,12 @@ import {
   copyFileSync,
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   statSync,
   writeFileSync,
 } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { type TestContext, test } from 'node:test';
 
@@ -176,6 +177,20 @@ test('a file that is not a database is damaged', (t) => {
     writeFileSync(file, text);
     fails(file, 'storeDamaged');
   }
+});
+
+test('a file of one byte is not ours, and an empty one becomes a store', (t) => {
+  // SQLite takes a file of one byte for an empty one.
+  const file = join(tempFolder(t), 'notes.txt');
+  for (const text of ['x', '\n']) {
+    writeFileSync(file, text, { mode: 0o644 });
+    fails(file, 'storeDamaged');
+    assert.equal(readFileSync(file, 'utf8'), text);
+    assert.equal(statSync(file).mode & 0o777, 0o644);
+    assert.deepEqual(readdirSync(dirname(file)), ['notes.txt']);
+  }
+  writeFileSync(file, '');
+  opened(file).close();
 });
 
 /** Changes one table with its triggers out of the way, and puts them back. */

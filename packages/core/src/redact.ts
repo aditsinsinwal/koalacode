@@ -65,6 +65,8 @@ const MORE_TOKENS = [
   'hf_[A-Za-z0-9]{30,}',
   'xapp-[\\w-]{10,}',
   'SG\\.[\\w-]{16,}\\.[\\w-]{16,}',
+  'inv_[\\w-]{32,}',
+  'setup_[\\w-]{32,}',
 ];
 /** Also right after the `n` of an escaped line break. The older kinds run twice, before and after the names. */
 const LATER_TOKEN = new RegExp(
