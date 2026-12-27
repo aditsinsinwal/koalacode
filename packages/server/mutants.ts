@@ -1,5 +1,5 @@
 /**
- * KC-110. KC-111. KC-112. KC-113. KC-114. KC-119. KC-125. KC-126. Pure data. Reads only the literal changes below, one per fresh copy.
+ * KC-110. KC-111. KC-112. KC-113. KC-114. KC-119. KC-125. KC-126. KC-128. Pure data. Reads only the literal changes below, one per fresh copy.
  */
 import type { Mutant } from '../../scripts/kit/mutants.ts';
 
@@ -24,6 +24,18 @@ function change(
 }
 
 export const serverMutants = [
+  change(
+    'checks.one-transaction',
+    'checks and answer in one transaction',
+    'checks',
+    'const callFor = check as (tx: ReadTx) => Call<Endpoint>;',
+    `const inside = check as (tx: ReadTx) => Call<Endpoint>;
+    const isSplit = route !== undefined && 'write' in route && route.write.name === 'acceptHandoff';
+    const early = isSplit ? this.#store.read(inside) : null;
+    const callFor = (tx: ReadTx) => early ?? inside(tx);`,
+    'Check who accepts a handoff in a transaction of its own.',
+    'http-checks',
+  ),
   change(
     'events.update',
     'UPDATE or DELETE on events',
@@ -633,5 +645,68 @@ export const serverMutants = [
     'name',
     'Store the name of the room with the secret in it.',
     'http-settings',
+  ),
+  change(
+    'start.tls',
+    'HTTPS for other computers',
+    'server',
+    'if (!isLoopback(host) && !privateNetwork && tls === undefined) {',
+    'if (false) {',
+    'Listen for other computers with plain HTTP, and nobody said that it is private.',
+    'http-lifecycle',
+  ),
+  change(
+    'start.min-version',
+    'HTTPS for other computers',
+    'server',
+    "minVersion: 'TLSv1.2',",
+    "minVersion: 'TLSv1',\n      ciphers: 'DEFAULT@SECLEVEL=0',",
+    'Accept a version of TLS that is no longer safe.',
+    'start-listen',
+  ),
+  change(
+    'start.every-address',
+    'HTTPS for other computers',
+    'start',
+    ' || isEveryAddress(host)',
+    '',
+    'Take an address that stands for all networks.',
+    'start-options',
+  ),
+  change(
+    'start.here',
+    'HTTPS for other computers',
+    'server',
+    'return [here, { host, server: secure }];',
+    'return [{ host, server: secure }];',
+    'With HTTPS, stop listening on this computer.',
+    'start-listen',
+  ),
+  change(
+    'start.setup-code',
+    'setup code only in a terminal',
+    'start',
+    'const isShown = isTerminal || wanted.showSetupCode;',
+    'const isShown = true;',
+    'Print the setup code into a log file.',
+    'start-options',
+  ),
+  change(
+    'start.folder',
+    'files for this user only',
+    'start',
+    '{ recursive: true, mode: 0o700 }',
+    '{ recursive: true }',
+    'Let other users look into a new folder.',
+    'start-options',
+  ),
+  change(
+    'start.origin',
+    'Host and Origin',
+    'checks',
+    "'encrypted' in request.socket ?",
+    "headers['origin']?.startsWith('https:') ?",
+    'Take an Origin with the other scheme.',
+    'start-listen',
   ),
 ];

@@ -11,6 +11,7 @@
     "packages/*"
   ],
   "scripts": {
+    "server": "node --disable-warning=ExperimentalWarning packages/server/src/main.ts",
     "verify": "scripts/kc verify",
     "lint": "biome ci --error-on-warnings .",
     "format": "biome check --write .",
