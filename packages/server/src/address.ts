@@ -1,5 +1,5 @@
 /**
- * KC-111. Pure. Addresses and names: which are this machine, which belong together, which are expected.
+ * KC-111. KC-128. Pure. Addresses and names: which are this machine, which belong together, which are expected.
  *
  * Reads: only its arguments.
  */
@@ -41,12 +41,16 @@ export function expectedNames(host: string, allowed: readonly string[]): Readonl
   return new Set(names.filter((name) => name !== null));
 }
 
-/** Whether a request was sent to an expected name, and not by a web page from elsewhere. */
+/**
+ * Whether a request was sent to an expected name, and not by a web page from elsewhere. `scheme` is
+ * the one that the request came with.
+ */
 export function isExpected(
   names: ReadonlySet<string>,
   { host = '', origin }: { host?: string | undefined; origin?: string | undefined },
+  scheme: 'http' | 'https' = 'http',
 ): boolean {
   const name = /^(\[[\da-f:.]+\]|[\w.-]+)(?::\d+)?$/i.exec(host)?.[1];
   if (name === undefined || !names.has(name.toLowerCase())) return false;
-  return origin === undefined || origin.toLowerCase() === `http://${host.toLowerCase()}`;
+  return origin === undefined || origin.toLowerCase() === `${scheme}://${host.toLowerCase()}`;
 }

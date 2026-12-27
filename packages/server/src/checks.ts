@@ -1,5 +1,5 @@
 /**
- * KC-111. KC-112. KC-114. Every check on a request, in the order of D-111, and then its handler.
+ * KC-111. KC-112. KC-114. KC-128. Every check on a request, in the order of D-111, and then its handler.
  *
  * Reads and writes: the request, the store, and the counts of requests.
  */
@@ -66,7 +66,9 @@ export class Checks {
     const isHealth = endpoint === 'GET /v1/health';
     const context = isHealth ? null : parseHeaders(headers);
 
-    if (!isExpected(this.#names, headers)) refuseInput(null, 'not-allowed');
+    // Only a socket with TLS has this property.
+    const scheme = 'encrypted' in request.socket ? 'https' : 'http';
+    if (!isExpected(this.#names, headers, scheme)) refuseInput(null, 'not-allowed');
     if (context?.ok === false && context.code === 'versionMismatch') refuse(context);
     const body = await readJson(request);
     const isOpen = ENDPOINTS[endpoint].roles === null;
