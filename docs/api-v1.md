@@ -40,8 +40,9 @@ missing field.
 - **Whole numbers.** A fence, a number of minutes and a number of days start at 1. A cap or a duration
   may be 0. A cap of 0 allows none.
 - A list of roles names each role once. `field` is the repeated entry.
-- **Paths** have no empty, `.` or `..` part, no `\`, and no drive letter. In a glob, `**` is a whole
+- **Paths** have at most 64 parts, no empty, `.` or `..` part, no `\`, and no drive letter. In a glob, `**` is a whole
   part, as in `src/**`. Only `*` and `**` are special, so `app/[id]/page.tsx` is a plain path.
+  A glob that contains something like a secret is `bad-format`, because every member sees globs.
 - `commit` is 7 to 64 lowercase hex digits, and hashes are lowercase too. `worktree` is a folder name,
   never a path, `.` or `..`.
 - Codes and cursors are made of `A-Z a-z 0-9 _ - . ~`.
@@ -686,8 +687,12 @@ Claims paths. The default is 60 minutes, and the most is 480.
   fence.
 - Paths that differ only in case or in Unicode form count as the same path. `src/**` also covers `src`.
 - Two sessions of the same member conflict with each other too.
+- When a claim changes your other leases, each has an event of its own.
+- A claim that brings all your leases over their limit together is `invalidInput` for `globs`, `too-long`. Renewing is
+  never refused for this.
+- An unknown `taskId` is `notFound`.
 
-Errors: `leaseConflict`.
+Errors: `leaseConflict`, `notFound`.
 
 Request:
 
@@ -2276,9 +2281,11 @@ characters.
 | Decision or task text, and each part of a handoff | 4,000                                |
 | Nudge                                             | 500                                  |
 | One path or glob                                  | 1,024                                |
-| Folders in one path or glob, with the file name   | 64                                   |
+| Parts of one path or glob: folders and file name  | 64                                   |
 | Paths in one tool call                            | 200                                  |
 | Globs in one lease or task                        | 50                                   |
+| Globs of one claim together                       | 4,096                                |
+| Globs of all leases a member holds, together      | 16,384                               |
 | Events in one batch                               | 100                                  |
 | Items on one page                                 | 100                                  |
 | Lease                                             | 60 minutes unless asked, at most 480 |

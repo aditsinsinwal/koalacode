@@ -103,7 +103,12 @@ const saltedHash = text(Number.POSITIVE_INFINITY, (value) =>
 );
 const time = text(Number.POSITIVE_INFINITY, (value) => parseTime(value) !== null);
 const path = text(LIMITS.path, isPath, LIMITS.pathParts);
-const glob = text(LIMITS.path, isGlob, LIMITS.pathParts);
+/** Every member sees globs, and redacted ones would match other paths, so one with a secret is refused (D-113, 10). */
+const glob = text(
+  LIMITS.path,
+  (value) => isGlob(value) && redact(value) === value,
+  LIMITS.pathParts,
+);
 const model = line(LIMITS.model);
 const branch = line(LIMITS.branch);
 const worktree = text(LIMITS.worktree, isFolderName);
@@ -292,6 +297,10 @@ const reportedEvent = tagged<'kind', ReportedEvent>('kind', {
   'subagent.ended': reported('subagent.ended', object({ sessionId: id, subagentId: id })),
 });
 
+const claimGlobs = withRule(list(glob, LIMITS.leaseGlobs, 1), (globs) =>
+  isLonger(globs.join(''), LIMITS.claimGlobs) ? refuse('globs', 'too-long') : accept(globs),
+);
+
 type ApprovalRequest = RequestOf<'POST /v1/approvals'>;
 type RequestedSubject = Extract<ApprovalRequest, { subject: unknown }>['subject'];
 
@@ -343,7 +352,7 @@ const REQUESTS: {
 
   'GET /v1/leases': null,
   'POST /v1/leases': object<RequestOf<'POST /v1/leases'>>({
-    globs: list(glob, LIMITS.leaseGlobs, 1),
+    globs: claimGlobs,
     minutes: { optional: wholeNumber(1, LIMITS.leaseMinutes.max) },
     taskId: { optional: id },
   }),
