@@ -35,6 +35,7 @@ import type { Id, Unknown } from './ids.ts';
 import type { LeaseProof } from './leases.ts';
 import { HANDOFF_STATES, type HandoffRecipient, TASK_STATES } from './memory.ts';
 import { AGENT_CLIENTS, type EventClient, ROLES } from './principals.ts';
+import { redact } from './redact.ts';
 import { type Checked, entryIn, fieldIn, guarded, type Path, refuse } from './refusal.ts';
 import type { Result } from './result.ts';
 import {
@@ -171,7 +172,10 @@ function fieldsOf(value: unknown): Map<string, unknown> | null {
 
 function checkFields<T>(given: Map<string, unknown>, fields: Fields<T>, path: Path): Checked<T> {
   for (const name of given.keys()) {
-    if (!Object.hasOwn(fields, name)) return refuse(fieldIn(path, name), 'unknown-field');
+    if (Object.hasOwn(fields, name)) continue;
+    const field = fieldIn(path, name);
+    // A secret can be sent as a name by mistake, and a refusal must not repeat it.
+    return refuse(field !== null && redact(name) !== name ? null : field, 'unknown-field');
   }
   const result: Record<string, unknown> = {};
   for (const [name, field] of Object.entries(fields as AnyFields)) {

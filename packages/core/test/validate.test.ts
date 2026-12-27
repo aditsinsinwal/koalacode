@@ -4,6 +4,7 @@ import { test } from 'node:test';
 
 import {
   API_VERSION,
+  describeFailure,
   ENDPOINTS,
   type Endpoint,
   HEADERS,
@@ -17,7 +18,16 @@ import {
   type ReportableKind,
 } from '../src/index.ts';
 import { EXAMPLES } from './api-examples.ts';
-import { deepFreeze, isTree, nodes, refused, withField, withoutField } from './helpers.ts';
+import {
+  deepFreeze,
+  isTree,
+  nodes,
+  refused,
+  roomToken,
+  SECRETS,
+  withField,
+  withoutField,
+} from './helpers.ts';
 
 const endpoints = Object.keys(ENDPOINTS) as Endpoint[];
 const withBody = endpoints.filter((endpoint) => EXAMPLES[endpoint].request !== null);
@@ -756,4 +766,92 @@ test('headers: authorization is never read', () => {
     get: () => assert.fail('authorization was read'),
   });
   assert.deepEqual(parseHeaders(headers), { ok: true, value: NOBODY });
+});
+
+// KC-108: a secret sent as a field name, and input that throws when it is read.
+
+test('an unknown field whose name is a secret is refused without naming it', () => {
+  const names = Object.values(SECRETS).filter((secret) => /^[\w-]{1,64}$/.test(secret));
+  assert.ok(names.length > 10);
+  names.push(`x-${roomToken()}`);
+  const handoff = EXAMPLES['POST /v1/handoffs'].request;
+  for (const name of names) {
+    const results = [
+      parseRequest('POST /v1/join', { inviteCode: 'a', [name]: 1 }),
+      parseRequest('POST /v1/join', { [name]: 1 }),
+      parseRequest('POST /v1/handoffs', withField(handoff, `to.${name}`, 1)),
+      parseRequest('POST /v1/events', { events: [{ kind: 'turn.ended', [name]: 1 }] }),
+      parseRequest('POST /v1/members/{id}/revoke', { [name]: 1 }),
+      parseQuery('GET /v1/tasks', [[name, '1']]),
+      parseQuery('GET /v1/status', [[name, '1']]),
+    ];
+    for (const result of results) {
+      assert.deepEqual(result, refused(null, 'unknown-field'), name);
+      assert.ok(!result.ok);
+      assert.deepEqual(describeFailure(result), {
+        message: 'The request has a field the room server does not know.',
+        next: 'Check the spelling, or run `koala doctor` to compare versions.',
+      });
+    }
+  }
+});
+
+test('an unknown field that only sounds like a secret is still named', () => {
+  for (const name of ['password', 'token', 'api-key', 'secret_1', '--password', 'cookie', 'hf_a']) {
+    const body = { inviteCode: 'a', [name]: 1 };
+    assert.deepEqual(parseRequest('POST /v1/join', body), refused(name, 'unknown-field'));
+    assert.deepEqual(parseQuery('GET /v1/tasks', [[name, '1']]), refused(name, 'unknown-field'));
+  }
+});
+
+test('input that throws when it is read is refused, not thrown', () => {
+  const fail = (): never => {
+    throw new Error(CANARY);
+  };
+  const getter = (name: string) =>
+    Object.defineProperty({}, name, { enumerable: true, get: fail }) as Record<string, never>;
+  const revoked = (target: object): unknown => {
+    const { proxy, revoke } = Proxy.revocable(target, {});
+    revoke();
+    return proxy;
+  };
+  const traps: [string, unknown][] = [
+    ['ownKeys', new Proxy({}, { ownKeys: fail })],
+    ['descriptor', new Proxy({ a: 1 }, { getOwnPropertyDescriptor: fail })],
+    ['get', new Proxy({ a: 1 }, { get: fail })],
+    ['revoked object', revoked({})],
+    ['revoked list', revoked([])],
+  ];
+  const list = new Proxy(['a'], { get: fail });
+  const handoff = EXAMPLES['POST /v1/handoffs'].request;
+  const rows: [string, () => ReturnType<typeof parseRequest | typeof parseQuery>][] = [
+    ...traps.flatMap(([label, body]): typeof rows => [
+      [`${label}, at the top`, () => parseRequest('PUT /v1/goal', body)],
+      [`${label}, nested`, () => parseRequest('POST /v1/handoffs', { ...handoff, to: body })],
+      [`${label}, in a list`, () => parseRequest('POST /v1/events', { events: [body] })],
+    ]),
+    ['getter, at the top', () => parseRequest('PUT /v1/goal', getter('text'))],
+    ['getter, nested', () => parseRequest('POST /v1/handoffs', { ...handoff, to: getter('a') })],
+    ['list, nested', () => parseRequest('POST /v1/leases', { globs: list })],
+    ['query', () => parseQuery('GET /v1/tasks', { [Symbol.iterator]: fail })],
+    ['query entry', () => parseQuery('GET /v1/tasks', [new Proxy(['a', 'b'], { get: fail })])],
+  ];
+  for (const [label, parse] of rows) {
+    let result: ReturnType<typeof parse> | undefined;
+    assert.doesNotThrow(() => {
+      result = parse();
+    }, label);
+    assert.ok(result !== undefined && !result.ok, label);
+    assert.equal(result.code, 'invalidInput', label);
+    assert.ok(!JSON.stringify(result).includes(CANARY), label);
+  }
+  for (const headers of [getter('koala-version'), new Proxy({}, { get: fail })]) {
+    const result = parseHeaders(headers);
+    assert.ok(!result.ok);
+    assert.equal(result.code, 'invalidInput');
+  }
+  const late = Object.defineProperty({ ...person }, 'koala-model', { get: fail });
+  const result = parseHeaders(late);
+  assert.ok(!result.ok);
+  assert.equal(result.code, 'invalidInput');
 });

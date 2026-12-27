@@ -1,5 +1,6 @@
 /**
- * KC-101. The hash chain over the event log. Changing, removing or moving an event breaks it.
+ * KC-101. The hash chain over the event log. Changing or moving an event breaks it, and so does
+ * removing one, except at the end: compare `lastHash` with a trusted copy to notice that (D-103).
  *
  * Purity: pure. SHA-256 comes from `node:crypto`, which gives the same answer every time (D-103).
  * Reads: only its arguments.
@@ -42,7 +43,10 @@ export function sealEvent<K extends EventKind>(
   event: UnsealedEvent<K>,
   prevHash: string | null,
 ): Checked<RoomEvent<K>> {
-  if (prevHash !== null && !/^sha256:[0-9a-f]{64}$/.test(prevHash)) {
+  if (
+    prevHash !== null &&
+    (typeof prevHash !== 'string' || !/^sha256:[0-9a-f]{64}$/.test(prevHash))
+  ) {
     return refuse('prev_hash', 'bad-format');
   }
   const redacted = redactValue<object>(event) as Partial<RoomEvent> | null | undefined;
@@ -56,27 +60,37 @@ export function sealEvent<K extends EventKind>(
   return { ok: true, value: { ...linked, hash: hash.value } as RoomEvent<K> };
 }
 
-/** `startHash` is `null` for a whole log, or the `cutHash` of the last checkpoint after a prune. */
+/**
+ * `startHash` is `null` for a whole log, or the `cutHash` of the last checkpoint after a prune.
+ * Something that is not a list, or can't be read, is a broken chain.
+ */
 export function verifyChain(
   events: readonly RoomEvent[],
   startHash: string | null,
 ): { ok: true; value: ChainSummary } | ChainBroken {
   let lastHash = startHash;
-  for (const [index, event] of events.entries()) {
-    const { hash, ...content } = copyOf(event);
-    const broken = (problem: ChainBroken['problem']): ChainBroken => ({
-      ok: false,
-      code: 'chainBroken',
-      index,
-      eventId: typeof content.event_id === 'string' ? content.event_id : null,
-      problem,
-    });
-    if (content.prev_hash !== lastHash) return broken('prev-hash');
-    const expected = hashOf(content);
-    if (!expected.ok || hash !== expected.value) return broken('hash');
-    lastHash = expected.value;
+  let index = 0;
+  const broken = (problem: ChainBroken['problem'], id?: unknown): ChainBroken => ({
+    ok: false,
+    code: 'chainBroken',
+    index,
+    eventId: typeof id === 'string' ? id : null,
+    problem,
+  });
+  try {
+    if (!Array.isArray(events)) return broken('hash');
+    for (const { length } = events; index < length; index += 1) {
+      const { hash, ...content } = copyOf(events[index]);
+      if (content.prev_hash !== lastHash) return broken('prev-hash', content.event_id);
+      const expected = hashOf(content);
+      if (!expected.ok || hash !== expected.value) return broken('hash', content.event_id);
+      lastHash = expected.value;
+    }
+  } catch {
+    // A proxy threw.
+    return broken('hash');
   }
-  return { ok: true, value: { events: events.length, lastHash } };
+  return { ok: true, value: { events: index, lastHash } };
 }
 
 /** The log may come from a file, so an entry can be anything. An unreadable one has no fields. */

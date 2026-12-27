@@ -9,8 +9,10 @@ import {
   type FailMode,
   type Failure,
   type InputProblem,
+  parseQuery,
+  parseRequest,
 } from '../src/index.ts';
-import { ERROR_EXAMPLES } from './api-examples.ts';
+import { ERROR_EXAMPLES, EXAMPLES } from './api-examples.ts';
 
 const failure = <C extends ErrorCode>(code: C, params: ErrorParams[C]): Failure =>
   ({ code, params }) as Failure;
@@ -275,4 +277,181 @@ test('your own request, a pending approval and a closed room each say what to do
     'Nothing can run until the room is back. Run `koala doctor` to find the problem.',
   );
   assert.equal(next(null), 'Run `koala doctor` to find the problem.');
+});
+
+// KC-108: what is wanted, when a value has the wrong format.
+
+const PATH_HINT =
+  'Write it from the top of the repository, with `/` between the parts and no `.` or `..`.';
+const NAME_HINT = 'Use lower-case letters, digits and `-`.';
+const COMMIT_HINT = "Use the commit's hash, 7 to 64 characters of 0-9 and a-f.";
+const BRANCH_HINT = 'Give the branch name on one line.';
+const WORKTREE_HINT = "Give the folder's name, not its path.";
+const TIME_HINT = 'Use a UTC time such as 2027-03-04T10:00:00.000Z.';
+const COPY_HINT = 'Copy it again, all of it.';
+const NO_HINT = 'Correct it and try again.';
+
+test('a value in the wrong format gets a hint that says what is wanted', () => {
+  const rows: [string, string][] = [
+    ['globs', PATH_HINT],
+    ['globs[0]', PATH_HINT],
+    ['changes.globs[3]', PATH_HINT],
+    ['paths[12]', PATH_HINT],
+    ['events[0].data.paths[1]', PATH_HINT],
+    ['protectedPaths[0]', PATH_HINT],
+    ['name', NAME_HINT],
+    ['ownerName', NAME_HINT],
+    ['setupCode', COPY_HINT],
+    ['inviteCode', COPY_HINT],
+    ['commit', COMMIT_HINT],
+    ['branch', BRANCH_HINT],
+    ['worktree', WORKTREE_HINT],
+    ['events[0].data.occurredAt', TIME_HINT],
+    ['expiresAt', TIME_HINT],
+    ['cursor', COPY_HINT],
+    ['since', COPY_HINT],
+  ];
+  for (const [field, next] of rows) {
+    assert.deepEqual(
+      describeFailure(failure('invalidInput', { field, problem: 'bad-format' })),
+      { message: `\`${field}\` is not in the expected format.`, next },
+      field,
+    );
+  }
+});
+
+test('any other field in the wrong format keeps the general hint', () => {
+  const fields = ['title', 'text', 'taskId', 'after', 'limit', 'leaseIds[0]', 'Koala-Session'];
+  // Only the last name counts, and it has to be the whole name.
+  fields.push('globs.title', 'commit.text', 'globs[0].id', 'myglobs', 'roomName', 'Commit');
+  fields.push('format', 'createdat', 'At.text', 'occurredAt.text');
+  // Names that every object has are not in the table.
+  fields.push('__proto__', 'constructor', 'toString', 'hasOwnProperty', 'data.__proto__');
+  fields.push('__proto__[0]', '.', '[0]', 'globs.', ' ');
+  for (const field of fields) {
+    const { next } = describeFailure(failure('invalidInput', { field, problem: 'bad-format' }));
+    assert.equal(next, NO_HINT, field);
+  }
+  for (const field of [null, undefined, '', 5, {}, ['globs']]) {
+    assert.deepEqual(describeAny('invalidInput', { field, problem: 'bad-format' }), {
+      message: 'A value is not in the expected format.',
+      next: NO_HINT,
+    });
+  }
+});
+
+test('only a wrong format gets a format hint', () => {
+  const rows: [InputProblem, string][] = [
+    ['missing', 'Add it and try again.'],
+    ['wrong-type', NO_HINT],
+    ['not-allowed', 'Choose one of the allowed values and try again.'],
+    ['too-long', 'Shorten it and try again.'],
+    ['too-many', 'Send fewer at a time.'],
+  ];
+  for (const [problem, next] of rows) {
+    for (const field of ['globs', 'name', 'commit', 'branch', 'worktree', 'occurredAt', 'since']) {
+      assert.equal(describeFailure(failure('invalidInput', { field, problem })).next, next);
+    }
+  }
+});
+
+test('a refusal from the checks leads to the hint for its field', () => {
+  const nextFor = (result: ReturnType<typeof parseRequest | typeof parseQuery>) => {
+    assert.ok(!result.ok);
+    assert.equal(result.params.problem, 'bad-format');
+    return describeFailure(result).next;
+  };
+  const session = EXAMPLES['POST /v1/sessions'].request;
+  const handoff = EXAMPLES['POST /v1/handoffs'].request;
+  const rows: [ReturnType<typeof parseRequest | typeof parseQuery>, string][] = [
+    [parseRequest('POST /v1/leases', { globs: ['src/**', './docs'] }), PATH_HINT],
+    [parseRequest('PATCH /v1/settings', { protectedPaths: ['/etc'] }), PATH_HINT],
+    [parseRequest('POST /v1/members', { name: 'Sam', role: 'operator' }), NAME_HINT],
+    [parseRequest('POST /v1/handoffs', { ...handoff, commit: 'HEAD' }), COMMIT_HINT],
+    [parseRequest('POST /v1/sessions', { ...session, branch: 'a\nb' }), BRANCH_HINT],
+    [parseRequest('POST /v1/sessions', { ...session, worktree: 'a/b' }), WORKTREE_HINT],
+    [parseQuery('GET /v1/tasks', [['cursor', 'a b']]), COPY_HINT],
+    [parseQuery('GET /v1/brief', [['since', 'a b']]), COPY_HINT],
+    [parseQuery('GET /v1/tasks', [['limit', 'five']]), NO_HINT],
+    [parseQuery('GET /v1/events', [['after', 'a.b']]), NO_HINT],
+  ];
+  for (const [result, next] of rows) assert.equal(nextFor(result), next, JSON.stringify(result));
+});
+
+// KC-108: whatever it is given, it answers.
+
+const UNKNOWN_FAILURE = {
+  message: 'The room server refused this for a reason your koalacode does not know.',
+  next: 'Run `koala doctor` to compare versions.',
+};
+const fail = (): never => {
+  throw new Error('unreadable');
+};
+
+test('something that is not a failure gets the unknown message', () => {
+  const revoked = Proxy.revocable({}, {});
+  revoked.revoke();
+  const throwing = {
+    get code() {
+      return fail();
+    },
+    params: {},
+  };
+  const rows: [string, unknown][] = [
+    ['null', null],
+    ['undefined', undefined],
+    ['a string', 'leaseConflict'],
+    ['an empty string', ''],
+    ['a number', 5],
+    ['a getter that throws', throwing],
+    ['a proxy that throws', new Proxy({}, { get: fail })],
+    ['a revoked proxy', revoked.proxy],
+  ];
+  for (const [label, value] of rows) {
+    assert.deepEqual(describeFailure(value as Failure), UNKNOWN_FAILURE, label);
+  }
+});
+
+test('parameters behind a getter that throws still give a sentence', () => {
+  const value = {
+    code: 'leaseConflict',
+    get params() {
+      return fail();
+    },
+  };
+  assertReadable(describeFailure(value as unknown as Failure), 'params');
+});
+
+const TIMED = (['leaseConflict', 'approvalPending', 'capReached'] as const).map((code) =>
+  failure(code, ERROR_EXAMPLES[code]),
+);
+
+test('options that are null or of the wrong type count as none', () => {
+  for (const item of TIMED) {
+    const plain = describeFailure(item);
+    assert.match(plain.message + plain.next, /\d\d:\d\d UTC on \d{4}-/);
+    for (const options of [null, undefined, 5, 'text', true, [], {}]) {
+      assert.deepEqual(describeFailure(item, options as never), plain, `${item.code} ${options}`);
+    }
+  }
+});
+
+test('a formatter that throws or gives no text falls back to UTC', () => {
+  const formatters: [string, unknown][] = [
+    ['throws', fail],
+    ['undefined', () => undefined],
+    ['null', () => null],
+    ['a number', () => 5],
+    ['an object', () => ({})],
+    ['a promise', async () => '14:30'],
+    ['text that cannot be made', () => ({ toString: fail })],
+    ['not a function', 'HH:mm'],
+    ['null instead of a function', null],
+  ];
+  for (const item of TIMED) {
+    for (const [label, formatTime] of formatters) {
+      const described = describeFailure(item, { formatTime } as never);
+      assert.deepEqual(described, describeFailure(item), `${item.code}: ${label}`);
+    }
+  }
 });
