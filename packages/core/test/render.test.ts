@@ -280,7 +280,7 @@ const FETCH: Record<Exclude<BriefSectionId, 'goal'>, string> = {
   'other-leases': 'Call `room_status`.',
   'open-tasks': 'Call `list_tasks`.',
   handoffs: 'Call `read_handoffs`.',
-  decisions: 'See them in the dashboard.',
+  decisions: 'Call `list_decisions`.',
   activity: 'Call `list_events`.',
 };
 
@@ -1392,7 +1392,7 @@ Handoffs:
   (1 left out. Call \`read_handoffs\`.)
 
 Decisions:
-  (1 left out. See them in the dashboard.)
+  (1 left out. Call \`list_decisions\`.)
 
 Recent activity:
   (1 left out. Call \`list_events\`.)
@@ -1442,7 +1442,7 @@ test('only the newest 5 handoffs and 10 decisions are shown, and the rest are co
     '- new',
     ...[11, 10, 9, 8, 7, 6, 5, 4, 3].map((index) => `- i_${index}`),
   ]);
-  assert.match(textOf(more, 'decisions'), /\n {2}\(3 left out\. See them in the dashboard\.\)$/);
+  assert.match(textOf(more, 'decisions'), /\n {2}\(3 left out\. Call `list_decisions`\.\)$/);
   assertWellFormed(more);
 });
 

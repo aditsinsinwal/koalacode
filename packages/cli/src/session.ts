@@ -11,11 +11,18 @@ export type Session =
 
 /**
  * An agent whose session id cannot be used is a failure, never a person (api-v1, "Agents and the
- * `koala` command"). Only Claude Code is detected: its variables are in the platform notes.
+ * `koala` command").
+ *
+ * A Codex shell is always refused. The Codex variables come from an unverified lead
+ * (docs/platform/codex.md), and no documented one gives the hook's session id, so neither is ever
+ * sent as `Koala-Session`. Their absence does not show that a person is typing.
  */
 export function detectSession(
   env: NodeJS.ProcessEnv,
 ): { ok: true; value: Session } | { ok: false; code: 'sessionUnusable' } {
+  if (env['CODEX_THREAD_ID'] !== undefined || env['CODEX_SESSION_ID'] !== undefined) {
+    return { ok: false, code: 'sessionUnusable' };
+  }
   const sessionId = env['CLAUDE_CODE_SESSION_ID'];
   if (sessionId === undefined && env['CLAUDECODE'] !== '1') {
     return { ok: true, value: { kind: 'person' } };
