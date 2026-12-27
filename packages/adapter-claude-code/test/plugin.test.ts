@@ -8,6 +8,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import {
+  existsSync,
   mkdirSync,
   readdirSync,
   readFileSync,
@@ -197,6 +198,9 @@ test('without a data folder, or with an unfinished payload, only a read goes ahe
   const touch = { ...call(outside), tool_input: { command: `touch ${file}` } };
   assert.equal((await hook('PreToolUse', edit, started)).code, 2);
   assert.equal((await hook('PreToolUse', touch, started)).code, 2);
+  // In a session that also started outside, the file's own path finds the room.
+  const away = { ...box.env, CLAUDE_PROJECT_DIR: outside };
+  assert.equal((await hook('PreToolUse', edit, away)).code, 2);
   assert.equal(stub.seen.length, before);
 });
 
@@ -335,21 +339,29 @@ test('a slow keychain cannot outlast the hook', {
   assert.match(reason(ran), /reach/i);
 });
 
-/** Puts a `git` in front of the real one that waits `ms` before running it. */
-function slowGit(bin: string, ms: number): void {
+/**
+ * Puts a `git` in front of the real one that waits `ms` before running it. Each start is logged
+ * with the folder it runs in, in the file this returns.
+ */
+function slowGit(bin: string, ms: number): string {
   const git = join(bin, 'git');
   const real = readlinkSync(git);
+  const log = join(bin, '..', 'git-starts.log');
   // The link only: writing through it would change the real git.
   rmSync(git);
   const run = `require('node:child_process').spawnSync(${JSON.stringify(real)}, process.argv.slice(2), { stdio: 'inherit' })`;
+  const note = `require('node:fs').appendFileSync(${JSON.stringify(log)}, process.cwd() + '\\n')`;
   writeFileSync(
     git,
-    `#!${process.execPath}\nsetTimeout(() => process.exit(${run}.status ?? 1), ${ms});\n`,
-    {
-      mode: 0o755,
-    },
+    `#!${process.execPath}\n${note};\nsetTimeout(() => process.exit(${run}.status ?? 1), ${ms});\n`,
+    { mode: 0o755 },
   );
+  return log;
 }
+
+/** The folders the slow `git` was started in, in order. */
+const gitStarts = (log: string): string[] =>
+  existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n') : [];
 
 /** A repository joined to the stub room, in its own sandbox. */
 function joinedSandbox(name: string) {
@@ -395,7 +407,38 @@ test('several slow lookups share one time budget', {
     slow.git(['init', '-q'], folder);
   }
   // Each git run fits in 2 seconds, so a limit per run would let three of them take over 4.5.
-  slowGit(slow.bin, 1_300);
+  const log = slowGit(slow.bin, 1_300);
+  const env = {
+    ...slow.env,
+    CLAUDE_PLUGIN_DATA: join(slow.root, 'data'),
+    CLAUDE_PROJECT_DIR: slow.repo,
+  };
+  const payload = {
+    ...call(second, 'Edit'),
+    tool_input: { file_path: join(first, 'a.ts'), old_string: 'a', new_string: 'b' },
+  };
+  const startedAt = performance.now();
+  const ran = await hook('PreToolUse', payload, env);
+  const took = performance.now() - startedAt;
+  // The budget ran out in the second folder, so the third was never looked up.
+  assert.ok(gitStarts(log).length > 0);
+  assert.ok(!gitStarts(log).includes(slow.repo), `git ran in ${gitStarts(log).join(', ')}`);
+  assert.ok(took < 4_500, `took ${Math.round(took)} ms`);
+  // The budget ran out inside a repository, so the lookup failed and the room's fail mode decides.
+  assert.equal(ran.code, 0);
+  assert.match(reason(ran), /reach/i);
+});
+
+test('a lookup after the budget is spent is still limited', {
+  skip: !['darwin', 'linux'].includes(process.platform),
+}, async () => {
+  const slow = joinedSandbox('Spent budget');
+  // The file and the working folder are in two plain folders, so the search goes on past the first.
+  const first = join(slow.root, 'plain-first');
+  const second = join(slow.root, 'plain-second');
+  for (const folder of [first, second]) mkdirSync(folder);
+  // The first run uses up the 2 seconds. Each later run must be stopped at once, not given 8 s.
+  slowGit(slow.bin, 8_000);
   const env = {
     ...slow.env,
     CLAUDE_PLUGIN_DATA: join(slow.root, 'data'),
@@ -409,9 +452,8 @@ test('several slow lookups share one time budget', {
   const ran = await hook('PreToolUse', payload, env);
   const took = performance.now() - startedAt;
   assert.ok(took < 4_500, `took ${Math.round(took)} ms`);
-  // The budget ran out inside a repository, so the lookup failed and the room's fail mode decides.
   assert.equal(ran.code, 0);
-  assert.match(reason(ran), /reach/i);
+  assert.match(reason(ran), /cannot be reached/);
 });
 
 test('an unreachable server follows the room fail mode', async () => {
