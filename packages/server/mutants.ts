@@ -25,6 +25,18 @@ function change(
 
 export const serverMutants = [
   change(
+    'checks.one-transaction',
+    'checks and answer in one transaction',
+    'checks',
+    'const callFor = check as (tx: ReadTx) => Call<Endpoint>;',
+    `const inside = check as (tx: ReadTx) => Call<Endpoint>;
+    const isSplit = route !== undefined && 'write' in route && route.write.name === 'acceptHandoff';
+    const early = isSplit ? this.#store.read(inside) : null;
+    const callFor = (tx: ReadTx) => early ?? inside(tx);`,
+    'Check who accepts a handoff in a transaction of its own.',
+    'http-checks',
+  ),
+  change(
     'events.update',
     'UPDATE or DELETE on events',
     'store/migrations',
