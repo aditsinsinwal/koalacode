@@ -15,8 +15,8 @@ asked which nudges a delta shows, and what marks them read.
    them read, so a session that ends at once loses none.
 2. **Over the budget, the activity digest goes first**, then the oldest item of any section, one at a time.
    The goal, your role and your own leases always stay, even when they alone are over the budget.
-3. **A section says how many items it left out and where to see them.** Agents have no tool that lists
-   decisions, so for those it names the dashboard.
+3. **A section says how many items it left out and which tool shows them.** Nudges need none, because they
+   come with the next prompts.
 4. **Every line of room data starts with ` |`.** A member can't write a line that ends the block or looks
    like koalacode's own text. Control, bidirectional, zero-width and other invisible characters are removed, and
    each item has a length limit.
