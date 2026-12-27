@@ -243,7 +243,7 @@ const unnamed = (destructive: DestructiveOperation | null): Classification => ({
   destructive,
 });
 
-function located(
+export function located(
   action: ToolAction,
   placed: readonly (RepoPath | null)[],
   destructive: DestructiveOperation | null,
