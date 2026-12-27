@@ -49,7 +49,8 @@ To add an endpoint of the contract:
    out ([D-112](../../docs/decisions/D-112-decide-and-events.md)).
 
 `record` in `src/record.ts` writes an event for the one who is acting, on the channel of their session.
-A handler that reads the log uses `isVisible` or `findVisible` from the same file.
+A handler that reads the log uses `isVisible` or `findVisible` from the same file. `src/rules.ts` has what
+decisions, leases and approvals share ([D-113](../../docs/decisions/D-113-leases-and-approvals.md)).
 
 **Owned by the Room lane.** The other lane does not edit files here. To ask for a change, open an
 issue labelled `lane:room`.

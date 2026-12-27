@@ -1,4 +1,4 @@
-/** KC-112. Migration 3: channels, approvals, counted calls and reported events. */
+/** KC-112. KC-113. Migration 3: channels, approvals, counted calls and reported events. Migration 4: the newest call. */
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -215,4 +215,40 @@ test('an unknown session is private, and an approval is always for a person', (t
     const one = approval('p_1', ANA, deletion(), { onBehalfOf });
     refuses(room, (tx) => tx.addApproval(one), 'invariant');
   }
+});
+
+test('a store of version 3 finds the newest decision of each call', (t) => {
+  const file = join(tempFolder(t), 'old.db');
+  const old = connect(file);
+  for (const { sql } of MIGRATIONS.slice(0, 3)) old.exec(sql);
+  old.exec('pragma user_version = 3');
+  for (const { id, name, role, state, joinedAt: joined_at } of [SAM, ANA]) {
+    insert(old, 'members', { id, name, role, state, joined_at });
+  }
+  let last: string | null = null;
+  const decided = (event_id: string, person: string, callId: string, kind = 'tool.decided') => {
+    const by = { actor_id: `human:${person}`, on_behalf_of: `human:${person}` };
+    const sealed = seal(
+      { event_id, ...by, kind, data: { callId } } as Parameters<typeof seal>[0],
+      last,
+    );
+    last = sealed.hash;
+    insertEvent(old, sealed);
+  };
+  decided('e_1', 'm_ana', 'c_1');
+  decided('e_2', 'm_ana', 'c_1');
+  decided('e_3', 'm_sam', 'c_1');
+  decided('e_4', 'm_ana', 'c_1', 'tool.completed');
+  old.close();
+
+  const store = opened(file);
+  t.after(() => store.close());
+  const newest = store.read((tx) =>
+    [
+      tx.decidedCall('m_ana', 'c_1'),
+      tx.decidedCall('m_sam', 'c_1'),
+      tx.decidedCall('m_sam', 'c_2'),
+    ].map((found) => found?.event_id),
+  );
+  assert.deepEqual(newest, ['e_2', 'e_3', undefined]);
 });

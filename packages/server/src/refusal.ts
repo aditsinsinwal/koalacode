@@ -27,6 +27,8 @@ export function refuse({ code, params }: Failure): never {
 export const refuseInput = (field: string | null, problem: InputProblem): never =>
   refuse({ code: 'invalidInput', params: { field, problem } });
 
+export const refuseItem = (): never => refuse({ code: 'notFound', params: { what: 'item' } });
+
 export const refuseToken = (reason: ErrorParams['tokenInvalid']['reason']): never =>
   refuse({ code: 'tokenInvalid', params: { reason } });
 
