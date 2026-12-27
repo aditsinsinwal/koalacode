@@ -1,5 +1,5 @@
 /**
- * KC-001, KC-004. The policy checks read a real repository, links included, and the check runner
+ * KC-001, KC-004, KC-115. The policy checks read a real repository, links included, and the check runner
  * reports what really happened. I/O in a temporary directory, no network.
  */
 import assert from 'node:assert/strict';
@@ -121,10 +121,46 @@ test('a check nothing supplies is not_run, and one a package supplies really run
   assert.match(scenarios.output, row('scenario', 'failed'));
 });
 
-test('an absent mutant catalogue fails and latency remains pending', (t) => {
+test('an absent mutant catalogue and a bench without a server fail', (t) => {
   const result = sampleRepo(t, {}).kc('verify', '--only', 'mutants', '--only', 'latency');
   assert.match(result.output, row('mutants', 'failed'));
-  assert.match(result.output, row('latency', 'not_run'));
+  assert.match(result.output, row('latency', 'failed'));
+});
+
+test('the bench decides its exit code, and the check latency follows it', (t) => {
+  const { root, kc } = sampleRepo(t, {});
+  const times = { name: 'sample', errors: 0, wanted: 1, targetMs: 150 };
+  // Takes the place of the measuring. What is made of the rows is real.
+  const stub = (body: string) =>
+    writeFileSync(
+      join(root, 'scripts/kit/bench.ts'),
+      `import { judge } from './bench-report.ts';\nexport const bench = async () => { ${body} };\n`,
+    );
+  const rows = (samples: number[]) => `return [judge(${JSON.stringify({ ...times, samples })})]`;
+  for (const [body, status, shown] of [
+    [rows([149]), 0, /loopback/],
+    [rows([150]), 1, /loopback/],
+    [rows([]), 1, /unknown/],
+    ["throw new Error('no server')", 1, /no server/],
+  ] as const) {
+    stub(body);
+    const bench = kc('bench');
+    assert.equal(bench.status, status, bench.output);
+    assert.match(bench.output, shown);
+  }
+  for (const [ms, status, result] of [
+    [149, 0, 'passed'],
+    [150, 1, 'failed'],
+  ] as const) {
+    stub(rows([ms]));
+    const check = kc('verify', '--only', 'latency');
+    assert.equal(check.status, status, check.output);
+    assert.match(check.output, row('latency', result));
+  }
+});
+
+test('latency is the last check, so nothing else of verify runs beside it', () => {
+  assert.equal(CHECKS.at(-1)?.id, 'latency');
 });
 
 test('no record is written from a tree with uncommitted changes', (t) => {
@@ -136,7 +172,6 @@ test('no record is written from a tree with uncommitted changes', (t) => {
 });
 
 test('CI runs every check that can run', () => {
-  const pending = ['latency'];
   const workflow = readFileSync(join(source, '.github/workflows/ci.yml'), 'utf8');
   const matrix = /^ +check:\s*\[([^\]]+)\]/m.exec(workflow)?.[1] ?? '';
   assert.deepEqual(
@@ -144,6 +179,6 @@ test('CI runs every check that can run', () => {
       .split(',')
       .map((id) => id.trim())
       .filter(Boolean),
-    CHECKS.map((c) => c.id).filter((id) => !pending.includes(id)),
+    CHECKS.map((c) => c.id),
   );
 });

@@ -11,13 +11,14 @@ measures from the start of the hook's command to its exit. The size of the room 
 
 1. **`scripts/kc bench` runs the real hook commands** of both adapters against a real server on 127.0.0.1, one at a time, each
    with a temporary home folder and a token in a file. Claude Code and Codex are never started.
-2. **Two rooms.** A small one has 2 people and a short log. A full one has 10 members, 200 leases, 500 approvals, 20,000 events,
+2. **Two rooms.** A small one has 2 people and 200 events. A full one has 10 members, 200 leases, 500 approvals, 20,000 events,
    200 decisions, 200 tasks and 50 handoffs. The targets count for both.
 3. **40 runs for each hook, client and room**, after 5 that don't count. Percentiles use the nearest rank.
 4. **Every answer is checked.** A run that crashed, or whose answer is wrong or missing, is an error and not a sample, and one error
-   fails the bench. With too few samples the value is `unknown`, which fails too.
+   fails the bench. This is stricter than KM-07: a hook that gave up on the room after 800 ms is an error too, because its answer is
+   the same as for an allowed call. A run that doesn't count is not checked. With too few samples the value is `unknown`, which fails too.
 5. **The server's own time is shown next to it**, for a decision, a claim, the start of a session, the brief and the status, and for
-   the dearest claim that the limits allow (D-113). These have no target.
+   the dearest claim: 50 globs, against another member who holds as many as the limits allow (D-113). These have no target.
 6. **It is the check `latency`**, the last one of `scripts/kc verify`, so nothing else of it runs at the same time.
 7. **Every figure is labelled "loopback".** A figure for a LAN needs two computers and stays `unknown`.
 
