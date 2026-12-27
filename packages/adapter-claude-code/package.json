@@ -1,0 +1,22 @@
+{
+  "name": "@koalacode/adapter-claude-code",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The hook handlers that connect Claude Code to a koalacode room.",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test:fixtures": "node --import ../../scripts/test-setup/no-network.mjs --test \"test/**/*.test.ts\""
+  },
+  "dependencies": {
+    "@koalacode/core": "0.0.0",
+    "@koalacode/mcp": "0.0.0",
+    "koalacode": "0.0.0"
+  }
+}
