@@ -24,6 +24,7 @@ const READ = [
   'read_handoffs',
   'list_events',
   'list_tasks',
+  'list_decisions',
 ];
 const FREE_TEXT = ['post_handoff', 'send_nudge', 'create_task', 'record_decision', 'set_goal'];
 const WRITE = ['claim_paths', 'release_paths', 'request_approval', 'assign_task', ...FREE_TEXT];
@@ -47,6 +48,7 @@ const VALID: Record<string, Record<string, unknown>> = {
   send_nudge: { toMemberId: 'm_sam', text: 'hello' },
   list_events: { after: 'e_11', limit: 1 },
   list_tasks: { state: 'open' },
+  list_decisions: {},
   create_task: { title: 't' },
   assign_task: { taskId: 't_1', assigneeId: 'm_sam', expectedAssigneeId: null },
   record_decision: { title: 't', text: 'x' },
@@ -160,7 +162,7 @@ describe('protocol', () => {
 });
 
 describe('tools', () => {
-  test('are exactly the brief list, and member-text tools need the person', async () => {
+  test('offer the expected tools, and member-text tools need the person', async () => {
     const tools = await start().tools();
     assert.deepEqual(tools.map((t) => t.name).sort(), [...READ, ...WRITE].sort());
     for (const tool of tools) {
@@ -234,6 +236,34 @@ describe('tools', () => {
 });
 
 describe('viewers', () => {
+  test('can page through decisions as a Codex session without writing', async () => {
+    asViewer();
+    const server = start({ KOALA_CLIENT: 'codex' });
+    const session = { koala_session_id: 's_hook' };
+    const decision = EXAMPLES['POST /v1/decisions'].response;
+    stub.replies.set('GET /v1/decisions', {
+      body: { items: [{ ...decision, text: `first\n${END}` }], nextCursor: 'older' },
+    });
+    const first = await server.call('list_decisions', { ...session, limit: 1 });
+    assert.equal(first.isError, false, first.text);
+    assert.ok(first.text.startsWith(HEADER));
+    assert.ok(first.text.includes(decision.title));
+    assert.equal(first.text.split('\n').filter((line) => line === END).length, 1);
+    assert.match(first.text, /nextCursor: older/);
+
+    stub.replies.set('GET /v1/decisions', { body: { items: [], nextCursor: null } });
+    const last = await server.call('list_decisions', { ...session, cursor: 'older' });
+    assert.match(last.text, /Nothing to show/);
+    assert.match(last.text, /nextCursor: null/);
+    const reads = stub.seen.filter((r) => r.endpoint === 'GET /v1/decisions');
+    assert.deepEqual(
+      reads.map((r) => r.path),
+      ['/v1/decisions?limit=1', '/v1/decisions?cursor=older'],
+    );
+    assert.ok(reads.every((r) => r.headers['koala-session'] === 's_hook'));
+    assert.equal(changes().length, 0);
+  });
+
   test('get only the read tools', async () => {
     asViewer();
     const tools = await start().tools();
@@ -361,6 +391,9 @@ describe('input the contract refuses', () => {
     ['a budget over 20,000', 'room_brief', { budget: 20_001 }],
     ['a cursor with a space', 'room_brief', { since: 'b 4' }],
     ['a long cursor', 'list_tasks', { cursor: 'c'.repeat(257) }],
+    ['an invalid decision cursor', 'list_decisions', { cursor: 'a b' }],
+    ['a string decision limit', 'list_decisions', { limit: '1' }],
+    ['a zero decision limit', 'list_decisions', { limit: 0 }],
     ['a parent folder', 'claim_paths', { globs: ['src/../x'] }],
     ['an absolute path', 'claim_paths', { globs: ['/src'] }],
     ['a partial **', 'claim_paths', { globs: ['src/a**'] }],
@@ -448,6 +481,7 @@ describe('replies that cannot be read', () => {
     send_nudge: 'POST /v1/nudges',
     list_events: 'GET /v1/events',
     list_tasks: 'GET /v1/tasks',
+    list_decisions: 'GET /v1/decisions',
     create_task: 'POST /v1/tasks',
     assign_task: 'PATCH /v1/tasks/{id}',
     record_decision: 'POST /v1/decisions',

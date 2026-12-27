@@ -1,0 +1,14 @@
+{
+  "name": "@koalacode/server",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The koalacode room server.",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "dependencies": {
+    "@koalacode/core": "0.0.0"
+  }
+}
