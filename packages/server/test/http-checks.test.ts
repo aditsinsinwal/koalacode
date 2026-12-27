@@ -78,11 +78,17 @@ const ANSWERED: Endpoint[] = [
 const GUARDED = (Object.keys(ENDPOINTS) as Endpoint[]).filter((name) => !OPEN.includes(name));
 
 /** Calls an endpoint with the contract's own example as the body. */
-const example = (room: Room, endpoint: Endpoint, token?: string, session?: string) =>
+const example = (
+  room: Room,
+  endpoint: Endpoint,
+  token?: string,
+  session?: string,
+  subagent?: string,
+) =>
   call(room, endpoint, {
     body: EXAMPLES[endpoint].request as never,
     ...(token === undefined ? {} : { token }),
-    headers: { 'Koala-Session': session },
+    headers: { 'Koala-Session': session, 'Koala-Subagent': subagent },
   });
 
 function addSession(room: Room, sessionId: string, { id }: Person, ended = false): void {
@@ -111,24 +117,35 @@ test('every endpoint needs a token, except the open ones', async (t) => {
 });
 
 /** What core says about this role, and otherwise that the endpoint is for a later task. */
-async function checksRole(room: Room, person: Person, role: Role, session?: string) {
-  const principal: Principal = session ? `agent:codex:${session}` : `human:${person.id}`;
+async function checksRole(
+  room: Room,
+  person: Person,
+  role: Role,
+  session?: string,
+  subagent?: string,
+) {
+  const agent: Principal = `agent:codex:${session}`;
+  const inside: Principal = subagent ? `subagent:codex:${subagent}` : agent;
+  const principal = session ? inside : (`human:${person.id}` as const);
   for (const endpoint of GUARDED) {
     const gate = checkEndpoint(endpoint, role, principal);
     if (gate.ok && ANSWERED.includes(endpoint)) continue;
-    const answer = await example(room, endpoint, person.token, session);
+    const answer = await example(room, endpoint, person.token, session, subagent);
     refused(answer, gate.ok ? notYet : failureOf(gate), `${endpoint} as ${role}`);
   }
 }
 
 for (const role of ROLES) {
-  test(`every endpoint as a person and as an agent: ${role}`, async (t) => {
+  test(`every endpoint as a person, an agent and a sub-agent: ${role}`, async (t) => {
     const room = await newRoom(t);
     const person = await joined(room, 'ana', role);
     addSession(room, 's_ana', person);
+    const subagent = { subagentId: 'a_ana', sessionId: 's_ana', parentSubagentId: null };
+    room.store().write((tx) => tx.addSubagent(subagent));
     await changesNothing(room, async () => {
       await checksRole(room, person, role);
       await checksRole(room, person, role, 's_ana');
+      await checksRole(room, person, role, 's_ana', 'a_ana');
     });
   });
 }
