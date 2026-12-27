@@ -6,6 +6,7 @@ import type { Server } from 'node:http';
 import { connect } from 'node:net';
 import { join } from 'node:path';
 import { type TestContext, test } from 'node:test';
+import { type ConnectionOptions, connect as connectSecure } from 'node:tls';
 
 import { HTTP_STATUS } from '@koalacode/core';
 
@@ -120,6 +121,27 @@ test('HTTPS for others and plain HTTP here: one port, one room and the same chec
     }
     assert.equal(doors.length, 3);
   });
+});
+
+test('an old version of TLS is refused', async (t) => {
+  const { away, ca } = await both(t, PRIVATE, 0);
+  const versionWith = (over: ConnectionOptions) =>
+    new Promise((done) => {
+      const at = { host: '127.0.0.1', port: away.reach(), servername: 'den.example', ca };
+      const socket = connectSecure({ ...at, ...over }, () => {
+        done(socket.getProtocol());
+        socket.destroy();
+      });
+      socket.on('error', (error: NodeJS.ErrnoException) => done(error.code));
+    });
+  // The client agrees to anything, so only the server can refuse.
+  const old = { minVersion: 'TLSv1', ciphers: 'DEFAULT@SECLEVEL=0' } as const;
+  for (const maxVersion of ['TLSv1', 'TLSv1.1'] as const) {
+    const refusal = 'ERR_SSL_TLSV1_ALERT_PROTOCOL_VERSION';
+    assert.equal(await versionWith({ ...old, maxVersion }), refusal, maxVersion);
+  }
+  assert.equal(await versionWith({ maxVersion: 'TLSv1.2' }), 'TLSv1.2');
+  assert.equal(await versionWith({}), 'TLSv1.3');
 });
 
 test('an Origin needs the scheme of the address it came to', async (t) => {

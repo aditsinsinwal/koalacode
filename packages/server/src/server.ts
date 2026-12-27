@@ -164,7 +164,12 @@ function makeListeners(host: string, tls: StartOptions['tls']): Listener[] | nul
   if (tls === undefined) return [{ host, server: createServer(limits) }];
   const { cert, key } = tls;
   try {
-    const secure = createSecureServer({ ...limits, handshakeTimeout: 10_000, cert, key });
+    const secure = createSecureServer({
+      ...limits,
+      handshakeTimeout: 10_000,
+      minVersion: 'TLSv1.2',
+      ...{ cert, key },
+    });
     const here = { host: '127.0.0.1', server: createServer(limits) };
     return [here, { host, server: secure }];
   } catch {

@@ -47,8 +47,8 @@ defend against a determined, malicious member.
 ## Network
 
 - **Threat:** traffic is read or changed in transit, or the server is reachable by strangers.
-- **Planned mitigation:** loopback by default. Other computers need HTTPS, with a certificate that the
-  host names (D-118). Tokens are rate-limited. The dashboard has CSRF protection and a
+- **Planned mitigation:** loopback by default. Other computers need HTTPS from the server itself, TLS 1.2 or
+  newer, with a certificate that the host names (D-118). A proxy on the same computer isn't supported. Tokens are rate-limited. The dashboard has CSRF protection and a
   strict CSP.
 - **Test:** not_run
 

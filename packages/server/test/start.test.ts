@@ -222,6 +222,10 @@ test('with a certificate, others use HTTPS and this computer keeps plain HTTP', 
       refused(await secure(away, evil), invalid(null, 'not-allowed'));
       ok(await call(reachedAt(port), 'GET /v1/health'));
       await one.stop();
+      assert.doesNotMatch(one.said(), /-----|PRIVATE KEY/);
+      for (const line of `${den.cert}\n${den.key}`.split('\n')) {
+        assert.ok(line === '' || !one.said().includes(line), 'the certificate or key');
+      }
     });
   }
 });

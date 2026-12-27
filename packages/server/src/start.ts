@@ -5,12 +5,12 @@
  * `startServer` does. It gets everything of the process as an argument.
  */
 import { createPrivateKey, type KeyObject, X509Certificate } from 'node:crypto';
-import { mkdirSync, readFileSync } from 'node:fs';
-import { isIP } from 'node:net';
+import { mkdirSync, readFileSync, statSync } from 'node:fs';
+import { BlockList, isIP } from 'node:net';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 
-import { isEveryAddress, isLoopback } from './address.ts';
+import { isEveryAddress } from './address.ts';
 import { type LogEntry, type StartFailure, type StartOptions, startServer } from './server.ts';
 
 export interface RunOptions {
@@ -65,6 +65,11 @@ export async function run(options: RunOptions): Promise<0 | 1 | 2> {
     const wanted = readOptions(options.args);
     const { port, secure } = wanted;
     const tls = secure && readCertificate(secure);
+    if (secure && isReadByOthers(secure.keyFile)) {
+      printError(
+        `Other users of this computer can read the key in ${secure.keyFile}. Allow only yourself, with chmod 600.`,
+      );
+    }
     const file = wanted.file === undefined ? usualFile(options) : resolve(wanted.file);
     makeFolder(file);
     onSignal(() => {
@@ -179,6 +184,12 @@ function parse(args: string[]) {
   }
 }
 
+const OWN = new BlockList();
+OWN.addSubnet('127.0.0.0', 8);
+OWN.addAddress('::1', 'ipv6');
+/** Whether an address is for this computer only, in whatever way it is written. */
+const isOwn = (address: string) => OWN.check(address, isIP(address) === 6 ? 'ipv6' : 'ipv4');
+
 function readSecure(values: ReturnType<typeof parse>): Secure | undefined {
   const [host, certFile, keyFile] = [values.host, values['tls-cert'], values['tls-key']].map(
     (given) => given?.[0],
@@ -190,7 +201,12 @@ function readSecure(values: ReturnType<typeof parse>): Secure | undefined {
       '--host, --tls-cert, --tls-key and --name only work together. Give all four, or none to stay on this computer.',
     );
   }
-  if (isIP(host) === 0 || isEveryAddress(host) || isLoopback(host)) {
+  if (host.includes('%')) {
+    throw wrong(
+      "--host can't be an address with % and the name of a network card. Give another address of this computer.",
+    );
+  }
+  if (isIP(host) === 0 || isEveryAddress(host) || isOwn(host)) {
     throw wrong(
       "--host has to be this computer's address in one network, such as 192.0.2.7. It can't be a name, an address for all networks such as 0.0.0.0, or one for this computer only. Look it up in your network settings.",
     );
@@ -270,6 +286,10 @@ function readCertificate({ certFile, keyFile, names }: Secure): { cert: string; 
   return { cert, key };
 }
 
+/** Windows has no such mode. */
+const isReadByOthers = (file: string): boolean =>
+  process.platform !== 'win32' && (statSync(file).mode & 0o077) !== 0;
+
 function readText(file: string, option: string): string {
   try {
     return readFileSync(file, 'utf8');
@@ -294,9 +314,9 @@ const FAILURES: Readonly<Record<StartFailure['code'], (place: Place) => string>>
   storeUnavailable: ({ file }) =>
     `${file} can't be opened or made. Check that it is a file and that you may write to it, or name another with --file.`,
   portInUse: ({ port }) =>
-    `Another program already uses port ${port}. Stop it if it is an old room server, or choose another port with --port.`,
+    `Another program already uses ${port === 0 ? 'the chosen port' : `port ${port}`}. Stop it if it is an old room server, or choose another port with --port.`,
   cannotListen: ({ host, port }) =>
-    `The server can't listen on the address ${host} with port ${port}. Check that --host is an address of this computer now, or try a --port above 1023.`,
+    `The server can't listen on the address ${host}${port === 0 ? '' : ` with port ${port}`}. Check that --host is an address of this computer now, or try a --port above 1023.`,
   badCertificate: () =>
     "The certificate and key can't be used for HTTPS. Make new ones as PEM files, then try again.",
   notPrivate: () =>

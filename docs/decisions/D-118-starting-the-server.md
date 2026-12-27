@@ -37,7 +37,8 @@ The owner decided on 2026-12-27 that a second computer reaches the room over HTT
 
 ## Known limits
 
-- Only the command refuses `0.0.0.0` together with a certificate. `startServer` in code takes it.
+- The command is stricter than `startServer` in code. That one takes `0.0.0.0` with a certificate, and plain HTTP on another address when
+  the caller says that the network is private and encrypted (D-111). No command does this.
 - After a second signal the file isn't closed in order. SQLite puts that right at the next start.
 - A new certificate counts after a restart.
 - **A proxy on the same computer isn't supported.** Its requests look as if they came from this computer (D-111), so the setup code would
