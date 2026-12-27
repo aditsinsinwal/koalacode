@@ -170,7 +170,7 @@ test('the log holds the method, the endpoint, the status and the time taken', as
   });
   assert.deepEqual(await logged(() => probe(room, secret('kc'))), {
     method: 'GET',
-    endpoint: 'GET /v1/brief',
+    endpoint: 'GET /v1/goal',
     status: 401,
   });
   const path = '/v1/what?ever=1';

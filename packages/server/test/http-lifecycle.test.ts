@@ -254,10 +254,11 @@ test('it prints nothing, needs no options, and leaves nothing running', {
 
 test('a later endpoint answers for its room', async (t) => {
   const room = await newRoom(t);
-  refused(await probe(room, room.owner.token), notYet);
+  const later = () => call(room, 'GET /v1/export', { token: room.owner.token });
+  refused(await later(), notYet);
   room.store().write((tx) => tx.saveSettings({ ...SETTINGS, failMode: 'closed' }));
   const params = { reason: 'server-error', failMode: 'closed' } as const;
-  refused(await probe(room, room.owner.token), { code: 'roomUnreachable', params });
+  refused(await later(), { code: 'roomUnreachable', params });
 });
 
 test('a log that fails does not stop the room', async (t) => {

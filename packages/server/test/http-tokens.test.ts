@@ -10,7 +10,6 @@ import {
   joined,
   newRoom,
   newServer,
-  notYet,
   ok,
   probe,
   raw,
@@ -21,7 +20,7 @@ import {
 } from './http-helpers.ts';
 
 const withHeader = (room: Parameters<typeof probe>[0], Authorization: string | undefined) =>
-  call(room, 'GET /v1/brief', { headers: { Authorization } });
+  call(room, 'GET /v1/goal', { headers: { Authorization } });
 
 /** Everything about an answer except the time it was sent. */
 function whole({ status, headers, text }: Answer): string {
@@ -67,7 +66,7 @@ test('a missing or malformed header is a missing token', async (t) => {
 test('the case of the scheme does not matter', async (t) => {
   const room = await newRoom(t);
   for (const scheme of ['bearer', 'BEARER']) {
-    refused(await withHeader(room, `${scheme} ${room.owner.token}`), notYet, scheme);
+    assert.equal((await withHeader(room, `${scheme} ${room.owner.token}`)).status, 200, scheme);
   }
 });
 

@@ -31,7 +31,6 @@ import {
   invalid,
   invite,
   join_,
-  notYet,
   ok,
   type Person,
   probe,
@@ -89,7 +88,7 @@ const facts = ({ id: leaseId, globs, fence, expiresAt }: Lease) => ({
 });
 const saltOf = (room: Room) => String(row(room.raw(), 'keys', "name = 'hash_salt'")['value']);
 const works = async (room: Room, { token }: Person, headers: Headers) =>
-  refused(await probe(room, token, headers), notYet, 'it can act');
+  assert.equal((await probe(room, token, headers)).status, 200, 'it can act');
 
 /** Each is refused like this, and nothing changes. */
 async function allRefused(room: Room, cases: [string, () => Promise<Answer>, Failure][]) {

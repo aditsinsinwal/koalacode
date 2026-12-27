@@ -508,11 +508,11 @@ export const revoke = (room: Room, id: Id, token = room.owner.token) =>
 
 /** Passes every check for a member's token, and changes nothing. */
 export const probe = (room: Running, token: string, headers: HeaderValues = {}) =>
-  call(room, 'GET /v1/brief', { token, headers });
+  call(room, 'GET /v1/goal', { token, headers });
 
-/** The token works, as far as an endpoint of a later task can show it. */
+/** The token works. */
 export const works = async (room: Running, token: string) =>
-  refused(await probe(room, token), notYet, 'the token works');
+  assert.equal((await probe(room, token)).status, 200, 'the token works');
 
 /** The whole log, which has to be an unbroken chain. */
 export function events(room: Running): RoomEvent[] {

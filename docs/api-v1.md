@@ -916,7 +916,7 @@ Response:
 
 The brief as text for an agent's context. Without `since` it is the full brief, for session start.
 With `since`, a `cursor` from an earlier brief, it is only what changed, and `text` is empty when
-nothing did. `budget` can lower the room's token budget, not raise it.
+nothing did. If the server can't tell what changed since then, the answer is the full brief, with `kind: "full"`. `budget` can lower the room's token budget, not raise it.
 
 - Over the budget, the activity digest is dropped first, then the oldest items. The goal, your role and
   your own leases always stay. In a delta, so do the results of your own approval requests.
