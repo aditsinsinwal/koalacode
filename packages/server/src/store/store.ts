@@ -87,6 +87,8 @@ function failureFrom(error: unknown): OpenFailure['code'] {
  * other one can move the write-ahead log into the file.
  */
 function findProblem(file: string): OpenFailure['code'] | null {
+  // SQLite takes a file of one byte for an empty one, and would write over it.
+  if (statSync(file).size === 1) return 'storeDamaged';
   const db = new DatabaseSync(file, { timeout: BUSY_TIMEOUT_MS, readOnly: true });
   try {
     db.exec('begin');

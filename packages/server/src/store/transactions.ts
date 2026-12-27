@@ -1,11 +1,14 @@
 /**
- * KC-110. What can be read and written inside a transaction.
+ * KC-110. KC-111. KC-112. What can be read and written inside a transaction.
  *
  * Reads and writes: the store's file, through a `Connection`. The rules are in the database, so there
  * are few checks here (`migrations.ts`).
  */
 import {
   type AgentClient,
+  type Approval,
+  type ApprovalRecord,
+  type Channel,
   globKey,
   type Id,
   type KnownSession,
@@ -16,12 +19,39 @@ import {
   type Member,
   type RoomEvent,
   type RoomSettings,
+  type SaltedHash,
   sealEvent,
   type Timestamp,
   type UnsealedEvent,
 } from '@koalacode/core';
 
 import { type Connection, StoreError } from './connection.ts';
+
+/** What the store knows about a token. It has only the hash. */
+export interface KnownToken {
+  memberId: Id;
+  /** `null` when it lasts until it is revoked. */
+  expiresAt: Timestamp | null;
+  revokedAt: Timestamp | null;
+}
+
+export interface NewSecret {
+  /** SHA-256, as hex. */
+  hash: string;
+  memberId: Id;
+}
+
+export interface StoredApproval extends ApprovalRecord {
+  /** The hash of the call that used it. Missing when none did, or when it is not known. */
+  usedCallHash?: SaltedHash;
+}
+
+/** One tool call of one member. The same id with another hash is another call (D-112, 5). */
+export interface CountedCall {
+  memberId: Id;
+  callId: Id;
+  callHash: SaltedHash;
+}
 
 export interface ReadTx {
   /** The clock's time, or that of the last event if it is later. The same for the whole transaction. */
@@ -32,11 +62,25 @@ export interface ReadTx {
   members(): Member[];
   sessions(): ReadonlyMap<Id, KnownSession>;
   subagents(): ReadonlyMap<Id, KnownSubagent>;
+  /** An unknown session counts as private. */
+  channelOf(sessionId: Id): Channel;
+  event(id: Id): RoomEvent | null;
   /** Oldest first. `null` when there is no event `after`. The limit is at least 1. */
   events(page: { after: Id | null; limit: number }): RoomEvent[] | null;
   lastHash(): string | null;
   /** For core's arbiter. Includes expired leases. */
   leaseTable(): LeaseTable;
+  /** All of them, in the order they were asked for, then by id. */
+  approvals(): StoredApproval[];
+  /** On any day. */
+  isCounted(call: CountedCall): boolean;
+  callsToday(memberId: Id): number;
+  /** The event recorded for a client's own event id, if there is one. */
+  reportedAs(sessionId: Id, clientEventId: Id): Id | null;
+  /** Also one that has expired or was revoked. */
+  token(hash: string): KnownToken | null;
+  /** How many of a member's tokens can still be used. */
+  usableTokens(memberId: Id): number;
 }
 
 export interface WriteTx extends ReadTx {
@@ -46,7 +90,8 @@ export interface WriteTx extends ReadTx {
   addMember(member: Member): void;
   /** Replaces the member with this id. */
   saveMember(member: Member): void;
-  addSession(session: KnownSession): void;
+  /** The channel is `shared` unless it says otherwise. */
+  addSession(session: KnownSession, channel?: Channel): void;
   endSession(id: Id): void;
   addSubagent(subagent: KnownSubagent): void;
   /** Sets `ts` to `now`, redacts, seals and stores the event. Returns what was stored. */
@@ -54,10 +99,26 @@ export interface WriteTx extends ReadTx {
   /**
    * Writes an answer of core's arbiter.
    *
-   * Expired leases stay until the caller ends them: with this method and a `lease.expired` event for
-   * each, in the same transaction, before it changes anything else (KC-112).
+   * Expired leases stay until `expiry.ts` ends them.
    */
   applyLeases(change: LeaseChange): void;
+  addApproval(approval: Approval): void;
+  /**
+   * Stores a new state or decision. The rest of an approval never changes, and nothing does once it was
+   * used, denied or expired. `usedBy` is the id of the call that used it, and `usedCallHash` its hash.
+   */
+  saveApproval(approval: Approval, usedBy: Id | null, usedCallHash?: SaltedHash | null): void;
+  /** Counts a call today. Works once for each call. */
+  countCall(call: CountedCall): void;
+  addReported(report: { sessionId: Id; clientEventId: Id; eventId: Id }): void;
+  addToken(token: NewSecret & { expiresAt: Timestamp | null }): void;
+  addInvite(invite: NewSecret & { expiresAt: Timestamp }): void;
+  /** Uses an invite up and returns its member. `null` when it is unknown, used, expired or revoked. */
+  useInvite(hash: string): Id | null;
+  /** Cancels a member's tokens and unused invites. Returns how many tokens could still be used. */
+  revokeAccess(memberId: Id): number;
+  /** Works once for each name. */
+  addKey(name: 'hash_salt', value: string): void;
 }
 
 interface MemberRow extends Omit<Member, 'caps'> {
@@ -99,6 +160,37 @@ const leaseFrom = (row: LeaseRow): Lease => ({
   grantedAt: row.grantedAt,
   expiresAt: row.expiresAt,
 });
+
+interface ApprovalRow extends Omit<Approval, 'subject' | 'soleHumanSelfApproval'> {
+  subject: string;
+  alone: 0 | 1;
+  usedBy: Id | null;
+  usedCallHash: SaltedHash | null;
+}
+const APPROVALS = `
+  select id, subject, call_hash as callHash, state, requested_by as requestedBy,
+    on_behalf_of as onBehalfOf, requested_at as requestedAt, expires_at as expiresAt,
+    decided_by as decidedBy, decided_at as decidedAt, sole_human_self_approval as alone,
+    used_by as usedBy, used_call_hash as usedCallHash
+  from approvals order by requested_at, id`;
+
+const approvalFrom = ({
+  subject,
+  alone,
+  usedBy,
+  usedCallHash,
+  ...rest
+}: ApprovalRow): StoredApproval => ({
+  approval: {
+    ...rest,
+    subject: JSON.parse(subject) as Approval['subject'],
+    soleHumanSelfApproval: alone === 1,
+  },
+  usedBy,
+  ...(usedCallHash === null ? {} : { usedCallHash }),
+});
+
+const dayOf = (time: Timestamp): string => time.slice(0, 10);
 
 export class Reads implements ReadTx {
   readonly now: Timestamp;
@@ -148,6 +240,19 @@ export class Reads implements ReadTx {
     );
   }
 
+  channelOf(sessionId: Id): Channel {
+    const row = this.db.get<{ channel: Channel }>(
+      'select channel from sessions where id = ?',
+      sessionId,
+    );
+    return row?.channel ?? 'private';
+  }
+
+  event(id: Id): RoomEvent | null {
+    const row = this.db.get<{ body: string }>('select body from events where event_id = ?', id);
+    return row === undefined ? null : (JSON.parse(row.body) as RoomEvent);
+  }
+
   events({ after, limit }: { after: Id | null; limit: number }): RoomEvent[] | null {
     // SQLite takes a negative limit as none at all.
     if (!Number.isSafeInteger(limit) || limit < 1) this.db.fail(new StoreError('invariant'));
@@ -178,6 +283,53 @@ export class Reads implements ReadTx {
       names: new Map(this.members().map(({ id, name }) => [id, name])),
       now: this.now,
     };
+  }
+
+  approvals(): StoredApproval[] {
+    return this.db.all<ApprovalRow>(APPROVALS).map(approvalFrom);
+  }
+
+  isCounted({ memberId, callId, callHash }: CountedCall): boolean {
+    const row = this.db.get(
+      'select 1 from counted_calls where member_id = ? and call_id = ? and call_hash = ?',
+      ...[memberId, callId, callHash],
+    );
+    return row !== undefined;
+  }
+
+  callsToday(memberId: Id): number {
+    const row = this.db.get<{ count: number }>(
+      'select count(*) as count from counted_calls where member_id = ? and day = ?',
+      ...[memberId, dayOf(this.now)],
+    );
+    return row?.count ?? 0;
+  }
+
+  reportedAs(sessionId: Id, clientEventId: Id): Id | null {
+    const row = this.db.get<{ eventId: Id }>(
+      `select event_id as eventId from reported
+       where session_id = ? and client_event_id = ?`,
+      ...[sessionId, clientEventId],
+    );
+    return row?.eventId ?? null;
+  }
+
+  token(hash: string): KnownToken | null {
+    const row = this.db.get<KnownToken>(
+      `select member_id as memberId, expires_at as expiresAt, revoked_at as revokedAt
+       from tokens where hash = ?`,
+      hash,
+    );
+    return row ?? null;
+  }
+
+  usableTokens(memberId: Id): number {
+    const row = this.db.get<{ count: number }>(
+      `select count(*) as count from tokens
+       where member_id = ? and revoked_at is null and (expires_at is null or expires_at > ?)`,
+      ...[memberId, this.now],
+    );
+    return row?.count ?? 0;
   }
 
   protected lastFence(): number {
@@ -216,10 +368,13 @@ export class Writes extends Reads implements WriteTx {
     );
   }
 
-  addSession({ sessionId, client, memberId, ended }: KnownSession): void {
+  addSession(
+    { sessionId, client, memberId, ended }: KnownSession,
+    channel: Channel = 'shared',
+  ): void {
     this.db.runOne(
-      'insert into sessions (id, client, member_id, ended) values (?, ?, ?, ?)',
-      ...[sessionId, client, memberId, ended ? 1 : 0],
+      'insert into sessions (id, client, member_id, ended, channel) values (?, ?, ?, ?, ?)',
+      ...[sessionId, client, memberId, ended ? 1 : 0, channel],
     );
   }
 
@@ -241,7 +396,11 @@ export class Writes extends Reads implements WriteTx {
     return sealed.value;
   }
 
-  applyLeases({ changed, ended, lastFence }: LeaseChange): void {
+  applyLeases(change: LeaseChange): void {
+    this.db.whole(() => this.#applyLeases(change));
+  }
+
+  #applyLeases({ changed, ended, lastFence }: LeaseChange): void {
     const ids = [...ended, ...changed.map(({ id }) => id)];
     // The globs of a lease that is listed twice would be mixed up.
     if (new Set(ids).size !== ids.length) this.db.fail(new StoreError('invariant'));
@@ -250,6 +409,88 @@ export class Writes extends Reads implements WriteTx {
     for (const id of ended) this.db.runOne('delete from leases where id = ?', id);
     for (const lease of changed.toSorted((a, b) => a.fence - b.fence)) this.#saveLease(lease);
     if (this.lastFence() !== lastFence) this.db.fail(new StoreError('invariant'));
+  }
+
+  addApproval(approval: Approval): void {
+    const { id, subject, callHash, state, requestedBy, onBehalfOf } = approval;
+    const { requestedAt, expiresAt, decidedBy, decidedAt, soleHumanSelfApproval } = approval;
+    this.db.runOne(
+      `insert into approvals
+         (id, subject, call_hash, state, requested_by, on_behalf_of, requested_at, expires_at,
+          decided_by, decided_at, sole_human_self_approval)
+       values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ...[id, JSON.stringify(subject), callHash, state, requestedBy, onBehalfOf, requestedAt],
+      ...[expiresAt, decidedBy, decidedAt, soleHumanSelfApproval ? 1 : 0],
+    );
+  }
+
+  saveApproval(
+    { id, state, decidedBy, decidedAt, soleHumanSelfApproval }: Approval,
+    usedBy: Id | null,
+    usedCallHash: SaltedHash | null = null,
+  ): void {
+    this.db.runOne(
+      `update approvals set state = ?, decided_by = ?, decided_at = ?,
+         sole_human_self_approval = ?, used_by = ?, used_call_hash = ?
+       where id = ?`,
+      ...[state, decidedBy, decidedAt, soleHumanSelfApproval ? 1 : 0, usedBy, usedCallHash, id],
+    );
+  }
+
+  countCall({ memberId, callId, callHash }: CountedCall): void {
+    this.db.runOne(
+      'insert into counted_calls (member_id, call_id, call_hash, day) values (?, ?, ?, ?)',
+      ...[memberId, callId, callHash, dayOf(this.now)],
+    );
+  }
+
+  addReported({ sessionId, clientEventId, eventId }: Parameters<WriteTx['addReported']>[0]): void {
+    this.db.runOne(
+      'insert into reported (session_id, client_event_id, event_id) values (?, ?, ?)',
+      ...[sessionId, clientEventId, eventId],
+    );
+  }
+
+  addToken({ hash, memberId, expiresAt }: NewSecret & { expiresAt: Timestamp | null }): void {
+    this.db.runOne(
+      'insert into tokens (hash, member_id, created_at, expires_at) values (?, ?, ?, ?)',
+      ...[hash, memberId, this.now, expiresAt],
+    );
+  }
+
+  addInvite({ hash, memberId, expiresAt }: NewSecret & { expiresAt: Timestamp }): void {
+    this.db.runOne(
+      'insert into invites (hash, member_id, created_at, expires_at) values (?, ?, ?, ?)',
+      ...[hash, memberId, this.now, expiresAt],
+    );
+  }
+
+  useInvite(hash: string): Id | null {
+    const row = this.db.get<{ memberId: Id }>(
+      `update invites set used_at = ?
+       where hash = ? and used_at is null and revoked_at is null and expires_at > ?
+       returning member_id as memberId`,
+      ...[this.now, hash, this.now],
+    );
+    return row?.memberId ?? null;
+  }
+
+  revokeAccess(memberId: Id): number {
+    const usable = this.usableTokens(memberId);
+    this.db.run(
+      'update tokens set revoked_at = ? where member_id = ? and revoked_at is null',
+      ...[this.now, memberId],
+    );
+    this.db.run(
+      `update invites set revoked_at = ?
+       where member_id = ? and used_at is null and revoked_at is null`,
+      ...[this.now, memberId],
+    );
+    return usable;
+  }
+
+  addKey(name: string, value: string): void {
+    this.db.runOne('insert into keys (name, value) values (?, ?)', name, value);
   }
 
   #saveLease(lease: Lease): void {

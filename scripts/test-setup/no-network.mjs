@@ -25,7 +25,8 @@ net.Socket.prototype.connect = function (...args) {
   // Node passes either (options), (port, host), (path), or one already normalised array.
   const first = Array.isArray(args[0]) ? args[0][0] : args[0];
   const isOptions = typeof first === 'object' && first !== null;
-  const isPort = typeof first === 'number' || /^\d+$/.test(String(first));
+  // `String` throws on options without a prototype, which an agent of node:http passes.
+  const isPort = !isOptions && /^\d+$/.test(String(first));
   let host;
   if (isOptions) host = first.path ? undefined : first.host;
   else if (isPort && typeof args[1] === 'string') host = args[1];

@@ -493,9 +493,12 @@ More rules:
   that slip through are found later by `koala audit`.
 - `outsideRepo` changes no decision, and paths outside the repository are not listed. The fact is
   recorded.
-- Asking again with the same `callId` is decided afresh but counted once. A client may have to ask
-  twice for one call. The cap never refuses a call that was already counted.
-- An approval is used up by the first call it allows. The same `callId` may use it again.
+- Asking again with the same `callId` and `callHash` is decided afresh but counted once. A client may have
+  to ask twice for one call. The cap never refuses a call that was already counted.
+- An approval is used up by the first call it allows. The same `callId` with the same `callHash` may use it
+  again.
+- Protected paths matter for a `write`, and for an `execute` whose paths are known. A folder above a protected
+  path counts as protected too.
 - A call that is destructive and touches a protected path needs an approval for each. Both are used up
   when it is allowed, and `approvalId` names the destructive one.
 - **A retry has a new `callId`, and still finds its approval.** An approval counts for calls by the same
@@ -2273,6 +2276,7 @@ characters.
 | Decision or task text, and each part of a handoff | 4,000                                |
 | Nudge                                             | 500                                  |
 | One path or glob                                  | 1,024                                |
+| Folders in one path or glob, with the file name   | 64                                   |
 | Paths in one tool call                            | 200                                  |
 | Globs in one lease or task                        | 50                                   |
 | Events in one batch                               | 100                                  |
