@@ -33,7 +33,7 @@ test('every module of the store names its task and what it reads or writes', () 
   const modules = sources.filter((file) => file.startsWith(store));
   assert.ok(modules.length >= 2);
   for (const file of modules) {
-    const header = /^\/\*\*\n \* KC-110\. [\s\S]*?\*\//.exec(text(file))?.[0] ?? '';
+    const header = /^\/\*\*\n \* KC-\d{3}\. [\s\S]*?\*\//.exec(text(file))?.[0] ?? '';
     assert.match(header, /\b(?:reads?|writes?)\b/i, file);
   }
 });
