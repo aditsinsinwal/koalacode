@@ -98,6 +98,12 @@ test('secrets are removed before the hash is made', () => {
   assert.equal(verifyChain([event], null).ok, true);
 });
 
+test('KC-123: the model field is redacted before sealing', () => {
+  const event = seal({ ...granted, model: roomToken() }, null);
+  assert.equal(event.model, '[redacted]');
+  assert.deepEqual(event, seal({ ...granted, model: '[redacted]' }, null));
+});
+
 test('a previous hash that is not a hash is refused', () => {
   const [good] = VECTORS;
   const bad = [

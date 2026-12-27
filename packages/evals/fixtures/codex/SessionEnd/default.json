@@ -1,0 +1,7 @@
+{
+  "hook_event_name": "SessionEnd",
+  "session_id": "synthetic-session_id",
+  "cwd": "synthetic-cwd",
+  "transcript_path": null,
+  "reason": "other"
+}

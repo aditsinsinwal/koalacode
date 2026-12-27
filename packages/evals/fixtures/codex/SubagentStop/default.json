@@ -1,0 +1,14 @@
+{
+  "hook_event_name": "SubagentStop",
+  "session_id": "synthetic-session_id",
+  "cwd": "synthetic-cwd",
+  "model": "synthetic-model",
+  "permission_mode": "default",
+  "transcript_path": null,
+  "turn_id": "synthetic-turn_id",
+  "agent_id": "synthetic-agent_id",
+  "agent_type": "worker",
+  "agent_transcript_path": null,
+  "last_assistant_message": null,
+  "stop_hook_active": false
+}

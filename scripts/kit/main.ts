@@ -6,8 +6,9 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { BENCH_PENDING, CHECKS, type CheckResult, MUTANTS_PENDING, runChecks } from './checks.ts';
+import { BENCH_PENDING, CHECKS, type CheckResult, runChecks } from './checks.ts';
 import { git } from './git.ts';
+import { mutants } from './mutants.ts';
 import { checkTable, renderHandoff, renderRecord } from './report.ts';
 
 const HOOKS_DIR = 'scripts/git-hooks';
@@ -19,7 +20,8 @@ const USAGE = `Usage: scripts/kc <command>
   record <KC-nnn> [--verifier <name>] [--evidence <file>] [--findings <file>] [--stdout]
                                verify a clean tree and write docs/verification/KC-nnn.md
   handoff                      draft a pull request body for this branch
-  mutants                      break each gate and expect a test to fail
+  mutants [--only <pattern>]... [--list] [--json]
+                               break each gate and expect a test to fail
   bench                        measure server latency
 
 Checks: ${CHECKS.map((c) => c.id).join(', ')}
@@ -188,7 +190,7 @@ switch (command) {
     handoff();
     break;
   case 'mutants':
-    process.stdout.write(`not_run: ${MUTANTS_PENDING}\n`);
+    process.exitCode = await mutants(root, args);
     break;
   case 'bench':
     process.stdout.write(`not_run: ${BENCH_PENDING}\n`);
