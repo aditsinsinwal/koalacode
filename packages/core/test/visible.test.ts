@@ -262,6 +262,26 @@ test('every event kind, channel, role and relation gives the stated answer', () 
   }
 });
 
+test('a private event of an unknown kind is hidden, even when it is named like an open one', () => {
+  const kinds = [
+    'lease.secret',
+    'approval.note',
+    'lease.',
+    'approval.',
+    'lease',
+    'approval',
+    'lease.granted.note',
+    'Lease.granted',
+    '__proto__',
+    'constructor',
+    'toString',
+  ];
+  for (const kind of kinds) {
+    const item = { ...event('goal.set'), kind } as unknown as RoomEvent;
+    checkTable(kind, 'private', 'author', (reader) => canSeeEvent(item, reader));
+  }
+});
+
 test('handoffs give the stated answer for every channel, role and relation', () => {
   for (const channel of CHANNELS) {
     const item = handoff({ channel });

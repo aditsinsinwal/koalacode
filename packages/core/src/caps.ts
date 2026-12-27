@@ -11,6 +11,7 @@ import type { HumanPrincipal } from './principals.ts';
 import { type Checked, refuse } from './refusal.ts';
 import type { Result } from './result.ts';
 import type { UsageCaps } from './settings.ts';
+import { parseTime } from './time.ts';
 
 export type CapName = ErrorParams['capReached']['cap'];
 
@@ -22,14 +23,6 @@ export interface Usage {
 
 const DAY_MS = 86_400_000;
 
-/** Milliseconds since 1970, or `null` unless `ts` is a real time in the exact form. */
-function parseTime(ts: Timestamp): number | null {
-  const ms = new Date(ts).getTime();
-  // Comparing the text finds dates such as 30 February. Years after 9999 make it longer.
-  const exact = !Number.isNaN(ms) && new Date(ms).toISOString() === ts && ts.length === 24;
-  return exact ? ms : null;
-}
-
 /** The next 00:00 UTC after `now`. At exactly 00:00 it is the next day's. */
 export function capsResetAt(now: Timestamp): Checked<Timestamp> {
   const ms = parseTime(now);
@@ -39,9 +32,14 @@ export function capsResetAt(now: Timestamp): Checked<Timestamp> {
   return parseTime(resetsAt) === null ? refuse('now', 'bad-format') : { ok: true, value: resetsAt };
 }
 
+/** Whether a count or a limit is a whole number of at least 0, whatever its type says. */
+const isCount = (value: unknown): value is number =>
+  Number.isSafeInteger(value) && Number(value) >= 0;
+
 /**
  * Says if a request fits under a cap, and the count after it. `used` is today's count without this
- * request. `counted` is true when this very call was counted before, on any day.
+ * request. `counted` is true when this very call was counted before, on any day. Anything but `true`
+ * counts as false. A malformed count, limit or cap name is refused, also for a counted call.
  */
 export function checkCap(
   caps: UsageCaps,
@@ -51,9 +49,12 @@ export function checkCap(
 ): Result<{ used: number }, Failure<'capReached' | 'invalidInput'>> {
   const reset = capsResetAt(now);
   if (!reset.ok) return reset;
-  const { used, counted } = request;
-  if (counted) return { ok: true, value: { used } };
-  const limit = caps[cap];
+  const used = request?.used;
+  if (!isCount(used)) return refuse('used', 'not-allowed');
+  const known = cap === 'toolCallsPerDay' || cap === 'approvalsPerDay';
+  const limit = known ? caps?.[cap] : undefined;
+  if (limit !== null && !isCount(limit)) return refuse('caps', 'not-allowed');
+  if (request.counted === true) return { ok: true, value: { used } };
   if (limit === null || used < limit) return { ok: true, value: { used: used + 1 } };
   return { ok: false, code: 'capReached', params: { cap, limit, resetsAt: reset.value } };
 }

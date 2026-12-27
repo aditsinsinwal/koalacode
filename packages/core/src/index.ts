@@ -27,5 +27,6 @@ export * from './resolve.ts';
 export * from './result.ts';
 export * from './settings.ts';
 export * from './text.ts';
+export * from './time.ts';
 export * from './validate.ts';
 export * from './visible.ts';
