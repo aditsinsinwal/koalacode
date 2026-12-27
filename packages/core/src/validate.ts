@@ -45,6 +45,7 @@ import {
   type RoomSettings,
   type UsageCaps,
 } from './settings.ts';
+import { parseTime } from './time.ts';
 
 type Check<T> = (value: unknown, path: Path) => Checked<T>;
 
@@ -87,14 +88,6 @@ const isGlob = (value: string) =>
 const isFolderName = (value: string) =>
   isOneLine(value) && !isBlank(value) && isPath(value) && !value.includes('/');
 
-const TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
-function isTime(value: string): boolean {
-  if (!TIME.test(value)) return false;
-  const date = new Date(value);
-  // Comparing the text finds dates such as 30 February.
-  return !Number.isNaN(date.getTime()) && date.toISOString() === value;
-}
-
 const line = (limit: number) => text(limit, (value) => isOneLine(value) && !isBlank(value));
 const longText = (limit: number) => text(limit, isLongText);
 const filledText = (limit: number) => text(limit, (value) => isLongText(value) && !isBlank(value));
@@ -105,7 +98,7 @@ const commit = text(LIMITS.commit.max, (value) => /^[0-9a-f]{7,}$/.test(value));
 const saltedHash = text(Number.POSITIVE_INFINITY, (value) =>
   /^hmac-sha256:[0-9a-f]{64}$/.test(value),
 );
-const time = text(Number.POSITIVE_INFINITY, isTime);
+const time = text(Number.POSITIVE_INFINITY, (value) => parseTime(value) !== null);
 const path = text(LIMITS.path, isPath);
 const glob = text(LIMITS.path, isGlob);
 const model = line(LIMITS.model);

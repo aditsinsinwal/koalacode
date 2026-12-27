@@ -11,6 +11,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -29,20 +30,12 @@ export interface Mutant {
 }
 
 const pending = [
-  ['no lease', 'KC-103'],
-  ['stale fence', 'KC-103'],
-  ['protected path', 'KC-103'],
-  ['approval required', 'KC-103'],
-  ['self-approval', 'KC-105'],
-  ['channel filter on each read path', 'KC-104'],
-  ['caps', 'KC-107'],
+  ['channel filter on each read path', 'KC-112'],
   ['brief', 'KC-106'],
-  ['UPDATE or DELETE on events', 'KC-110'],
 ].map(([gate, task]) => ({
   gate,
   task,
   result: 'pending',
-  ...(task === 'KC-103' ? { area: 'leases and arbiter' } : {}),
 }));
 
 type Result = 'killed' | 'survived' | 'timeout' | 'error';
@@ -86,6 +79,18 @@ function run(cwd: string, command: string, args: string[], ms: number, signal: A
   });
 }
 
+/** Lets packages in the copy import each other by name, as `npm ci` does. The links stay inside it. */
+function linkPackages(copy: string, files: string[]) {
+  for (const file of files) {
+    const folder = /^packages\/[^/]+(?=\/package\.json$)/.exec(file)?.[0];
+    if (folder === undefined || !existsSync(join(copy, file))) continue;
+    const { name } = JSON.parse(readFileSync(join(copy, file), 'utf8'));
+    const link = join(copy, 'node_modules', name);
+    mkdirSync(dirname(link), { recursive: true });
+    symlinkSync(join(copy, folder), link, 'dir');
+  }
+}
+
 async function attempt(
   root: string,
   files: string[],
@@ -107,6 +112,7 @@ async function attempt(
       mkdirSync(dirname(target), { recursive: true });
       copyFileSync(source, target);
     }
+    linkPackages(copy, files);
     if (!files.includes(m.file) || !files.includes(m.test))
       return { result: 'error', reason: 'missing source or test' };
     const path = join(copy, m.file);
@@ -217,7 +223,8 @@ export async function mutants(root: string, args: string[]): Promise<number> {
   const json = args.includes('--json');
   try {
     const { coreMutants } = await import('../../packages/core/mutants.ts');
-    const report = await runMutants(root, coreMutants, args);
+    const { serverMutants } = await import('../../packages/server/mutants.ts');
+    const report = await runMutants(root, [...coreMutants, ...serverMutants], args);
     if (json) console.log(JSON.stringify(report));
     else {
       if ('catalogue' in report) {
@@ -232,8 +239,7 @@ export async function mutants(root: string, args: string[]): Promise<number> {
             .join(' '),
         );
       }
-      for (const p of pending)
-        console.log([p.result, p.gate, p.task, p.area].filter(Boolean).join(' '));
+      for (const p of pending) console.log([p.result, p.gate, p.task].join(' '));
     }
     return 'results' in report ? exitCode(report.results) : 0;
   } catch (error) {
