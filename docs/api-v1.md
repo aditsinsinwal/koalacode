@@ -494,7 +494,7 @@ More rules:
 - `outsideRepo` changes no decision, and paths outside the repository are not listed. The fact is
   recorded.
 - Asking again with the same `callId` is decided afresh but counted once. A client may have to ask
-  twice for one call.
+  twice for one call. The cap never refuses a call that was already counted.
 - An approval is used up by the first call it allows. The same `callId` may use it again.
 - A call that is destructive and touches a protected path needs an approval for each. Both are used up
   when it is allowed, and `approvalId` names the destructive one.
@@ -732,7 +732,8 @@ Response:
 **Who:** owner, operator; people only.
 
 Ends someone else's lease. The holder's next write gets `staleFence`. Send `approvalId` when the
-policy asks for an approval.
+policy asks for an approval. An `approvalId` that isn't an approval for exactly this lease break gets
+`approvalRequired`, or `approvalPending` while the right one is still waiting.
 
 Errors: `notFound`, `approvalRequired`, `approvalPending`.
 
@@ -915,7 +916,8 @@ With `since`, a `cursor` from an earlier brief, it is only what changed, and `te
 nothing did. `budget` can lower the room's token budget, not raise it.
 
 - Over the budget, the activity digest is dropped first, then the oldest items. The goal, your role and
-  your own leases always stay.
+  your own leases always stay. In a delta, so do the results of your own approval requests.
+- In a delta, an item is as old as its last change, and a decision names the one it replaces.
 - A delta has no nudges. Get them from `GET /v1/nudges?unread=true`, then mark them read. The full brief
   shows unread nudges and does not mark them read.
 - A delta leaves out what the session in `Koala-Session` did itself.
@@ -1461,7 +1463,9 @@ Response:
 
 **Who:** owner; people only.
 
-Changes a name, role or caps. The last owner can't give up the role.
+Changes a name, role or caps. The last owner can't give up the role. Send `approvalId` when the policy
+asks for an approval of a role change. An `approvalId` that isn't an approval for exactly this member and
+role gets `approvalRequired`, or `approvalPending` while the right one is still waiting.
 
 Errors: `notFound`, `approvalRequired`, `approvalPending`.
 

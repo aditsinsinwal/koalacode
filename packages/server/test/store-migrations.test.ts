@@ -1,0 +1,63 @@
+/** KC-110. Migrations are numbered, are never changed once shipped, and run once. */
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { join } from 'node:path';
+import { test } from 'node:test';
+
+import { MIGRATIONS } from '../src/store/migrations.ts';
+import { connect, dump, newRoom, opened, schema, tempFolder } from './helpers.ts';
+
+/**
+ * The SHA-256 of each migration's SQL, as hex. Add a line for a new migration: run this test and copy
+ * the hash it reports. Never change a line that is on `main`, because files made with that migration
+ * exist. Write a new migration instead.
+ */
+const SHIPPED: Record<number, string> = {
+  1: 'a55cc3f97a2412102d3f7dcfe861bb34b465ffa4d520df8842873d7d5cd9a336',
+};
+
+test('migrations are numbered from 1 without gaps', () => {
+  assert.ok(MIGRATIONS.length > 0);
+  assert.deepEqual(
+    MIGRATIONS.map(({ number }) => number),
+    MIGRATIONS.map((_, i) => i + 1),
+  );
+});
+
+test('a shipped migration is never edited', () => {
+  const hashes = MIGRATIONS.map(({ number, sql }) => [
+    number,
+    createHash('sha256').update(sql, 'utf8').digest('hex'),
+  ]);
+  assert.deepEqual(Object.fromEntries(hashes), SHIPPED);
+});
+
+test('user_version is the number of the last migration, and running them again changes nothing', (t) => {
+  const { raw, open } = newRoom(t);
+  const state = () => ({
+    version: raw.prepare('pragma user_version').get()?.['user_version'],
+    schema: schema(raw),
+    rows: dump(raw),
+  });
+  const before = state();
+  assert.equal(before.version, MIGRATIONS.length);
+  open();
+  open();
+  assert.deepEqual(state(), before);
+});
+
+for (const { number } of MIGRATIONS) {
+  test(`a file at version ${number} is brought up to date`, (t) => {
+    const file = join(tempFolder(t), 'old.db');
+    const old = connect(file);
+    for (const migration of MIGRATIONS.slice(0, number)) old.exec(migration.sql);
+    old.exec(`pragma user_version = ${number}`);
+    old.close();
+    opened(file).close();
+    const now = connect(file);
+    const fresh = newRoom(t, () => {});
+    assert.deepEqual(schema(now), schema(fresh.raw));
+    assert.deepEqual(dump(now), dump(fresh.raw));
+    now.close();
+  });
+}

@@ -15,6 +15,7 @@ import type { Id, RepoGlob, RepoPath, Timestamp } from './ids.ts';
 import type { Lease, LeaseProof } from './leases.ts';
 import { AGENT_CLIENTS, type AgentPrincipal, type HumanPrincipal } from './principals.ts';
 import type { Result } from './result.ts';
+import { parseTime } from './time.ts';
 
 /** Who asks. A sub-agent uses its session's principal. */
 export interface Claimant {
@@ -59,12 +60,6 @@ const badTime = () => refuse('invalidInput', { field: 'now', problem: 'bad-forma
 const noItem = () => refuse('notFound', { what: 'item' });
 
 // Time. Valid timestamps all have one form, so their text sorts by time.
-
-function isTimestamp(text: string): boolean {
-  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(text)) return false;
-  const time = Date.parse(text);
-  return !Number.isNaN(time) && new Date(time).toISOString() === text;
-}
 
 function minutesAfter(now: Timestamp, minutes: number): Timestamp {
   return new Date(Date.parse(now) + minutes * 60_000).toISOString();
@@ -240,7 +235,7 @@ export function claimLease(
   Failure<'leaseConflict' | 'invalidInput'>
 > {
   const { now, lastFence } = table;
-  if (!isTimestamp(now)) return badTime();
+  if (parseTime(now) === null) return badTime();
   const globs = distinctGlobs(claim.globs);
   const before = currentLeases(table);
   const matching = before.filter(
@@ -282,7 +277,7 @@ function endLease(
   leaseId: Id,
   allowed: (lease: Lease) => boolean,
 ): Result<LeaseChange, Failure<'notFound' | 'invalidInput'>> {
-  if (!isTimestamp(table.now)) return badTime();
+  if (parseTime(table.now) === null) return badTime();
   const lease = currentLeases(table).find(({ id }) => id === leaseId);
   if (lease === undefined || !allowed(lease)) return noItem();
   return { ok: true, value: changeBetween([lease], [ended(lease)], table.lastFence) };
@@ -312,7 +307,7 @@ export function endSessionLeases(
   mode: 'release' | 'pending',
 ): Result<LeaseChange, Failure<'invalidInput'>> {
   const { now, lastFence } = table;
-  if (!isTimestamp(now)) return badTime();
+  if (parseTime(now) === null) return badTime();
   const before = currentLeases(table).filter(
     (lease) => lease.state === 'live' && lease.holder === session,
   );
@@ -339,7 +334,7 @@ export function handOffLeases(
   toMemberId: Id,
 ): Result<LeaseChange, Failure<'notFound' | 'invalidInput'>> {
   const { now, lastFence } = table;
-  if (!isTimestamp(now)) return badTime();
+  if (parseTime(now) === null) return badTime();
   const ids = new Set(leaseIds);
   const before = currentLeases(table).filter((lease) => mayHandOff(lease, claimant));
   const listed = before.filter(({ id }) => ids.has(id));
@@ -365,7 +360,7 @@ export function acceptLeases(
   leaseIds: readonly Id[],
 ): Result<LeaseChange, Failure<'invalidInput'>> {
   const { now } = table;
-  if (!isTimestamp(now)) return badTime();
+  if (parseTime(now) === null) return badTime();
   const before = currentLeases(table);
   const end = minutesAfter(now, defaultMinutes(claimant));
   let after = before;
@@ -432,7 +427,7 @@ export function checkWrite(
   Pick<Lease, 'id' | 'expiresAt'>[],
   Failure<'staleFence' | 'leaseConflict' | 'leaseRequired' | 'invalidInput'>
 > {
-  if (!isTimestamp(table.now)) return badTime();
+  if (parseTime(table.now) === null) return badTime();
   const used = new Map<Id, Timestamp>();
   const unclaimed: RepoPath[] = [];
   for (const path of new Set(paths)) {
@@ -470,7 +465,7 @@ export function settleApproval(
   },
   now: Timestamp,
 ): Result<Approval, Failure<'alreadyDecided' | 'invalidInput'>> {
-  if (!isTimestamp(now)) return badTime();
+  if (parseTime(now) === null) return badTime();
   if (approval.state !== 'pending' || approval.expiresAt <= now) {
     return refuse('alreadyDecided', { what: 'approval' });
   }

@@ -17,9 +17,9 @@ exception or no active tests.
 All three fail the command. **Pending** names the task that will add a gate and is excluded
 from the totals.
 
-The temporary copy excludes links and `node_modules`. Target tests that use built-ins and
-relative imports. A test that needs an installed dependency will require isolated dependency
-setup before it can serve as evidence.
+The temporary copy excludes links and `node_modules`. The packages in it can import each other by
+name. Target tests that use built-ins, relative imports and our own packages. A test that needs an
+installed dependency will require isolated dependency setup before it can serve as evidence.
 
 ## When a gate lands
 

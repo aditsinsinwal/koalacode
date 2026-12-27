@@ -55,7 +55,7 @@ export interface Approval {
   /** Only a person decides, never an agent. */
   decidedBy: HumanPrincipal | null;
   decidedAt: Timestamp | null;
-  /** True when the requester approved it as the only person in the room with a role. */
+  /** True when the requester approved it as the only active member of the room (D-106). */
   soleHumanSelfApproval: boolean;
 }
 
