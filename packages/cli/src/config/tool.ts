@@ -12,6 +12,8 @@ import { delimiter, isAbsolute, join } from 'node:path';
 export interface System {
   env: NodeJS.ProcessEnv;
   platform: NodeJS.Platform;
+  /** How long one program may run. The CLI leaves it out: a person may need time to unlock. */
+  timeoutMs?: number;
 }
 
 /** Long enough for someone to unlock a keychain, short enough that nothing hangs for good. */
@@ -40,14 +42,14 @@ export function runProgram(
   program: string,
   args: readonly string[],
   env: NodeJS.ProcessEnv,
-  options: { input?: string; cwd?: string } = {},
+  options: { input?: string; cwd?: string; timeoutMs?: number | undefined } = {},
 ): Ran {
   const result = spawnSync(program, args, {
     env,
     encoding: 'utf8',
     input: options.input ?? '',
     cwd: options.cwd,
-    timeout: TIMEOUT_MS,
+    timeout: options.timeoutMs ?? TIMEOUT_MS,
   });
   return result.error
     ? { status: null, stdout: '', stderr: '' }
