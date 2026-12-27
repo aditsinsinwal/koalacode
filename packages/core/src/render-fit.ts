@@ -20,7 +20,7 @@ const FETCH: Record<BriefSectionId, string | null> = {
   'other-leases': 'Call `room_status`.',
   'open-tasks': 'Call `list_tasks`.',
   handoffs: 'Call `read_handoffs`.',
-  decisions: 'See them in the dashboard.',
+  decisions: 'Call `list_decisions`.',
   activity: 'Call `list_events`.',
 };
 
