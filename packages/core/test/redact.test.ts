@@ -445,6 +445,9 @@ test('Basic sign-in and a later JSON Web Token do not take the name of a secret'
     const result = redact(`${start}${SECOND}7`);
     assert.ok(!result.includes(SECOND), result);
   }
+  // Only the later rule finds this key, and the token starts where the key ends.
+  const key = `${'AK'}IA${'A1B2C3D4'.repeat(2)}`;
+  assertRows([[`x\\n${key}${jwt} b`, `x\\n${MARK}${MARK} b`]]);
 });
 
 /** Each ends in a value that can run on into the text after it. */
@@ -581,4 +584,21 @@ test('secrets that touch become one marker, and text with nothing left to remove
     [`(token=${token}).`, `(token=${MARK}).`],
     [`token=${token};${jwt}`, `token=${MARK};${MARK}`],
   ]);
+});
+
+test('invite and setup codes are removed, and shorter words are left alone', () => {
+  for (const prefix of ['inv_', 'setup_']) {
+    for (const code of [`${prefix}${mixed(32)}`, `${prefix}${mixed(41)}_-`]) {
+      const link = 'https://room.example.test/join#';
+      assertRows([
+        [code, MARK],
+        [`${link}${code} is it`, `${link}${MARK} is it`],
+        [`{"setupCode":"${code}"}`, `{"setupCode":"${MARK}"}`],
+        [`first\\n${code}`, `first\\n${MARK}`],
+      ]);
+    }
+    for (const text of [prefix + mixed(31), `${prefix}example`, `x${prefix}${mixed(40)}`]) {
+      assert.equal(redact(text), text);
+    }
+  }
 });

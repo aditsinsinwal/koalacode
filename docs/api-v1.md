@@ -2273,6 +2273,7 @@ characters.
 | Decision or task text, and each part of a handoff | 4,000                                |
 | Nudge                                             | 500                                  |
 | One path or glob                                  | 1,024                                |
+| Folders in one path or glob, with the file name   | 64                                   |
 | Paths in one tool call                            | 200                                  |
 | Globs in one lease or task                        | 50                                   |
 | Events in one batch                               | 100                                  |

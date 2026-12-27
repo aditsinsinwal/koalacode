@@ -1,5 +1,5 @@
 /**
- * KC-110. What can be read and written inside a transaction.
+ * KC-110. KC-111. What can be read and written inside a transaction.
  *
  * Reads and writes: the store's file, through a `Connection`. The rules are in the database, so there
  * are few checks here (`migrations.ts`).
@@ -23,6 +23,20 @@ import {
 
 import { type Connection, StoreError } from './connection.ts';
 
+/** What the store knows about a token. It has only the hash. */
+export interface KnownToken {
+  memberId: Id;
+  /** `null` when it lasts until it is revoked. */
+  expiresAt: Timestamp | null;
+  revokedAt: Timestamp | null;
+}
+
+export interface NewSecret {
+  /** SHA-256, as hex. */
+  hash: string;
+  memberId: Id;
+}
+
 export interface ReadTx {
   /** The clock's time, or that of the last event if it is later. The same for the whole transaction. */
   readonly now: Timestamp;
@@ -37,6 +51,10 @@ export interface ReadTx {
   lastHash(): string | null;
   /** For core's arbiter. Includes expired leases. */
   leaseTable(): LeaseTable;
+  /** Also one that has expired or was revoked. */
+  token(hash: string): KnownToken | null;
+  /** How many of a member's tokens can still be used. */
+  usableTokens(memberId: Id): number;
 }
 
 export interface WriteTx extends ReadTx {
@@ -58,6 +76,14 @@ export interface WriteTx extends ReadTx {
    * each, in the same transaction, before it changes anything else (KC-112).
    */
   applyLeases(change: LeaseChange): void;
+  addToken(token: NewSecret & { expiresAt: Timestamp | null }): void;
+  addInvite(invite: NewSecret & { expiresAt: Timestamp }): void;
+  /** Uses an invite up and returns its member. `null` when it is unknown, used, expired or revoked. */
+  useInvite(hash: string): Id | null;
+  /** Cancels a member's tokens and unused invites. Returns how many tokens could still be used. */
+  revokeAccess(memberId: Id): number;
+  /** Works once for each name. */
+  addKey(name: 'hash_salt', value: string): void;
 }
 
 interface MemberRow extends Omit<Member, 'caps'> {
@@ -180,6 +206,24 @@ export class Reads implements ReadTx {
     };
   }
 
+  token(hash: string): KnownToken | null {
+    const row = this.db.get<KnownToken>(
+      `select member_id as memberId, expires_at as expiresAt, revoked_at as revokedAt
+       from tokens where hash = ?`,
+      hash,
+    );
+    return row ?? null;
+  }
+
+  usableTokens(memberId: Id): number {
+    const row = this.db.get<{ count: number }>(
+      `select count(*) as count from tokens
+       where member_id = ? and revoked_at is null and (expires_at is null or expires_at > ?)`,
+      ...[memberId, this.now],
+    );
+    return row?.count ?? 0;
+  }
+
   protected lastFence(): number {
     return this.db.get<{ fence: number }>('select last_fence as fence from head')?.fence ?? 0;
   }
@@ -241,7 +285,11 @@ export class Writes extends Reads implements WriteTx {
     return sealed.value;
   }
 
-  applyLeases({ changed, ended, lastFence }: LeaseChange): void {
+  applyLeases(change: LeaseChange): void {
+    this.db.whole(() => this.#applyLeases(change));
+  }
+
+  #applyLeases({ changed, ended, lastFence }: LeaseChange): void {
     const ids = [...ended, ...changed.map(({ id }) => id)];
     // The globs of a lease that is listed twice would be mixed up.
     if (new Set(ids).size !== ids.length) this.db.fail(new StoreError('invariant'));
@@ -250,6 +298,48 @@ export class Writes extends Reads implements WriteTx {
     for (const id of ended) this.db.runOne('delete from leases where id = ?', id);
     for (const lease of changed.toSorted((a, b) => a.fence - b.fence)) this.#saveLease(lease);
     if (this.lastFence() !== lastFence) this.db.fail(new StoreError('invariant'));
+  }
+
+  addToken({ hash, memberId, expiresAt }: NewSecret & { expiresAt: Timestamp | null }): void {
+    this.db.runOne(
+      'insert into tokens (hash, member_id, created_at, expires_at) values (?, ?, ?, ?)',
+      ...[hash, memberId, this.now, expiresAt],
+    );
+  }
+
+  addInvite({ hash, memberId, expiresAt }: NewSecret & { expiresAt: Timestamp }): void {
+    this.db.runOne(
+      'insert into invites (hash, member_id, created_at, expires_at) values (?, ?, ?, ?)',
+      ...[hash, memberId, this.now, expiresAt],
+    );
+  }
+
+  useInvite(hash: string): Id | null {
+    const row = this.db.get<{ memberId: Id }>(
+      `update invites set used_at = ?
+       where hash = ? and used_at is null and revoked_at is null and expires_at > ?
+       returning member_id as memberId`,
+      ...[this.now, hash, this.now],
+    );
+    return row?.memberId ?? null;
+  }
+
+  revokeAccess(memberId: Id): number {
+    const usable = this.usableTokens(memberId);
+    this.db.run(
+      'update tokens set revoked_at = ? where member_id = ? and revoked_at is null',
+      ...[this.now, memberId],
+    );
+    this.db.run(
+      `update invites set revoked_at = ?
+       where member_id = ? and used_at is null and revoked_at is null`,
+      ...[this.now, memberId],
+    );
+    return usable;
+  }
+
+  addKey(name: string, value: string): void {
+    this.db.runOne('insert into keys (name, value) values (?, ?)', name, value);
   }
 
   #saveLease(lease: Lease): void {

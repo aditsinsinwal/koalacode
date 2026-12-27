@@ -1,5 +1,5 @@
 /**
- * KC-110. The tables of the store and the rules the database itself enforces (D-110).
+ * KC-110. KC-111. The tables of the store and the rules the database itself enforces (D-110, D-111).
  *
  * Reads and writes: nothing. `store.ts` runs the SQL and registers `eventFits` as `event_fits`.
  *
@@ -163,5 +163,34 @@ create table lease_globs (
 create unique index lease_globs_live on lease_globs (glob_key) where state = 'live';
 `;
 
+/** The check on `hash` refuses a token or code in clear. */
+const SECOND = `
+create table tokens (
+  hash text primary key check (length(hash) = 64 and hash not glob '*[^0-9a-f]*'),
+  member_id text not null references members (id),
+  created_at text not null,
+  expires_at text,
+  revoked_at text
+) strict;
+
+create table invites (
+  hash text primary key check (length(hash) = 64 and hash not glob '*[^0-9a-f]*'),
+  member_id text not null references members (id),
+  created_at text not null,
+  expires_at text not null,
+  used_at text,
+  revoked_at text
+) strict;
+
+-- Secrets of the room itself, in clear. Never show, log or record one.
+create table keys (
+  name text primary key,
+  value text not null
+) strict;
+`;
+
 /** Each runs in a transaction of its own, which also sets `user_version` to its number. */
-export const MIGRATIONS: readonly { number: number; sql: string }[] = [{ number: 1, sql: FIRST }];
+export const MIGRATIONS: readonly { number: number; sql: string }[] = [
+  { number: 1, sql: FIRST },
+  { number: 2, sql: SECOND },
+];
