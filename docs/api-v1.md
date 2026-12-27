@@ -244,7 +244,7 @@ Response:
 
 **Who:** every role.
 
-Everything `koala status` and the status line show. `approvals` holds the pending ones this member
+Everything `koala status` and the status line show. `members` holds the active ones. `approvals` holds the pending ones this member
 asked for or may decide.
 
 Response:
@@ -1524,7 +1524,7 @@ Response:
 
 **Who:** owner; people only.
 
-Cancels all of a member's tokens and unused invites, and frees their leases.
+Cancels all of a member's tokens and unused invites, ends their sessions, and frees their leases.
 
 Errors: `notFound`.
 

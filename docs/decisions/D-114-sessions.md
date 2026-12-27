@@ -19,13 +19,21 @@ back with other details, and what the end of a session, or of a member's access,
 5. **Ending an ended session succeeds**, records nothing and returns no leases. Hooks have little time at the end
    and may send it twice.
 6. **A sub-agent needs a session that has not ended.** Its parent must be a sub-agent of the same session, and the limit of
-   8 levels counts when it is registered. Otherwise the answer is `principalUnresolved`.
-7. **The session is the actor of `session.started` and `session.ended`**, whoever sends the request. So a private session's
-   start and end are private too.
-8. **Revoking a member ends all their sessions**, with a `session.ended` each, before `member.revoked`. After a new invite
+   8 levels counts when it is registered. Otherwise the answer is `principalUnresolved`. So is an id that a sub-agent of
+   another session has. A known sub-agent sent again changes nothing, whatever its parent.
+7. **The session is the actor of everything these three endpoints record**, whoever sends the request: its start and end, its
+   sub-agents, and what happens to its leases. The client is the session's too, and the model of `session.started` is the one in
+   the body. So nothing about a private session is recorded as shared. A resume that changes the channel changes it first.
+8. **Revoking a member ends all their sessions**, with a `session.ended` each, before `member.revoked`. The session is the
+   actor there too. After a new invite
    they start again with a resume.
 9. **The model, worktree and branch of a session are not stored.** Nothing reads them yet. Each event has its own model.
-10. **A session that was never ended stays open.** It holds nothing: its leases expire by themselves.
+10. **`GET /v1/status` lists active members only**, and answers an agent session like its person.
+11. **A session that was never ended stays open.** It holds nothing: its leases expire by themselves.
+
+## Known limits
+
+- The number of sessions and sub-agents of a member has no limit but the request rate. Requests look up only their own.
 
 ## Considered
 

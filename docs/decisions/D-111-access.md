@@ -38,7 +38,7 @@ per token, and loopback by default. This record fills in the rest.
 
 - A request refused before its token is checked, for its `Host` or its body, isn't counted against its address.
 - The key for `callHash` is in the store in clear, because each session needs it.
-- Revoking a member doesn't end their agent sessions yet. They can't be used without a token, but a new invite
+- Revoking a member doesn't end their agent sessions until KC-114 (D-114). They can't be used without a token, but a new invite
   would bring them back. KC-114 ends them.
 
 ## Considered

@@ -1,4 +1,4 @@
-/** KC-111. Every endpoint of the contract behind the same checks, and the order of those checks. */
+/** KC-111. KC-114. Every endpoint of the contract behind the same checks, and the order of those checks. */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
@@ -42,6 +42,10 @@ import {
 const OPEN: Endpoint[] = ['GET /v1/health', 'POST /v1/room', 'POST /v1/join'];
 /** The endpoints with a token that have an answer. The others are for later tasks. */
 const ANSWERED: Endpoint[] = [
+  'GET /v1/status',
+  'POST /v1/sessions',
+  'POST /v1/sessions/{id}/subagents',
+  'POST /v1/sessions/{id}/end',
   'POST /v1/decide',
   'POST /v1/events',
   'GET /v1/events',
@@ -115,10 +119,12 @@ for (const role of ROLES) {
   });
 }
 
-test('every endpoint refuses a session it does not know', async (t) => {
+test('every endpoint but the start of a session refuses a session it does not know', async (t) => {
   const room = await newRoom(t);
   await changesNothing(room, async () => {
     for (const endpoint of GUARDED) {
+      // Its body names the session (D-114).
+      if (endpoint === 'POST /v1/sessions') continue;
       const answer = await example(room, endpoint, room.owner.token, 's_nobody');
       const params = { reason: 'unknown-session' } as const;
       const failure = { code: 'principalUnresolved', params } as const;
