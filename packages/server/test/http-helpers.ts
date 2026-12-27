@@ -387,7 +387,10 @@ function keep(
 }
 
 function checkError(status: number, headers: Record<string, string>, body: Answer['body']) {
-  if (status === 200) return assert.equal('error' in body, false);
+  if (status === 200) {
+    // A denial of `decide` is the only success with an error in it.
+    return assert.equal('error' in body, 'decision' in body && body.decision === 'deny');
+  }
   assert.deepEqual(Object.keys(body), ['error']);
   assert.ok('error' in body);
   const { message, next, ...failure } = body.error;

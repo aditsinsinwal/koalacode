@@ -151,9 +151,16 @@ test('a file from before keeps everything and gets the new tables', async (t) =>
   const now = connect(file);
   const after = dump(now);
   now.close();
-  const { tokens, invites, keys: _keys, ...rest } = after;
-  assert.deepEqual(rest, before);
-  assert.deepEqual([tokens, invites], [[], []]);
+  // Later migrations add tables, and columns at the end of a row.
+  for (const [table, rows] of Object.entries(before)) {
+    const kept = after[table]?.map((text, i) => text.startsWith(rows[i]?.slice(0, -1) ?? '?'));
+    assert.deepEqual(
+      kept,
+      rows.map(() => true),
+      table,
+    );
+  }
+  assert.deepEqual([after['tokens'], after['invites']], [[], []]);
 });
 
 test('a server on such a file sees its room', async (t) => {

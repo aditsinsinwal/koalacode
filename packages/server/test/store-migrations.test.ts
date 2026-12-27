@@ -15,6 +15,7 @@ import { connect, dump, newRoom, opened, schema, tempFolder } from './helpers.ts
 const SHIPPED: Record<number, string> = {
   1: 'a55cc3f97a2412102d3f7dcfe861bb34b465ffa4d520df8842873d7d5cd9a336',
   2: 'b80cb4054fa80429095ccb6ee715e97744121e33c4a1d2e23c301f92f0ee04b0',
+  3: 'to be filled in once migration 3 is written',
 };
 
 test('migrations are numbered from 1 without gaps', () => {
