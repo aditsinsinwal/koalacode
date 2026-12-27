@@ -35,6 +35,13 @@ const SHELL_TOOLS = ['Bash', 'PowerShell', 'Monitor'];
 export const isReadTool = (toolName: string) =>
   Object.hasOwn(FILE_TOOLS, toolName) && FILE_TOOLS[toolName]?.[0] === 'read';
 
+/** The path a file tool names, as written, or `undefined` for any other call. */
+export function toolPath(toolName: string, input: Readonly<Record<string, unknown>>) {
+  const field = Object.hasOwn(FILE_TOOLS, toolName) ? FILE_TOOLS[toolName]?.[1] : undefined;
+  const value = field === undefined ? undefined : input[field];
+  return typeof value === 'string' && value !== '' ? value : undefined;
+}
+
 /** Most serious first. */
 const SEVERITY: readonly DestructiveOperation[] = [
   'force-push',
@@ -45,10 +52,18 @@ const SEVERITY: readonly DestructiveOperation[] = [
 
 const POSIX_DELETE = ['rm', 'rmdir', 'unlink', 'shred'];
 const POWERSHELL_DELETE = ['remove-item', 'rm', 'ri', 'rd', 'rmdir', 'del', 'erase'];
-const RECURSIVE_POSIX = /^(-[A-Za-z]*[rR][A-Za-z]*|--recursive)$/;
 const RECURSIVE_POWERSHELL = /^(-r(e(c(u(r(se?)?)?)?)?)?(:.*)?|\/s)$/i;
 
 const has = (args: readonly string[], pattern: RegExp) => args.some((arg) => pattern.test(arg));
+
+/**
+ * A long flag, or a cluster of short ones holding one of `letters`. Each pattern reads the word once:
+ * one pattern for the whole cluster backtracks for seconds on a built word.
+ */
+const flag = (args: readonly string[], long: RegExp, letters: RegExp) =>
+  args.some((arg) => long.test(arg) || (/^-[A-Za-z]+$/.test(arg) && letters.test(arg)));
+
+const recursivePosix = (args: readonly string[]) => flag(args, /^--recursive$/, /[rR]/);
 
 function git(args: readonly string[]): { found?: DestructiveOperation; quiet: boolean } {
   let at = 0;
@@ -60,7 +75,7 @@ function git(args: readonly string[]): { found?: DestructiveOperation; quiet: bo
   const rewrite = { found: 'history-rewrite' as const, quiet: false };
   switch (sub) {
     case 'push':
-      return has(rest, /^(--force.*|--mirror|--delete|--prune|-[A-Za-z]*[fd][A-Za-z]*|[+:].*)$/)
+      return flag(rest, /^(--force.*|--mirror|--delete|--prune|[+:].*)$/, /[fd]/)
         ? { found: 'force-push', quiet: false }
         : { quiet: false };
     case 'rebase':
@@ -76,19 +91,19 @@ function git(args: readonly string[]): { found?: DestructiveOperation; quiet: bo
     case 'grep':
       return { quiet: true };
     case 'branch':
-      return has(rest, /^(-[A-Za-z]*[DMf][A-Za-z]*|--force)$/) ? rewrite : { quiet: false };
+      return flag(rest, /^--force$/, /[DMf]/) ? rewrite : { quiet: false };
     case 'update-ref':
     case 'reflog':
       return has(rest, /^(-d|delete|expire)$/) ? rewrite : { quiet: false };
     case 'clean':
-      if (!has(rest, /^(--force|-[A-Za-z]*f[A-Za-z]*)$/)) return { quiet: false };
+      if (!flag(rest, /^--force$/, /f/)) return { quiet: false };
       return {
         found: has(rest, /^-[A-Za-z]*d/) ? 'recursive-delete' : 'delete-files',
         quiet: false,
       };
     case 'rm':
       return {
-        found: has(rest, RECURSIVE_POSIX) ? 'recursive-delete' : 'delete-files',
+        found: recursivePosix(rest) ? 'recursive-delete' : 'delete-files',
         quiet: true,
       };
     default:
@@ -205,7 +220,7 @@ export function destructiveIn(command: string, powershell: boolean): Destructive
         if (result.quiet) break;
       } else if (!deleted && deletes.includes(name)) {
         deleted = true;
-        const recursive = has(args, powershell ? RECURSIVE_POWERSHELL : RECURSIVE_POSIX);
+        const recursive = powershell ? has(args, RECURSIVE_POWERSHELL) : recursivePosix(args);
         found.add(recursive ? 'recursive-delete' : 'delete-files');
       } else if (name === 'find' && args.includes('-delete')) {
         found.add('recursive-delete');
