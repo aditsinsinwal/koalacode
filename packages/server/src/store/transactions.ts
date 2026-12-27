@@ -1,5 +1,5 @@
 /**
- * KC-110. KC-111. KC-112. KC-113. KC-114. What can be read and written inside a transaction.
+ * KC-110. KC-111. KC-112. KC-113. KC-114. KC-119. What can be read and written inside a transaction.
  *
  * Reads and writes: the store's file, through a `Connection`. The rules are in the database, so there
  * are few checks here (`migrations.ts`).
@@ -26,6 +26,7 @@ import {
 } from '@koalacode/core';
 
 import { type Connection, StoreError } from './connection.ts';
+import { MemoryReads, MemoryWrites } from './memory.ts';
 
 /** What the store knows about a token. It has only the hash. */
 export interface KnownToken {
@@ -56,6 +57,8 @@ export interface CountedCall {
 export interface ReadTx {
   /** The clock's time, or that of the last event if it is later. The same for the whole transaction. */
   readonly now: Timestamp;
+  /** The goal, decisions, tasks, handoffs and nudges, with the private ones. */
+  readonly memory: MemoryReads;
   room(): { id: Id; settings: RoomSettings } | null;
   member(id: Id): Member | null;
   /** In the order they were added. */
@@ -95,6 +98,7 @@ export interface ReadTx {
 }
 
 export interface WriteTx extends ReadTx {
+  readonly memory: MemoryWrites;
   /** Works once. */
   createRoom(room: { id: Id; settings: RoomSettings }): void;
   saveSettings(settings: RoomSettings): void;
@@ -231,11 +235,13 @@ const dayOf = (time: Timestamp): string => time.slice(0, 10);
 
 export class Reads implements ReadTx {
   readonly now: Timestamp;
+  readonly memory: MemoryReads;
   protected readonly db: Connection;
 
   constructor(db: Connection, now: Timestamp) {
     this.db = db;
     this.now = now;
+    this.memory = new MemoryReads(db);
   }
 
   room() {
@@ -414,6 +420,13 @@ export class Reads implements ReadTx {
 }
 
 export class Writes extends Reads implements WriteTx {
+  override readonly memory: MemoryWrites;
+
+  constructor(db: Connection, now: Timestamp) {
+    super(db, now);
+    this.memory = new MemoryWrites(db);
+  }
+
   createRoom({ id, settings }: { id: Id; settings: RoomSettings }): void {
     this.db.runOne(
       'insert into room (only_row, id, settings) values (1, ?, ?)',

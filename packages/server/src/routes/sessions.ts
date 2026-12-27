@@ -1,5 +1,5 @@
 /**
- * KC-114. Sessions and sub-agents: starting, resuming and ending them (D-114).
+ * KC-114. KC-119. Sessions and sub-agents: starting, resuming and ending them (D-114).
  *
  * Reads and writes: the store, through the transaction it is given.
  */
@@ -7,7 +7,15 @@ import { endSessionLeases, type KnownSession, type ResponseOf } from '@koalacode
 
 import { record } from '../record.ts';
 import { need, refuseInput } from '../refusal.ts';
-import { actorOf, agentOf, asSession, endSession, leaseFacts, settingsOf } from '../rules.ts';
+import {
+  actorOf,
+  agentOf,
+  asSession,
+  endSession,
+  leaseFacts,
+  openHandoffs,
+  settingsOf,
+} from '../rules.ts';
 import type { ReadTx, WriteTx } from '../store/store.ts';
 import type { Call } from './route.ts';
 
@@ -37,8 +45,7 @@ export function startSession(
     me: { id: memberId, name, role },
     failMode: settingsOf(tx).failMode,
     hashSalt,
-    // There are none before KC-119.
-    handoffs: [],
+    handoffs: openHandoffs(tx, memberId).filter(({ to }) => (to.client ?? client) === client),
   };
 }
 

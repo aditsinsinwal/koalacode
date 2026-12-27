@@ -1,10 +1,11 @@
 /**
- * KC-111. KC-112. Records what happened, with who did it.
+ * KC-111. KC-112. KC-119. Records what happened, with who did it.
  *
  * Reads and writes: the store, through the transaction it is given.
  */
 import {
   type Actor,
+  type Channel,
   canSeeEvent,
   type EventData,
   type EventKind,
@@ -37,13 +38,15 @@ export function findVisible(tx: ReadTx, member: Member, id: Id): RoomEvent | nul
   return event !== null && isVisible(event, member) ? event : null;
 }
 
-/** Returns the id of the new event. */
+/** Private when the session is, or the item it is about (D-115, 2). Returns the id of the new event. */
 export function record<K extends EventKind>(
   tx: WriteTx,
   { actor, context }: { actor: Actor; context: RequestContext },
   kind: K,
   data: EventData[K],
+  itemChannel: Channel = 'shared',
 ): Id {
+  const sessionChannel = actor.sessionId === null ? 'shared' : tx.channelOf(actor.sessionId);
   return append(tx, kind, data, {
     actor_id: actor.principal,
     on_behalf_of: actor.onBehalfOf,
@@ -51,7 +54,7 @@ export function record<K extends EventKind>(
     correlation_id: context.correlationId,
     client: context.client,
     model: actor.sessionId === null ? 'unknown' : context.model,
-    channel: actor.sessionId === null ? 'shared' : tx.channelOf(actor.sessionId),
+    channel: itemChannel === 'shared' ? sessionChannel : 'private',
   });
 }
 

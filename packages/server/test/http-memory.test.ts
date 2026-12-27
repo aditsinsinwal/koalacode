@@ -429,3 +429,51 @@ test('the database keeps what was recorded, and what it names exists', async (t)
   assert.equal(update('handoffs', open.id, accepting), 1);
   assert.equal(update('nudges', unread.id, `read_at = '${at(9)}'`), 1);
 });
+
+test('lengths and changes are those of the redacted text', async (t) => {
+  const room = await newTeam(t);
+  const { ana, ben } = room;
+  // Each secret becomes longer. Assembled, because it looks like one.
+  const longer = (limit: number) => `${'password'}=abcd `.repeat(limit / 14).padEnd(limit, 'x');
+  const stored = (limit: number) => `${'password'}=[redacted] `.repeat(limit).slice(0, limit);
+  const fits = (text: string | null, limit: number) => {
+    assert.equal(text?.length, limit);
+    assert.equal(text?.includes('abcd'), false);
+    assert.equal(text?.slice(0, 19), stored(19));
+  };
+  for (const [text, characters] of [
+    [longer(LIMITS.goalText), LIMITS.goalText],
+    ['\u{1f998}'.repeat(LIMITS.goalText), LIMITS.goalText],
+    [`${'password'}=abcd`, 19],
+  ] as const) {
+    const log = await added(room, () => did(room, ana, 'PUT /v1/goal', { body: { text } }));
+    assert.deepEqual(log[0]?.data, { characters });
+    const { goal } = await did(room, ana, 'GET /v1/goal');
+    assert.equal(Array.from(goal?.text ?? '').length, characters);
+  }
+  const { title, itemText, branch, worktree, nudgeText } = LIMITS;
+  const texts = { title: longer(title), text: longer(itemText) };
+  const decision = await did(room, ana, 'POST /v1/decisions', { body: texts });
+  const made = await newTask(room, ana, texts);
+  const change = { ...texts, branch: longer(branch) };
+  const task = ok(await patch(room, ana, made.id, change));
+  for (const item of [decision, made, task]) {
+    fits(item.title, title);
+    fits(item.text, itemText);
+  }
+  fits(task.branch, branch);
+  const part = longer(itemText);
+  const parts = { done: part, remaining: part, openQuestions: part };
+  const names = { branch: longer(branch), worktree: longer(worktree) };
+  const handoff = ok(await handOff(room, ana, ben, { ...parts, ...names }));
+  for (const each of [handoff.done, handoff.remaining, handoff.openQuestions]) fits(each, itemText);
+  fits(handoff.branch, branch);
+  fits(handoff.worktree, worktree);
+  fits(ok(await nudge(room, ana, ben, { text: longer(nudgeText) })).text, nudgeText);
+
+  moveTo(room, 1);
+  const log = await added(room, async () => {
+    assert.deepEqual(ok(await patch(room, ana, made.id, change)), task, 'the same secrets again');
+  });
+  assert.deepEqual(log, []);
+});

@@ -1,5 +1,5 @@
 /**
- * KC-114. GET /v1/status: what a member sees of the room (D-114).
+ * KC-114. KC-119. GET /v1/status: what a member sees of the room (D-114).
  *
  * Reads and writes: the store, through the transaction it is given.
  */
@@ -13,7 +13,7 @@ import {
 } from '@koalacode/core';
 
 import { need } from '../refusal.ts';
-import { currentApprovals, currentLeases } from '../rules.ts';
+import { currentApprovals, currentLeases, openHandoffs } from '../rules.ts';
 import type { ReadTx } from '../store/store.ts';
 import type { Call } from './route.ts';
 
@@ -41,9 +41,10 @@ export function readStatus(
     approvals: currentApprovals(tx)
       .filter(({ state }) => state === 'pending')
       .filter(concernsMember),
-    // There are none before KC-119.
-    unreadNudges: 0,
-    openHandoffs: 0,
+    unreadNudges: tx.memory
+      .nudges()
+      .filter(({ toMemberId, readAt }) => toMemberId === member.id && readAt === null).length,
+    openHandoffs: openHandoffs(tx, member.id).length,
     usage: {
       caps: member.caps,
       toolCallsToday: tx.callsToday(member.id),

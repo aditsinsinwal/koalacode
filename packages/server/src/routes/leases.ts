@@ -1,5 +1,5 @@
 /**
- * KC-113. Leases: reading, claiming, giving back and breaking them (D-113).
+ * KC-113. KC-119. Leases: reading, claiming, giving back and breaking them (D-113).
  *
  * Reads and writes: the store, through the transaction it is given.
  */
@@ -10,7 +10,14 @@ import * as core from '@koalacode/core';
 import { newId } from '../access.ts';
 import { record } from '../record.ts';
 import { need, refuseInput, refuseItem } from '../refusal.ts';
-import { claimantOf, currentLeases, leaseFacts, settingsOf, useApproval } from '../rules.ts';
+import {
+  claimantOf,
+  currentLeases,
+  leaseFacts,
+  recordGivers,
+  settingsOf,
+  useApproval,
+} from '../rules.ts';
 import type { ReadTx, WriteTx } from '../store/store.ts';
 import type { Call } from './route.ts';
 
@@ -28,12 +35,11 @@ export function claimLease(
   call: Call<'POST /v1/leases'>,
   tx: WriteTx,
 ): ResponseOf<'POST /v1/leases'> {
-  const { taskId, ...claim } = call.body;
-  // There are no tasks before KC-119.
-  if (taskId !== undefined) refuseItem();
+  const { taskId } = call.body;
+  if (taskId !== undefined && tx.memory.task(taskId) === null) refuseItem();
   const table = tx.leaseTable();
   const claimant = claimantOf(tx, call.actor);
-  const claimed = need(core.claimLease(table, claimant, { leaseId: newId('l'), ...claim }));
+  const claimed = need(core.claimLease(table, claimant, { leaseId: newId('l'), ...call.body }));
   const { lease, outcome } = claimed;
   tx.applyLeases(claimed);
   const held = globsHeld(tx.leaseTable().leases, claimant.memberId);
@@ -41,15 +47,7 @@ export function claimLease(
     refuseInput('globs', 'too-long');
   }
 
-  const changed = new Map(claimed.changed.map((each) => [each.id, each]));
-  for (const before of table.leases) {
-    if (before.id === lease.id) continue;
-    const after = changed.get(before.id);
-    if (after !== undefined) record(tx, call, 'lease.renewed', leaseFacts(after));
-    if (claimed.ended.includes(before.id)) {
-      record(tx, call, 'lease.released', leaseFacts(before));
-    }
-  }
+  recordGivers(tx, call, table.leases, claimed, new Set([lease.id]));
   const data = leaseFacts(lease);
   const previous = table.leases.find(({ id }) => id === lease.id);
   if (outcome === 'renewed') record(tx, call, 'lease.renewed', data);

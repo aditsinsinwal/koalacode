@@ -10,6 +10,7 @@ import {
   addLease,
   allRefused,
   as,
+  claim,
   deeds,
   did,
   EDITORS,
@@ -331,5 +332,76 @@ test('the events are private when the item or the session is', async (t) => {
         `${item} from ${from}`,
       );
     }
+  }
+});
+
+test('a viewer gets no handoff, and a nudge can go to oneself', async (t) => {
+  const room = await newTeam(t);
+  const { ana, kim } = room;
+  addLeases(room);
+  const sent = { leaseIds: ['l_1'] };
+  await allRefused(room, [
+    [
+      'to a viewer',
+      () => handOff(room, ana, kim, sent, as('s_ana')),
+      invalid('to.memberId', 'not-allowed'),
+    ],
+  ]);
+  const { id } = ok(await nudge(room, ana, ana, {}, as('s_ana')));
+  assert.deepEqual((await page(room, ana, 'GET /v1/nudges')).ids, [id]);
+  assert.equal((await counts(room, ana, as('s_ana2'))).unreadNudges, 1);
+});
+
+test('a handoff accepted outside a session keeps its leases for the next claim', async (t) => {
+  const room = await newTeam(t);
+  const { ana, ben } = room;
+  addLease(room, ana, 's_ana', ['l_1', 1, 'src/**']);
+  const { id } = ok(await handOff(room, ana, ben, { leaseIds: ['l_1'] }, as('s_ana')));
+  const log = await added(room, async () => {
+    const { leases } = ok(await accept(room, ben, id));
+    assert.deepEqual(leases, await leasesOf(room, ana));
+    const [{ state, holder, reservedFor, fence } = assert.fail()] = leases;
+    assert.deepEqual(
+      [state, holder, reservedFor, fence],
+      ['pending', `human:${ben.id}`, ben.id, 2],
+    );
+  });
+  assert.deepEqual(kinds(log), ['lease.taken-over', 'handoff.accepted']);
+  const { id: claimed, state } = ok(await claim(room, ben, as('s_ben'), ['src/**']));
+  assert.deepEqual([claimed, state], ['l_1', 'live']);
+});
+
+test('accepting takes globs from the leases of the session, and the log says so', async (t) => {
+  const room = await newTeam(t);
+  const { ana, ben } = room;
+  addLease(room, ana, 's_ana', ['l_1', 1, 'a.ts']);
+  addLease(room, ana, 's_ana', ['l_2', 2, 'b.ts']);
+  const { id } = ok(await handOff(room, ana, ben, { leaseIds: ['l_1', 'l_2'] }, as('s_ana')));
+  addLease(room, ben, 's_ben', ['l_3', 3, 'a.ts', 'c.ts']);
+  addLease(room, ben, 's_ben', ['l_4', 4, 'b.ts']);
+  const log = await added(room, async () => {
+    const { leases } = ok(await accept(room, ben, id, as('s_ben')));
+    assert.deepEqual(leases.map((lease) => lease.id).sort(), ['l_1', 'l_2'], 'only what moved');
+  });
+  assert.deepEqual(
+    log.map(({ kind, data }) => [kind, (data as { leaseId?: Id }).leaseId]),
+    [
+      ['lease.renewed', 'l_3'],
+      ['lease.released', 'l_4'],
+      ['lease.taken-over', 'l_1'],
+      ['lease.taken-over', 'l_2'],
+      ['handoff.accepted', undefined],
+    ],
+  );
+  assert.deepEqual((log[0]?.data as { globs?: string[] } | undefined)?.globs, ['c.ts']);
+});
+
+test('unread=false filters nothing', async (t) => {
+  const room = await newTeam(t);
+  const { ana, ben } = room;
+  const ids = [ok(await nudge(room, ana, ben)).id, ok(await nudge(room, ana, ben)).id];
+  await markRead(room, ben, ids.slice(0, 1));
+  for (const query of ['', '?unread=false']) {
+    assert.deepEqual((await page(room, ben, 'GET /v1/nudges', query)).ids, ids.toReversed(), query);
   }
 });

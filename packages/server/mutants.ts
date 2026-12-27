@@ -1,5 +1,5 @@
 /**
- * KC-110. KC-111. KC-112. KC-113. KC-114. Pure data. Reads only the literal changes below, one per fresh copy.
+ * KC-110. KC-111. KC-112. KC-113. KC-114. KC-119. Pure data. Reads only the literal changes below, one per fresh copy.
  */
 import type { Mutant } from '../../scripts/kit/mutants.ts';
 
@@ -392,5 +392,86 @@ export const serverMutants = [
     '      .filter((each) => concernsMember(each) || true)',
     "Show approvals that are not the member's to decide.",
     'http-status',
+  ),
+  change(
+    'handoff.channel',
+    'channel filter on handoffs and nudges',
+    'routes/handoffs',
+    '.filter((handoff) => canSeeHandoff(handoff, viewer))',
+    '',
+    'List private handoffs to everyone.',
+    'http-private',
+  ),
+  change(
+    'nudge.own',
+    'channel filter on handoffs and nudges',
+    'routes/handoffs',
+    'isTo(nudge) || nudge.onBehalfOf',
+    'true || nudge.onBehalfOf',
+    "List everyone's nudges.",
+    'http-private',
+  ),
+  change(
+    'memory.cursor',
+    'channel filter on handoffs and nudges',
+    'rules',
+    'if (cursor !== undefined && last === -1) refuseItem();',
+    '',
+    'Take the id of a hidden item as a cursor.',
+    'http-private',
+  ),
+  change(
+    'memory.event-channel',
+    'channel filter on handoffs and nudges',
+    'record',
+    "itemChannel === 'shared' ? sessionChannel : 'private'",
+    'sessionChannel',
+    'Record a private nudge from a shared session as shared.',
+    'http-private',
+  ),
+  change(
+    'handoff.addressee',
+    'only the recipient acts',
+    'routes/handoffs',
+    'id === call.id && to.memberId === member.id',
+    'id === call.id',
+    'Let anyone accept a handoff.',
+    'http-handoffs',
+  ),
+  change(
+    'nudge.addressee',
+    'only the recipient acts',
+    'routes/handoffs',
+    'toMemberId === call.member.id && readAt === null',
+    'readAt === null',
+    'Let anyone mark a nudge as read.',
+    'http-handoffs',
+  ),
+  change(
+    'handoff.once',
+    'a handoff is accepted once',
+    'store/migrations',
+    "select raise(abort, 'a handoff is accepted once');",
+    'select 1;',
+    'Let the database accept a handoff again.',
+    'http-memory',
+  ),
+  change(
+    'task.race',
+    'one winner per task',
+    'routes/memory',
+    'need(claimTask(task, { assigneeId, expectedAssigneeId }, names));',
+    '',
+    'Take a task that someone else has.',
+    'http-memory',
+  ),
+  change(
+    'memory.redaction',
+    'redaction',
+    'rules',
+    'Array.from(redact(text))',
+    'Array.from(text)',
+    'Store a text with the secret in it.',
+    'http-memory',
   ),
 ];
