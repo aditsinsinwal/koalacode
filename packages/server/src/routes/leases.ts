@@ -10,7 +10,7 @@ import * as core from '@koalacode/core';
 import { newId } from '../access.ts';
 import { record } from '../record.ts';
 import { need, refuseInput, refuseItem } from '../refusal.ts';
-import { claimantOf, leaseFacts, settingsOf, useApproval } from '../rules.ts';
+import { claimantOf, currentLeases, leaseFacts, settingsOf, useApproval } from '../rules.ts';
 import type { ReadTx, WriteTx } from '../store/store.ts';
 import type { Call } from './route.ts';
 
@@ -18,7 +18,7 @@ export function readLeases(
   _call: Call<'GET /v1/leases'>,
   tx: ReadTx,
 ): ResponseOf<'GET /v1/leases'> {
-  return { items: tx.leaseTable().leases.filter(({ expiresAt }) => expiresAt > tx.now) };
+  return { items: currentLeases(tx) };
 }
 
 export function claimLease(

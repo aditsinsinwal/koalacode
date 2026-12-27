@@ -14,6 +14,7 @@ import {
   call,
   createRoom,
   events,
+  invalid,
   invite,
   invited,
   join_,
@@ -128,15 +129,17 @@ test('no error, event or log entry repeats a secret', async (t) => {
   for (const { status, text } of errors) {
     if (status !== 200) assert.equal(holds(text, secrets), false, text);
   }
-  // A token in a header that events keep.
-  const headers = { 'Koala-Correlation': token, 'Koala-Causation': token };
-  const body = { name: 'max', role: 'viewer' } as const;
-  ok(await call(room, 'POST /v1/members', { token, body, headers }));
-  for (const [index, code] of [unused, setupCode].entries()) {
+  // A secret in a header that events keep: refused in an id, and never kept from a model.
+  for (const [index, code] of [token, unused, setupCode].entries()) {
     const body = { name: `max-${index}`, role: 'viewer' } as const;
-    const headers = { 'Koala-Correlation': code, 'Koala-Causation': code };
-    ok(await call(room, 'POST /v1/members', { token, body, headers }));
-    assert.equal(events(room).at(-1)?.correlation_id, '[redacted]');
+    for (const header of ['Koala-Correlation', 'Koala-Causation']) {
+      const answer = await call(room, 'POST /v1/members', {
+        ...{ token, body, headers: { [header]: code } },
+      });
+      refused(answer, invalid(header, 'bad-format'), header);
+      assert.equal(holds(answer.text, secrets), false, header);
+    }
+    ok(await call(room, 'POST /v1/members', { token, body, headers: { 'Koala-Model': code } }));
   }
 
   await until(() => room.log.length === room.answers.length, 'one entry for each answer');

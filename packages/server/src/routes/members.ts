@@ -1,5 +1,5 @@
 /**
- * KC-111. Adding a member, inviting them again, and revoking their access.
+ * KC-111. KC-114. Adding a member, inviting them again, and revoking their access.
  *
  * Reads and writes: the store, through the transaction it is given.
  */
@@ -8,7 +8,7 @@ import { type Id, type Member, type ResponseOf, releaseLease } from '@koalacode/
 import { issueInvite, newId } from '../access.ts';
 import { record } from '../record.ts';
 import { refuseInput, refuseItem } from '../refusal.ts';
-import { leaseFacts } from '../rules.ts';
+import { asSession, endSession, leaseFacts } from '../rules.ts';
 import type { ReadTx, WriteTx } from '../store/store.ts';
 import type { Call } from './route.ts';
 
@@ -50,6 +50,9 @@ export function revokeMember(
   if (id === call.actor.memberId && !hasOtherOwner(tx, id)) refuseInput(null, 'last-owner');
   const tokensRevoked = tx.revokeAccess(id);
   releaseLeases(call, tx, id);
+  for (const session of tx.openSessions(id)) {
+    endSession(tx, asSession(tx, session, call.context), session.sessionId);
+  }
   record(tx, call, 'member.revoked', { memberId: id, tokensRevoked });
   return { tokensRevoked };
 }
