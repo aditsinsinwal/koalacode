@@ -291,6 +291,74 @@ for (const { name, wildcard, globs, paths } of FAMILIES) {
   });
 }
 
+const ANY = null;
+
+/**
+ * Whether two sequences can stand for the same thing, straight from the meaning: an ANY either ends here
+ * or takes one more item of the other side. Slow, and only for short sequences.
+ */
+function agree<T>(
+  a: readonly (T | null)[],
+  b: readonly (T | null)[],
+  same: (x: T, y: T) => boolean,
+): boolean {
+  const [x, y] = [a[0], b[0]];
+  if (x === undefined && y === undefined) return true;
+  if (x === ANY) {
+    return agree(a.slice(1), b, same) || (y !== undefined && agree(a, b.slice(1), same));
+  }
+  if (y === ANY) return agree(b, a, same);
+  return x !== undefined && y !== undefined && same(x, y) && agree(a.slice(1), b.slice(1), same);
+}
+
+test('globMatches and globsOverlap agree with a simple matcher on random text', () => {
+  let seed = 124;
+  const below = (limit: number) => {
+    seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648;
+    return Math.floor((seed / 2_147_483_648) * limit);
+  };
+  const pick = (items: readonly string[]) => items[below(items.length)] ?? '';
+  const some = (max: number, make: () => string) => Array.from({ length: 1 + below(max) }, make);
+
+  const chars = ['a', 'a', 'A', 's', 'S', 'ß', 'ẞ', 'e', '\u0301', E_COMPOSED, '\u0345', '🐨'];
+  // In a path, `*` and `**` are ordinary text.
+  const newPath = () => some(4, () => some(4, () => pick([...chars, '*', '*'])).join('')).join('/');
+  const newGlob = () =>
+    some(4, () =>
+      below(4) === 0
+        ? '**'
+        : some(4, () => pick([...chars, '*', '*', '*', '*']))
+            .join('')
+            .replace(/\*+/g, '*'),
+    ).join('/');
+
+  const fold = (text: string) =>
+    text.normalize('NFD').toLowerCase().toUpperCase().normalize('NFC').split('/');
+  const readPath = (path: string) => fold(path).map((part) => Array.from(part));
+  const readGlob = (glob: string) =>
+    fold(glob).map((part) =>
+      part === '**' ? ANY : Array.from(part, (char) => (char === '*' ? ANY : char)),
+    );
+  const sameChar = (x: string, y: string) => x === y;
+  const samePart = (x: readonly (string | null)[], y: readonly (string | null)[]) =>
+    agree(x, y, sameChar);
+
+  const seen = { match: 0, 'no match': 0, overlap: 0, apart: 0 };
+  for (let i = 0; i < 6_000; i++) {
+    const [a, b] = [newGlob(), newGlob()];
+    // Half of the paths are made from the glob, because random ones rarely match.
+    const path = below(2) === 0 ? newPath() : a.replace(/\*+/g, () => pick(['a', 'ß', 's*', '**']));
+    const matches = agree<readonly (string | null)[]>(readGlob(a), readPath(path), samePart);
+    assert.equal(globMatches(a, path), matches, `${a} matches ${path}`);
+    seen[matches ? 'match' : 'no match']++;
+    const overlap = agree<readonly (string | null)[]>(readGlob(a), readGlob(b), samePart);
+    assert.equal(globsOverlap(a, b), overlap, `${a} overlaps ${b}`);
+    assert.equal(globsOverlap(b, a), overlap, `${b} overlaps ${a}`);
+    seen[overlap ? 'overlap' : 'apart']++;
+  }
+  for (const [what, times] of Object.entries(seen)) assert.ok(times >= 500, `${what}: ${times}`);
+});
+
 test('isAbove', () => {
   const rows: [path: string, glob: string, expected: boolean][] = [
     ['src', 'src/api/**', true],

@@ -10,7 +10,15 @@
 import { LIMITS } from './api.ts';
 import type { Approval } from './approvals.ts';
 import type { ErrorCode, ErrorParams, Failure } from './errors.ts';
-import { globKey, globMatches, globsOverlap, isAbove, normaliseGlob } from './glob.ts';
+import {
+  globKey,
+  normaliseGlob,
+  type Parts,
+  partsAbove,
+  partsMeet,
+  readGlob,
+  readPath,
+} from './glob.ts';
 import type { Id, RepoGlob, RepoPath, Timestamp } from './ids.ts';
 import type { Lease, LeaseProof } from './leases.ts';
 import { AGENT_CLIENTS, type AgentPrincipal, type HumanPrincipal } from './principals.ts';
@@ -87,11 +95,23 @@ const nameOf = (names: ReadonlyMap<Id, string>, memberId: Id): string =>
 const reservedMember = (lease: Lease): Id =>
   lease.state === 'pending' && lease.reservedFor !== null ? lease.reservedFor : lease.memberId;
 
-const covers = (lease: Lease, path: RepoPath): boolean =>
-  lease.globs.some((glob) => globMatches(glob, path));
+/**
+ * Works out each answer once, for a request that compares the same globs many times. Make a new one
+ * for every request, so that nothing is remembered between them.
+ */
+function once<T>(answer: (glob: RepoGlob) => T): (glob: RepoGlob) => T {
+  const known = new Map<RepoGlob, T>();
+  return (glob) => {
+    const value = known.get(glob) ?? answer(glob);
+    known.set(glob, value);
+    return value;
+  };
+}
 
-const leasesOverlap = (a: Lease, b: Lease): boolean =>
-  a.globs.some((x) => b.globs.some((y) => globsOverlap(x, y)));
+type ReadGlob = (glob: RepoGlob) => Parts;
+
+const leasesOverlap = (a: Lease, b: Lease, read: ReadGlob): boolean =>
+  a.globs.some((x) => b.globs.some((y) => partsMeet(read(x), read(y))));
 
 /** Who may use a lease: its holder while it is live, and the person it is kept for while pending. */
 function isYours(lease: Lease, { principal, memberId }: Claimant): boolean {
@@ -140,9 +160,11 @@ function findGlobConflict(
   fence: number,
   globs: readonly RepoGlob[],
 ) {
-  return findConflict(table, claimant, fence, (theirs) =>
-    globs.some((glob) => globsOverlap(theirs, glob)) ? 'same' : 'none',
-  );
+  const asked = globs.map(readGlob);
+  return findConflict(table, claimant, fence, (glob) => {
+    const theirs = readGlob(glob);
+    return asked.some((parts) => partsMeet(theirs, parts)) ? 'same' : 'none';
+  });
 }
 
 // Changes. While one is worked out, a lease that has ended is a lease without globs.
@@ -340,11 +362,12 @@ export function handOffLeases(
   const listed = before.filter(({ id }) => ids.has(id));
   if (listed.length !== ids.size) return noItem();
 
+  const read = once(readGlob);
   const moving = new Set(listed);
   // A set also visits what is added on the way, so this goes on until nothing more overlaps.
   for (const lease of moving) {
     for (const other of before) {
-      if (other.state === 'live' && leasesOverlap(lease, other)) moving.add(other);
+      if (other.state === 'live' && leasesOverlap(lease, other, read)) moving.add(other);
     }
   }
   const after = before.map((lease) =>
@@ -389,27 +412,30 @@ function checkPath(
   claimant: Claimant,
   path: RepoPath,
   proofs: readonly LeaseProof[],
+  read: ReadGlob,
 ): Result<Lease, Failure<'staleFence' | 'leaseConflict' | 'leaseRequired'>> {
+  const parts = readPath(path);
+  const matches = once((glob) => partsMeet(read(glob), parts));
   const covering = currentLeases(table).findLast(
     (lease) =>
       lease.state === 'live' &&
       isYours(lease, claimant) &&
       proofs.some(({ leaseId, fence }) => leaseId === lease.id && fence === lease.fence) &&
-      covers(lease, path),
+      lease.globs.some(matches),
   );
   if (covering === undefined) {
     // No proof is good for this path, so one for a lease that covers it, or is unknown, is stale.
     const stale = proofs.find(({ leaseId }) => {
       const lease = table.leases.find(({ id }) => id === leaseId);
-      return lease === undefined || covers(lease, path);
+      return lease === undefined || lease.globs.some(matches);
     });
     if (stale !== undefined) {
       return refuse('staleFence', { leaseId: stale.leaseId, presented: stale.fence });
     }
   }
   const conflict = findConflict(table, claimant, covering?.fence ?? NO_FENCE, (glob) => {
-    if (globMatches(glob, path)) return 'same';
-    return isAbove(path, glob) ? 'below' : 'none';
+    if (matches(glob)) return 'same';
+    return partsAbove(parts, read(glob)) ? 'below' : 'none';
   });
   if (conflict !== null) return conflict;
   return covering === undefined
@@ -428,10 +454,11 @@ export function checkWrite(
   Failure<'staleFence' | 'leaseConflict' | 'leaseRequired' | 'invalidInput'>
 > {
   if (parseTime(table.now) === null) return badTime();
+  const read = once(readGlob);
   const used = new Map<Id, Timestamp>();
   const unclaimed: RepoPath[] = [];
   for (const path of new Set(paths)) {
-    const answer = checkPath(table, claimant, path, proofs);
+    const answer = checkPath(table, claimant, path, proofs, read);
     if (answer.ok) used.set(answer.value.id, answer.value.expiresAt);
     else if (answer.code === 'leaseRequired') unclaimed.push(path);
     else if (unclaimed.length === 0) return answer;
