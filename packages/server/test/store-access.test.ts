@@ -21,9 +21,10 @@ import {
   SAM,
   SETTINGS,
   seal,
+  storeError,
   tempFolder,
 } from './helpers.ts';
-import { call, invited, joined, newRoom, ok, started } from './http-helpers.ts';
+import { call, invited, joined, newRoom, ok, secret, started } from './http-helpers.ts';
 
 const COLUMNS = {
   tokens: ['hash', 'member_id', 'created_at', 'expires_at', 'revoked_at'],
@@ -85,6 +86,9 @@ test('the database refuses a token or invite for nobody, and one hash twice', as
       ['member_id', 'm_nobody'],
       ['member_id', null],
       ['hash', null],
+      // A token or code in clear.
+      ['hash', secret(table === 'tokens' ? 'kc' : 'inv')],
+      ['hash', 'Z'.repeat(64)],
       ['created_at', null],
       ...(table === 'invites' ? ([['expires_at', null]] as const) : []),
     ] as const) {
@@ -95,6 +99,7 @@ test('the database refuses a token or invite for nobody, and one hash twice', as
     insert(db, table, { ...good, hash });
   }
   databaseRefuses({ raw: db }, () => insert(db, 'keys', row(db, 'keys')));
+  storeError(() => room.store().write((tx) => tx.addKey('hash_salt', 'other')), 'invariant');
 });
 
 /** A file as the first version of the store left it, with something in every table. */

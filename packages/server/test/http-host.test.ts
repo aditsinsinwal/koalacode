@@ -71,11 +71,26 @@ test('a rebinding page cannot make the room, even with the setup code', async (t
   ok(await createRoom(room));
 });
 
-test('no page may call, whatever its origin and token', async (t) => {
+test('no page from elsewhere may call, whatever its token', async (t) => {
   const room = await newRoom(t);
   const { token } = room.owner;
   const before = dump(room.raw());
-  const origins = ['http://evil.example', 'null', 'https://127.0.0.1', room.server.url, 'file://'];
+  const { port } = room;
+  const origins = [
+    'http://evil.example',
+    `http://evil.example:${port}`,
+    'null',
+    '',
+    'file://',
+    // This machine, but another server or another scheme.
+    'http://127.0.0.1',
+    `http://127.0.0.1:${port}0`,
+    `http://localhost:${port}`,
+    `https://127.0.0.1:${port}`,
+    `127.0.0.1:${port}`,
+    `http://127.0.0.1:${port}/`,
+    `http://127.0.0.1:${port}, http://evil.example`,
+  ];
   for (const Origin of origins) {
     refused(await withHost(room, `127.0.0.1:${room.port}`, { Origin }), notAllowed, Origin);
     const body = { name: 'ana', role: 'viewer' } as const;
@@ -83,6 +98,21 @@ test('no page may call, whatever its origin and token', async (t) => {
     refused(await call(room, 'POST /v1/members', { token, body, headers }), notAllowed, Origin);
   }
   assert.deepEqual(dump(room.raw()), before);
+});
+
+test("the server's own pages may call, by the name they were opened with", async (t) => {
+  const room = await newRoom(t);
+  const { token } = room.owner;
+  for (const name of ['127.0.0.1', 'localhost', '[::1]']) {
+    const host = `${name}:${room.port}`;
+    assert.equal((await withHost(room, host, { Origin: `http://${host}` })).status, 200, name);
+  }
+  const headers = { Origin: room.server.url };
+  const body = { name: 'ana', role: 'viewer' } as const;
+  ok(await call(room, 'POST /v1/members', { token, body, headers }));
+  // A page that got here through DNS has the same origin as its Host.
+  const evil = `evil.example:${room.port}`;
+  refused(await withHost(room, evil, { Origin: `http://${evil}` }), notAllowed);
 });
 
 test('more names can be allowed, and the others stay refused', async (t) => {

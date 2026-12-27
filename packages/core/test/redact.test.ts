@@ -431,3 +431,20 @@ test('redacting mixed text twice is the same as once', () => {
     }
   }
 });
+
+test('invite and setup codes are removed, and shorter words are left alone', () => {
+  for (const prefix of ['inv_', 'setup_']) {
+    for (const code of [`${prefix}${mixed(32)}`, `${prefix}${mixed(41)}_-`]) {
+      const link = 'https://room.example.test/join#';
+      assertRows([
+        [code, MARK],
+        [`${link}${code} is it`, `${link}${MARK} is it`],
+        [`{"setupCode":"${code}"}`, `{"setupCode":"${MARK}"}`],
+        [`first\\n${code}`, `first\\n${MARK}`],
+      ]);
+    }
+    for (const text of [prefix + mixed(31), `${prefix}example`, `x${prefix}${mixed(40)}`]) {
+      assert.equal(redact(text), text);
+    }
+  }
+});

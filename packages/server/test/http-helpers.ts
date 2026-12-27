@@ -37,8 +37,8 @@ export const HOUR = 3600;
 /** Seconds that an invite lasts. */
 export const INVITE = 72 * HOUR;
 
-/** The specification says `bad-format`. The contract also has `not-json`, so it is written once, here. */
-export const NOT_JSON: InputProblem = 'bad-format';
+/** What the contract calls a body that is not JSON. */
+export const NOT_JSON: InputProblem = 'not-json';
 
 // What node:http does not let a test see from outside.
 
@@ -227,14 +227,6 @@ export async function call<E extends Endpoint>(
   return keep(room, response.status, Object.fromEntries(response.headers), text) as Answer<E>;
 }
 
-/**
- * For requests with node:http, which would otherwise use an agent. The guard that keeps tests off the
- * network throws on the options of an agent (`scripts/test-setup/no-network.mjs`).
- */
-export const direct = (port: number) => ({
-  createConnection: () => connectSocket(port, '127.0.0.1'),
-});
-
 /** Fails as an assertion when `work` takes too long. A timeout of the test itself says less. */
 export async function within<T>(work: Promise<T>, hint: string, ms = DEADLINE): Promise<T> {
   let timer: NodeJS.Timeout | undefined;
@@ -267,8 +259,10 @@ export async function raw(
   const { response, text } = await new Promise<{ response: IncomingMessage; text: string }>(
     (done, fail) => {
       const sent = request({
-        ...direct(room.port),
+        host: '127.0.0.1',
         port: room.port,
+        // A connection of its own.
+        agent: false,
         method,
         path,
         headers: headersFor(token, body !== undefined, {

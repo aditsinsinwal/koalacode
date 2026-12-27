@@ -70,6 +70,15 @@ export class Connection {
     if (this.run(sql, ...values) !== 1) this.fail(new StoreError('invariant'));
   }
 
+  /** For a change in several steps: whatever it throws ends the transaction, as an error here does. */
+  whole(work: () => void): void {
+    try {
+      work();
+    } catch (error) {
+      this.fail(error instanceof StoreError ? error : new StoreError('invariant'));
+    }
+  }
+
   fail(error: StoreError): never {
     this.#failure = error;
     throw error;

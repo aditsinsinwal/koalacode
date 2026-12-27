@@ -235,6 +235,25 @@ test('a refused change leaves nothing behind, also when the caller catches the e
   assert.deepEqual(dump(room.raw), before);
 });
 
+test('a change that is not even a lease ends the transaction for good', (t) => {
+  const room = threeLeases(t);
+  const broken = [{ ...other(), globs: null }, { ...other(), globs: [5] }, null];
+  for (const wrong of broken) {
+    refuses(
+      room,
+      (tx) => {
+        try {
+          // The first lease is gone by the time the second one fails.
+          tx.applyLeases(change([wrong as never], 4, ['l_a']));
+        } catch {}
+        // Nothing more runs, and nothing is committed.
+        storeError(() => tx.room(), 'invariant');
+      },
+      'invariant',
+    );
+  }
+});
+
 test('leases and events of one transaction are undone together', (t) => {
   const room = threeLeases(t);
   refuses(room, (tx) => {

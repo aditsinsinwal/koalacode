@@ -25,6 +25,7 @@ import {
   refused,
   refusedAs,
   secret,
+  until,
 } from './http-helpers.ts';
 
 const tooLarge = invalid(null, 'too-large');
@@ -68,6 +69,29 @@ test('a body that is too large is refused before it has ended', async (t) => {
     refused(await join(room, body, { headers, unfinished: true }), tooLarge, name);
   }
   refused(await probe(room, room.owner.token), notYet, 'the server goes on');
+});
+
+test('a client that sends far too much gets its answer, and can go on', async (t) => {
+  const room = await newRoom(t);
+  const socket = connect(room.port, '127.0.0.1');
+  t.after(() => socket.destroy());
+  let text = '';
+  socket.setEncoding('utf8').on('data', (part: string) => {
+    text += part;
+  });
+  let error: Error | undefined;
+  socket.on('error', (thrown) => {
+    error = thrown;
+  });
+  const head = [`Host: 127.0.0.1:${room.port}`, 'Koala-Version: 1.0', ''].join('\r\n');
+  socket.write(`POST /v1/join HTTP/1.1\r\n${head}Transfer-Encoding: chunked\r\n\r\n`);
+  const size = LIMITS.bodyBytes.toString(16);
+  for (let sent = 0; sent < 40; sent += 1) {
+    socket.write(`${size}\r\n${' '.repeat(LIMITS.bodyBytes)}\r\n`);
+  }
+  socket.write(`0\r\n\r\nGET /v1/health HTTP/1.1\r\n${head}\r\n`);
+  await until(() => error !== undefined || /too-large[\s\S]* 200 OK/.test(text), 'both answers');
+  assert.equal(error, undefined);
 });
 
 test('bytes after a Content-Length that is too low are not part of the body', async (t) => {
@@ -159,6 +183,7 @@ test('a body has to say that it is JSON', async (t) => {
     'application/jsonp',
     'text/plain; application/json',
     'text/plain, application/json',
+    'application/json; charset=utf-16',
   ];
   for (const type of wrong) {
     const answer: Answer = await typed(type);
@@ -194,5 +219,7 @@ test('a client that breaks off changes nothing, and the server goes on', async (
   }
   refused(await probe(room, token), notYet);
   assert.deepEqual(dump(room.raw()), before);
+  // Nobody got an answer, so the log shows none, and no failure of the server.
+  assert.equal(room.log.length, room.answers.length);
   ok((await raw(room, { path: '/v1/members', token, body })) as never);
 });

@@ -8,17 +8,19 @@ import {
   type Answer,
   badToken,
   call,
-  direct,
   FROM,
+  invalid,
   invite,
   join_,
   joined,
+  NOT_JSON,
   newRoom,
   newServer,
   notYet,
   ok,
   probe,
   type Running,
+  raw,
   refused,
   secret,
   slowDown,
@@ -82,6 +84,15 @@ test('each token has its own count, also for one member', async (t) => {
   refused(await probe(room, ana.token, { [FROM]: '192.0.2.1' }), slowDown(1));
 });
 
+test('a token that is limited takes nothing from its address', async (t) => {
+  const room = await newRoom(t);
+  freeze(room);
+  const send = () => probe(room, room.owner.token);
+  await burst(send, 101);
+  for (let sent = 0; sent < 25; sent += 1) refused(await send(), slowDown(1));
+  assert.equal(await burst(() => anonymous(room), 21), 20);
+});
+
 test('without a valid token, an address may send 20 at once and one every 3 seconds', async (t) => {
   const room = await newRoom(t);
   const send = () => anonymous(room);
@@ -105,20 +116,31 @@ test('failed and open requests of an address count together', async (t) => {
   const code = await invite(room, ana.id);
   freeze(room);
   // Guesses share one count, whatever they guess.
-  for (let sent = 0; sent < 17; sent += 1) {
+  for (let sent = 0; sent < 18; sent += 1) {
     refused(await probe(room, secret('kc', String.fromCharCode(97 + sent))), badToken('unknown'));
   }
   refused(await join_(room, secret('inv')), badToken('invite-invalid'));
   refused(await anonymous(room), badToken('missing'));
-  ok(await call(room, 'GET /v1/health'));
 
   refused(await probe(room, secret('kc')), slowDown(3), 'unknown token');
   refused(await join_(room, code), slowDown(3), 'join');
-  refused(await call(room, 'GET /v1/health'), slowDown(3), 'health');
   refused(await probe(room, ana.token), notYet, 'a valid token from the same address');
   refused(await anonymous(room, '192.0.2.1'), badToken('missing'), 'another address');
   room.ticks.now += 3000;
   ok(await join_(room, code));
+});
+
+test('health and requests refused before the token check are not counted', async (t) => {
+  const room = await newRoom(t);
+  freeze(room);
+  for (let sent = 0; sent < 25; sent += 1) {
+    ok(await call(room, 'GET /v1/health'));
+    const headers = { Host: 'evil.example' };
+    refused(await raw(room, { path: '/v1/join', headers }), invalid(null, 'not-allowed'));
+    refused(await raw(room, { path: '/v1/join', body: '{' }), invalid(null, NOT_JSON));
+  }
+  assert.equal(await burst(() => anonymous(room), 21), 20);
+  ok(await call(room, 'GET /v1/health'));
 });
 
 test('the setup code cannot be guessed quickly', async (t) => {
@@ -175,7 +197,6 @@ test('the counts of many addresses do not fill the memory', async (t) => {
     return result;
   };
   const agent = new Agent({ keepAlive: true, maxSockets: 50 });
-  Object.assign(agent, direct(room.port));
   const statuses = new Set<number | undefined>();
   const send = (index: number) =>
     new Promise<void>((done, fail) => {

@@ -20,6 +20,7 @@ import {
   invited,
   join_,
   joined,
+  listening,
   newRoom,
   newServer,
   noItem,
@@ -146,6 +147,15 @@ test('a wrong setup code is refused in one way, and the right one still works', 
   ok(await createRoom(running));
 });
 
+test('a caller whose address is not known is not on this machine', async (t) => {
+  const running = await newServer(t);
+  // As Node reports it once the client has gone.
+  listening.at(-1)?.prependListener('request', ({ socket }) => {
+    Object.defineProperty(socket, 'remoteAddress', { value: undefined, configurable: true });
+  });
+  refused(await createRoom(running), badToken('setup-invalid'));
+});
+
 for (const from of ['127.0.0.1', '::ffff:127.0.0.1', '::1', '127.8.9.10']) {
   test(`a room can be made from ${from}`, async (t) => {
     ok(await createRoom(await newServer(t), {}, { [FROM]: from }));
@@ -159,6 +169,9 @@ test('there is one room, whatever the setup code', async (t) => {
   await changesNothing(running, async () => {
     for (const setupCode of [right, secret('setup'), 'x']) {
       refused(await createRoom(running, { setupCode }), invalid(null, 'room-exists'));
+      // Another machine learns nothing about the room.
+      const away = await createRoom(running, { setupCode }, { [FROM]: '192.0.2.7' });
+      refused(away, badToken('setup-invalid'));
     }
   });
 });
@@ -299,6 +312,25 @@ test('a forgotten member gets no invite', async (t) => {
   });
 });
 
+test('the token of a forgotten member is refused, also when nobody revoked it', async (t) => {
+  const room = await newRoom(t);
+  const { id, token } = await joined(room, 'ana');
+  const member: Member = { ...memberOf(room, id), name: 'forgotten-1', state: 'forgotten' };
+  room.store().write((tx) => tx.saveMember(member));
+  refused(await call(room, 'GET /v1/status', { token }), badToken('revoked'));
+});
+
+test('a forgotten member cannot join with an invite that is left', async (t) => {
+  const room = await newRoom(t);
+  const ana = await joined(room, 'ana');
+  const code = await invite(room, ana.id);
+  const member: Member = { ...memberOf(room, ana.id), name: 'forgotten-1', state: 'forgotten' };
+  room.store().write((tx) => tx.saveMember(member));
+  await changesNothing(room, async () => {
+    refused(await join_(room, code), badToken('invite-invalid'));
+  });
+});
+
 test('joining makes a member active once, and joinedAt stays', async (t) => {
   const room = await newRoom(t);
   const { id, code } = await invited(room, 'ana');
@@ -316,8 +348,10 @@ test('an invite lasts 72 hours', async (t) => {
   const [early, late] = [await invited(room, 'ana'), await invited(room, 'kim')];
   room.clock.now = new Date(at(INVITE - 0.001));
   ok(await join_(room, early.code));
-  room.clock.now = new Date(at(INVITE + 0.001));
-  refused(await join_(room, late.code), badToken('invite-invalid'));
+  for (const after of [0, 0.001]) {
+    room.clock.now = new Date(at(INVITE + after));
+    refused(await join_(room, late.code), badToken('invite-invalid'), `${after} s`);
+  }
   assert.equal(memberOf(room, late.id).state, 'invited');
 });
 
@@ -367,6 +401,18 @@ test('every invite that does not work gets the same answer', async (t) => {
 
 test('nobody joins before there is a room', async (t) => {
   refused(await join_(await newServer(t), secret('inv')), badToken('invite-invalid'));
+});
+
+test('every byte of a code is random', async (t) => {
+  const room = await newRoom(t);
+  const codes: Buffer[] = [];
+  for (let made = 0; made < 8; made += 1) {
+    const code = await invite(room, room.owner.id);
+    codes.push(Buffer.from(code.slice('inv_'.length), 'base64url'));
+  }
+  for (let index = 0; index < 32; index += 1) {
+    assert.ok(new Set(codes.map((code) => code[index])).size > 1, `byte ${index}`);
+  }
 });
 
 // Revoking. What it does to leases is in http-revoke.test.ts.

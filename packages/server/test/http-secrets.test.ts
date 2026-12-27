@@ -110,6 +110,8 @@ test('no error, event or log entry repeats a secret', async (t) => {
   await send('/v1/join', { inviteCode: secrets[2] });
   await send('/v1/join', { inviteCode: [unused] });
   await send('/v1/join', { inviteCode: unused, [token]: 1 });
+  await send('/v1/join', { [unused]: 1 });
+  await send('/v1/room', { [setupCode]: 1 });
   await send('/v1/join', `{"inviteCode":"${unused}"`);
   await send('/v1/room', { setupCode, ownerName: token, settings: SETTINGS });
   await send(`/v1/${token}?code=${unused}`);
@@ -130,6 +132,12 @@ test('no error, event or log entry repeats a secret', async (t) => {
   const headers = { 'Koala-Correlation': token, 'Koala-Causation': token };
   const body = { name: 'max', role: 'viewer' } as const;
   ok(await call(room, 'POST /v1/members', { token, body, headers }));
+  for (const [index, code] of [unused, setupCode].entries()) {
+    const body = { name: `max-${index}`, role: 'viewer' } as const;
+    const headers = { 'Koala-Correlation': code, 'Koala-Causation': code };
+    ok(await call(room, 'POST /v1/members', { token, body, headers }));
+    assert.equal(events(room).at(-1)?.correlation_id, '[redacted]');
+  }
 
   await until(() => room.log.length === room.answers.length, 'one entry for each answer');
   assert.equal(holds(JSON.stringify([events(room), room.log]), secrets), false);

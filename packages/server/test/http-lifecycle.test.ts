@@ -13,7 +13,6 @@ import {
   badToken,
   call,
   createRoom,
-  direct,
   events,
   folderFor,
   invited,
@@ -70,6 +69,14 @@ test('a host that is not loopback needs the flag', async (t) => {
   assert.equal(await startFails({ file, host: '192.0.2.1', allowedHosts: ['a'] }), 'notPrivate');
 });
 
+test('a host that stands for every address needs the names to expect', async (t) => {
+  const flag = { file: newFile(t), privateNetwork: true };
+  for (const host of ['0.0.0.0', '::', '', '0', '0.0', '::0', '::ffff:0.0.0.0']) {
+    assert.equal(await startFails({ ...flag, host }), 'noAllowedHosts', host);
+    assert.equal(await startFails({ ...flag, host, allowedHosts: [] }), 'noAllowedHosts', host);
+  }
+});
+
 test('an address that this machine does not have', async (t) => {
   const options = { file: newFile(t), host: '192.0.2.1', privateNetwork: true };
   assert.equal(await startFails(options), 'cannotListen');
@@ -105,6 +112,8 @@ test('slow clients and many connections have a limit', async (t) => {
   assert.equal(server.headersTimeout, 10_000);
   assert.equal(server.requestTimeout, 30_000);
   assert.equal(server.maxConnections, 200);
+  // Node looks for slow clients this often. Its own default is 30 seconds.
+  assert.equal(Reflect.get(server, 'connectionsCheckingInterval'), 1000);
 });
 
 // Stopping.
@@ -115,8 +124,9 @@ test('closing waits for a request that is running', async (t) => {
   let closed = false;
   let answer = '';
   const running = request({
-    ...direct(room.port),
+    host: '127.0.0.1',
     port: room.port,
+    agent: false,
     method: 'POST',
     path: '/v1/members',
     headers: {
@@ -136,8 +146,9 @@ test('closing waits for a request that is running', async (t) => {
       response.on('end', () => done(response.statusCode));
     });
   });
+  const arrived = new Promise((done) => listening.at(-1)?.once('request', done));
   running.write(body.slice(0, 10));
-  await new Promise((done) => setTimeout(done, 50));
+  await within(arrived, 'the request');
   const closing = room.server.close().then(() => {
     closed = true;
   });
@@ -247,4 +258,55 @@ test('a later endpoint answers for its room', async (t) => {
   room.store().write((tx) => tx.saveSettings({ ...SETTINGS, failMode: 'closed' }));
   const params = { reason: 'server-error', failMode: 'closed' } as const;
   refused(await probe(room, room.owner.token), { code: 'roomUnreachable', params });
+});
+
+test('a log that fails does not stop the room', async (t) => {
+  const log = () => {
+    throw new Error('disk full');
+  };
+  const room = await newRoom(t, { log });
+  await works(room, room.owner.token);
+});
+
+test('an error of the socket while it runs does not end the process', async (t) => {
+  const running = await newServer(t);
+  // What Node does when it can't accept a connection, for example with too many open files.
+  listening.at(-1)?.emit('error', new Error('accept EMFILE'));
+  ok(await call(running, 'GET /v1/health'));
+});
+
+test('while it closes, every answer ends its connection', async (t) => {
+  const running = await newServer(t);
+  const { port } = running;
+  const server = listening.at(-1) ?? assert.fail('it is not a node:http server');
+  const lines = ['GET /v1/health HTTP/1.1', `Host: 127.0.0.1:${port}`, '', ''].join('\r\n');
+  // Both keep their connection open, and would go on with it.
+  const open = () => {
+    const socket = connect(port, '127.0.0.1');
+    let text = '';
+    socket.on('data', (part) => {
+      text += part;
+    });
+    socket.on('error', () => {});
+    const ended = new Promise<string>((done) => socket.on('close', () => done(text)));
+    return { socket, ended, connected: new Promise((done) => socket.once('connect', done)) };
+  };
+  const [held, late] = [open(), open()];
+  await Promise.all([held.connected, late.connected]);
+  const arrived = new Promise((done) => server.once('request', done));
+  held.socket.write(lines.replace('\r\n\r\n', '\r\nTransfer-Encoding: chunked\r\n\r\n'));
+  await arrived;
+  const closing = running.server.close();
+  late.socket.write(lines);
+  assert.match(await within(late.ended, 'the late answer'), /200 OK[\s\S]*\r\nConnection: close/);
+  held.socket.write('0\r\n\r\n');
+  assert.match(await within(held.ended, 'the answer'), /200 OK[\s\S]*\r\nConnection: close/);
+  await within(closing, 'closing');
+});
+
+test('a store that opens but cannot be read', async (t) => {
+  const clock = () => {
+    throw new Error('no clock');
+  };
+  assert.equal(await startFails({ file: newFile(t), clock }), 'storeUnavailable');
 });
