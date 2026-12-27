@@ -526,3 +526,59 @@ test('many secrets that run into each other take less than a second', () => {
     }
   }
 });
+
+test('a value does not hide the name of the next one, also for the same rule', () => {
+  const long = `${FIRST}${FIRST}`;
+  assertRows([
+    [`token=${FIRST};api_key: ${SECOND}7`, `token=${MARK} ${MARK}`],
+    [`password=${FIRST};api_key: ${SECOND}7 b`, `password=${MARK} ${MARK} b`],
+    [`--password a;--token ${SECOND} b`, `--password ${MARK} ${MARK} b`],
+    [
+      `Authorization: Basic ${FIRST};Authorization: Basic ${SECOND} b`,
+      `Authorization: Basic ${MARK};Authorization: Basic ${MARK} b`,
+    ],
+    [`Bearer ${long}-Bearer ${long} b`, `Bearer ${MARK} ${MARK} b`],
+    [`password="a password="${SECOND}" b`, `password="${MARK}"${MARK}" b`],
+    [`"Cookie: a; Set-Cookie": sid=${SECOND}`, `"Cookie: ${MARK}": ${MARK}`],
+    [`--password a;--token 123456 b`, `--password ${MARK} ${MARK} b`],
+    [`token=${FIRST};secret_access_key_name: ${SECOND}7`, `token=${MARK} ${MARK}`],
+    // The first value is a word, which stays.
+    [`token=see-the-wiki-page;api_key: ${FIRST}`, `token=see-the-wiki-page;api_key: ${MARK}`],
+    // A quoted header still ends at its quote.
+    ['"Cookie: a; Cookie: b" -v x', `"Cookie: ${MARK}" -v x`],
+  ]);
+  // Here the marker takes the closing quote of the first value, so a second time would remove more.
+  const listed = redact(`"--token", "a '--token', 'b" ${SECOND}' c`);
+  assert.equal(listed, `"--token", "${MARK}' c`);
+  // The name is far from the end of the value that holds it.
+  const far = redact(`--token 'a --password "${'b '.repeat(50)}' ${SECOND}" c`);
+  assert.equal(far, `--token '${MARK}" c`);
+});
+
+test('a Bearer token after an escaped line break is removed', () => {
+  for (const space of ['\\n', '\\r\\n', '\\t']) {
+    assertRows([[`x${space}Bearer ${SECOND} b`, `x${space}Bearer ${MARK} b`]]);
+  }
+});
+
+test('a SendGrid key that starts at the end of another token is removed', () => {
+  const key = `SG.${mixed(16)}.${mixed(16)}`;
+  assertRows([[`a xoxb-${mixed(10)}-${key} b`, `a ${MARK} b`]]);
+});
+
+test('secrets that touch become one marker, and text with nothing left to remove stays', () => {
+  const token = roomToken();
+  assertRows([
+    // The name joins what is before it and after it.
+    [`Authorization: Basic abc${token}`, `Authorization: Basic ${MARK}`],
+    [`token=abc,${token},def b`, `token=${MARK} b`],
+    // One rule removes the name, and what another finds after it starts right there.
+    ['Authorization: Basic password=@hunter b', `Authorization: Basic ${MARK} b`],
+    // Only a name or signs are left between the markers.
+    [`Bearer ${token}=token=${FIRST}`, `Bearer ${MARK}=token=${MARK}`],
+    [`Authorization: Basic token=${FIRST}`, `Authorization: Basic token=${MARK}`],
+    [`Authorization: Basic password=${FIRST}`, `Authorization: Basic ${MARK}${MARK}`],
+    [`(token=${token}).`, `(token=${MARK}).`],
+    [`token=${token};${jwt}`, `token=${MARK};${MARK}`],
+  ]);
+});
