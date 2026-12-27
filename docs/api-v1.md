@@ -485,7 +485,9 @@ The server checks in this order and answers with the first failure:
 More rules:
 
 - A read needs no lease. A command that changes files the client can name is a `write`.
-- A lease counts only when its current fence is in `leases`.
+- A lease counts only when its current fence is in `leases`. A stale one matters only for a path that
+  no current lease covers.
+- A write to a folder conflicts with someone else's lease below it.
 - `paths: null` means the client can't tell what a command will touch. The server then checks the
   role, the cap and `destructive`. A `write` with `null` paths is refused with `invalidInput`. Edits
   that slip through are found later by `koala audit`.
@@ -671,9 +673,14 @@ Claims paths. The default is 60 minutes, and the most is 480.
 
 - It is all or nothing. If any glob overlaps someone else's lease, the answer is `leaseConflict`.
 - An agent session holds the lease itself. Its sub-agents share it.
-- Claiming exactly the globs you already hold renews the lease and keeps its fence.
-- A person claiming from the CLI gets a `pending` lease, kept for them. The first of their sessions
-  to claim the same globs takes it over, with a new fence.
+- Claiming exactly the globs you already hold renews the lease and keeps its fence. It never ends
+  sooner than before.
+- Claiming only some globs of a lease you hold moves those globs to the new lease. The old lease keeps
+  the rest and its fence.
+- A person claiming from the CLI gets a `pending` lease, kept for them for 30 minutes unless they ask
+  for another time. The first of their sessions to claim the same globs takes it over, with a new
+  fence.
+- Paths that differ only in case or in Unicode form count as the same path. `src/**` also covers `src`.
 - Two sessions of the same member conflict with each other too.
 
 Errors: `leaseConflict`.
@@ -1185,6 +1192,8 @@ Stores a handoff to another member, or to yourself in another client.
 - `confirmedByMember` must be `true`: the member has read this exact text and agreed to store it.
   Never set it for a draft they have not seen.
 - The leases in `leaseIds` become `pending` for the recipient for 30 minutes.
+- The session's live leases that overlap one of them go too, or the recipient could not accept. The
+  `leaseIds` in the response lists every lease that moved.
 
 Errors: `notFound`.
 
@@ -2257,7 +2266,7 @@ characters.
 | Events in one batch                               | 100                                  |
 | Items on one page                                 | 100                                  |
 | Lease                                             | 60 minutes unless asked, at most 480 |
-| Pending lease                                     | 30 minutes                           |
+| Pending lease                                     | 30 minutes unless asked              |
 | Approval request                                  | 24 hours                             |
 | Invite                                            | 72 hours                             |
 | Custom retention                                  | 1 to 3,650 days                      |

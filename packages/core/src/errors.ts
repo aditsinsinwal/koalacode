@@ -24,7 +24,7 @@ export interface ErrorParams {
   leaseConflict: {
     globs: RepoGlob[];
     holderName: string;
-    /** `null` when the person claimed it themselves. */
+    /** `null` when the person claimed it themselves, or while it is pending for them. */
     holderClient: AgentClient | null;
     expiresAt: Timestamp;
   };
