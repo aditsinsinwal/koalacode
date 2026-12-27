@@ -147,7 +147,10 @@ export interface Store {
  * Where a connection for this folder would be saved. It fails if the config directory cannot be
  * written, so that nobody uses up a single-use code first.
  */
-export function prepareConnection(cwd: string, system: System = thisSystem()): ConfigResult<Store> {
+export function prepareConnection(
+  cwd: string,
+  system: System & { fileOnly?: boolean } = thisSystem(),
+): ConfigResult<Store> {
   try {
     const place = locate(cwd, system);
     if (!place.ok) return place;
@@ -156,7 +159,7 @@ export function prepareConnection(cwd: string, system: System = thisSystem()): C
       writePrivateFile(dirs, `${file}.probe`, '');
       removeFile(`${file}.probe`);
     }
-    const keychain = findKeychain(system)?.store ?? null;
+    const keychain = system.fileOnly ? null : (findKeychain(system)?.store ?? null);
     return { ok: true, value: { keychain, account, recordFile: record, tokenFile } };
   } catch {
     return fail('configDirUnusable');
@@ -167,7 +170,7 @@ export function prepareConnection(cwd: string, system: System = thisSystem()): C
 export function saveConnection(
   cwd: string,
   connection: Connection,
-  system: System = thisSystem(),
+  system: System & { fileOnly?: boolean } = thisSystem(),
 ): ConfigResult<{ tokenStore: TokenStore }> {
   try {
     const place = locate(cwd, system);
@@ -185,7 +188,7 @@ export function saveConnection(
     };
     if (!isToken(token) || !isRoomRecord(record)) return fail('invalidInput');
 
-    const keychain = findKeychain(system);
+    const keychain = system.fileOnly ? undefined : findKeychain(system);
     if (keychain?.save(account, token)) record.tokenStore = keychain.store;
     // Do not leave an older or half-written entry behind when the file is used.
     else keychain?.remove(account);

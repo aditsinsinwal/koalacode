@@ -4,12 +4,12 @@
  * Purity: I/O through the `Io` it is given.
  * Reads: the arguments, the environment it is given, and this package's manifest.
  *
- * Everything written goes through `redact`, so a room token is never shown, whatever text reached
- * it.
+ * Only freshly issued invite links from init may include an invite code.
  */
 import { readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import { type CliError, EXIT, EXIT_MEANINGS, localError, roomError, usageError } from './errors.ts';
+import { initCommand } from './init.ts';
 import { joinCommand, uninstallCommand } from './join.ts';
 import { type Ask, createPrompt, type Prompt } from './prompt.ts';
 import { detectSession, type Session } from './session.ts';
@@ -40,7 +40,9 @@ export interface Context {
 
 export type Outcome =
   /** `value` is what `--json` prints. `text` is for a person. */
-  { ok: true; value: unknown; text: string } | { ok: false; error: CliError };
+  | { ok: true; value: unknown; text: string }
+  | { ok: true; invites: { name: string; link: string }[] }
+  | { ok: false; error: CliError };
 
 export interface Command {
   name: string;
@@ -125,7 +127,7 @@ function helpCommand(commands: () => readonly Command[]): Command {
   };
 }
 
-export const COMMANDS: readonly Command[] = [joinCommand, uninstallCommand];
+export const COMMANDS: readonly Command[] = [initCommand, joinCommand, uninstallCommand];
 
 async function dispatch(argv: string[], io: Io, commands: Command[]): Promise<Outcome> {
   const at = argv.findIndex((word) => !word.startsWith('-'));
@@ -218,7 +220,11 @@ export async function run(
   }
 
   if (outcome.ok) {
-    io.stdout(redact(`${json ? JSON.stringify(outcome.value) : outcome.text}\n`));
+    if ('invites' in outcome) {
+      const invites = outcome.invites;
+      const links = invites.map(({ name, link }) => `${name}: ${link}`).join('\n');
+      io.stdout(`${json ? JSON.stringify({ invites }) : links}\n`);
+    } else io.stdout(redact(`${json ? JSON.stringify(outcome.value) : outcome.text}\n`));
     return EXIT.ok;
   }
   const { code, params, message, next, exit } = outcome.error;
