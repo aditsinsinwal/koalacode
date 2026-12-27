@@ -154,7 +154,6 @@ test('closing finishes the requests at both addresses, then nobody listens', asy
   // It never says anything, not even to agree on a key.
   const accepted = once(away.server, 'connection');
   const silent = connect(away.reach(), '127.0.0.1');
-  t.after(() => silent.destroy());
   silent.on('error', () => {});
   await within(accepted, 'the silent client', LIMIT);
   let closed = false;
@@ -166,7 +165,8 @@ test('closing finishes the requests at both addresses, then nobody listens', asy
   open();
   refused(await far, badToken('setup-invalid'));
   assert.equal((await near).status, 200);
-  await within(closing, 'closing', LIMIT);
+  // Later, cleaning up would wait for it.
+  await within(closing, 'closing', LIMIT).finally(() => silent.destroy());
   assert.deepEqual(await Promise.all(ports.map(refusedAt)), ['ECONNREFUSED', 'ECONNREFUSED']);
   assert.equal(existsSync(`${file}-wal`), false, 'the store is closed');
 });

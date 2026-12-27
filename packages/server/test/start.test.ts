@@ -11,7 +11,7 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { type TestContext, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -83,6 +83,11 @@ function person(t: TestContext) {
       one.signal();
       one.signal();
       await one.exit().catch(() => {});
+    }
+    // What a broken command leaves open would keep the process alive.
+    for (const server of listening) {
+      server.close();
+      server.closeAllConnections();
     }
   });
   const home = join(folder, 'home');
@@ -271,8 +276,7 @@ test('an address that stands for all networks is refused, also with a certificat
   const den = certificate(folder, 'den', NAMES);
   for (const host of ['0.0.0.0', '::', '0', '0.0', '::0', '::ffff:0.0.0.0']) {
     const one = start(['--port', '0', ...secureArgs(host, den)]);
-    // D-118 leaves open whether this is a wrong option or a server that can't start.
-    assert.ok([1, 2].includes(await one.exit()), `${host}: ${one.said()}`);
+    assert.equal(await one.exit(), 2, `${host}: ${one.said()}`);
     isClear(one.problem(), host);
   }
   assert.equal(doors.length, 0);
@@ -283,13 +287,16 @@ test('an address that stands for all networks is refused, also with a certificat
 test("the file is in the person's data folder, unless --file names another", async (t) => {
   const { folder, home, start } = person(t);
   const data = join(folder, 'data');
+  // Relative, but not in the repository, in case it is used after all.
+  const unwanted = join(folder, 'unwanted');
+  const XDG_DATA_HOME = relative(process.cwd(), unwanted);
   const usual = join(home, '.local', 'share', DEFAULT_FILE);
   const other = join(folder, 'other.sqlite');
   const third = join(folder, 'third', DEFAULT_FILE);
   const cases: [string, string[], Settings][] = [
     [usual, [], {}],
     [usual, [], { env: { XDG_DATA_HOME: '' } }],
-    [usual, [], { env: { XDG_DATA_HOME: 'wombat-data' } }],
+    [usual, [], { env: { XDG_DATA_HOME } }],
     [join(data, DEFAULT_FILE), [], { env: { XDG_DATA_HOME: data } }],
     [third, [], { env: { XDG_DATA_HOME: join(folder, 'third') }, home: null }],
     [other, ['--file', other], { home: null }],
@@ -301,14 +308,14 @@ test("the file is in the person's data folder, unless --file names another", asy
     assert.ok(existsSync(`${file}-wal`), `${file} with ${JSON.stringify(over)}`);
     await one.stop();
   }
-  assert.equal(existsSync(join(process.cwd(), 'wombat-data')), false);
 
-  for (const env of [{}, { XDG_DATA_HOME: 'wombat-data' }]) {
+  for (const env of [{}, { XDG_DATA_HOME }]) {
     const one = start(['--port', '0'], { env, home: null });
     assert.equal(await one.exit(), 1, one.said());
     isClear(one.problem(), 'no home folder');
     assert.match(one.problem(), /--file/);
   }
+  assert.equal(existsSync(unwanted), false);
 });
 
 test('missing folders and the file are for this user only, and other folders stay as they are', async (t) => {
