@@ -247,6 +247,15 @@ test('one claim has at most 4,096 characters', async (t) => {
   assert.deepEqual(ok(await claim(room, ana, as('s_ana'), globs)).globs, globs);
 });
 
+test('a glob with a secret in it is not claimed, stored or repeated', async (t) => {
+  const room = await newTeam(t);
+  const secret = `${'gh'}p_${'aB3dE6gH9'.repeat(4)}`;
+  const claimSecret = () => claim(room, room.ana, as('s_ana'), ['src/**', `lib/${secret}/**`]);
+  const refusal = invalid('globs[1]', 'bad-format');
+  await allRefused(room, [['a claim', claimSecret, refusal]]);
+  assert.ok(!JSON.stringify([await claimSecret(), dump(room.raw())]).includes(secret));
+});
+
 test('the leases of one member have at most 16,384 characters', async (t) => {
   const room = await newTeam(t);
   const { ana, ben } = room;

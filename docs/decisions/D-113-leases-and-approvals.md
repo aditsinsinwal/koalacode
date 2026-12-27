@@ -30,6 +30,15 @@ how it finds the call that an approval is asked for.
    or `lease.released` when none are. Renewing one's own pending lease is `lease.renewed`.
 8. **An unknown `cursor` is `notFound`**, like an unknown `after` in the log.
 9. **Every member can see every approval and lease**, as D-105 says of their events.
+10. **A glob that redaction would change is refused** as `bad-format`, in a claim, a task and the protected paths. Every member
+    sees globs, also in a conflict, so a secret must not get in. Storing it redacted would protect other paths than
+    the ones named. The paths of a tool call are not refused, because the file may exist. A claim for its folder covers it.
+
+## Known limits
+
+- The cost of comparing grows with the number of members who hold the most they can. The slowest claim that was found takes
+  0.06 to 0.08 s for each of them, and the slowest `POST /v1/decide`, with 200 paths of 64 parts, 0.8 to 1 s. Ordinary
+  globs are far from this. KC-115 measures it and decides whether the room needs a limit of its own.
 
 ## Considered
 
