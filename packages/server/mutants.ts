@@ -1,9 +1,5 @@
 /**
-<<<<<<< HEAD
- * KC-110. KC-111. KC-112. KC-113. KC-114. KC-119. KC-125. KC-126. Pure data. Reads only the literal changes below, one per fresh copy.
-=======
- * KC-110. KC-111. KC-112. KC-113. KC-114. KC-119. KC-125. KC-128. Pure data. Reads only the literal changes below, one per fresh copy.
->>>>>>> other
+ * KC-110. KC-111. KC-112. KC-113. KC-114. KC-119. KC-125. KC-126. KC-128. Pure data. Reads only the literal changes below, one per fresh copy.
  */
 import type { Mutant } from '../../scripts/kit/mutants.ts';
 
@@ -597,7 +593,6 @@ export const serverMutants = [
     'http-checks',
   ),
   change(
-<<<<<<< HEAD
     'member.last-owner',
     'last owner',
     'routes/members',
@@ -650,7 +645,8 @@ export const serverMutants = [
     'name',
     'Store the name of the room with the secret in it.',
     'http-settings',
-=======
+  ),
+  change(
     'start.tls',
     'HTTPS for other computers',
     'server',
@@ -712,6 +708,5 @@ export const serverMutants = [
     "headers['origin']?.startsWith('https:') ?",
     'Take an Origin with the other scheme.',
     'start-listen',
->>>>>>> other
   ),
 ];
