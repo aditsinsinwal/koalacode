@@ -11,6 +11,9 @@
   "exports": {
     ".": "./src/index.ts"
   },
+  "bin": {
+    "koalacode-mcp": "./src/main.ts"
+  },
   "dependencies": {
     "@koalacode/core": "0.0.0",
     "koalacode": "0.0.0"

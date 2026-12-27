@@ -1,0 +1,44 @@
+/**
+ * KC-211. Questions that a flag can also answer (brief §7).
+ *
+ * Purity: I/O through the `ask` function it is given.
+ * Reads: only the flags and the answer typed.
+ */
+import { type CliError, usageError } from './errors.ts';
+
+/** Asks at a terminal. Resolves to `null` when input ends. */
+export type Ask = (question: string) => Promise<string | null>;
+
+export type Answer<T> = { ok: true; value: T } | { ok: false; error: CliError };
+
+export interface Prompt {
+  answer: (flag: string, question: string) => Promise<Answer<string>>;
+  /** Yes or no. The flag means yes. */
+  confirm: (flag: string, question: string) => Promise<Answer<boolean>>;
+}
+
+/** With `ask` set to `null` nothing is ever asked, so a script cannot hang. */
+export function createPrompt(flags: Record<string, unknown>, ask: Ask | null): Prompt {
+  const missing = (flag: string) => ({
+    ok: false as const,
+    error: usageError(
+      `This needs an answer, and none was given. Pass \`--${flag}\`.`,
+      `Add \`--${flag}\` to the command. \`koala help\` explains each flag.`,
+    ),
+  });
+  const typed = async (flag: string, question: string): Promise<Answer<string>> => {
+    const value = ask ? await ask(question) : null;
+    return value === null ? missing(flag) : { ok: true, value };
+  };
+  return {
+    answer: async (flag, question) => {
+      const value = flags[flag];
+      return typeof value === 'string' ? { ok: true, value } : typed(flag, `${question} `);
+    },
+    confirm: async (flag, question) => {
+      if (flags[flag] === true) return { ok: true, value: true };
+      const reply = await typed(flag, `${question} [y/N] `);
+      return reply.ok ? { ok: true, value: /^\s*y(es)?\s*$/i.test(reply.value) } : reply;
+    },
+  };
+}

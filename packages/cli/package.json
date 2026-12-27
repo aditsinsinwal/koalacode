@@ -9,7 +9,13 @@
     "node": ">=22.18.0"
   },
   "exports": {
-    "./client": "./src/client/index.ts"
+    "./client": "./src/client/index.ts",
+    "./config": "./src/config/index.ts",
+    "./errors": "./src/errors.ts"
+  },
+  "bin": {
+    "koala": "./src/main.ts",
+    "koalacode": "./src/main.ts"
   },
   "dependencies": {
     "@koalacode/core": "0.0.0"
