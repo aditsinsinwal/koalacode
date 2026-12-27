@@ -297,7 +297,7 @@ test('a writer gets its turn when the lock is free in time', async (t) => {
     worker.once('message', resolve);
     worker.once('error', reject);
   });
-  store.write((tx) => tx.append(event('e_1')));
+  assert.doesNotThrow(() => store.write((tx) => tx.append(event('e_1'))));
   assert.equal(allEvents(store).length, 1);
   await exited;
 });

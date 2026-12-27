@@ -11,6 +11,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -37,7 +38,6 @@ const pending = [
   ['channel filter on each read path', 'KC-104'],
   ['caps', 'KC-107'],
   ['brief', 'KC-106'],
-  ['UPDATE or DELETE on events', 'KC-110'],
 ].map(([gate, task]) => ({
   gate,
   task,
@@ -86,6 +86,18 @@ function run(cwd: string, command: string, args: string[], ms: number, signal: A
   });
 }
 
+/** Lets packages in the copy import each other by name, as `npm ci` does. The links stay inside it. */
+function linkPackages(copy: string, files: string[]) {
+  for (const file of files) {
+    const folder = /^packages\/[^/]+(?=\/package\.json$)/.exec(file)?.[0];
+    if (folder === undefined || !existsSync(join(copy, file))) continue;
+    const { name } = JSON.parse(readFileSync(join(copy, file), 'utf8'));
+    const link = join(copy, 'node_modules', name);
+    mkdirSync(dirname(link), { recursive: true });
+    symlinkSync(join(copy, folder), link, 'dir');
+  }
+}
+
 async function attempt(
   root: string,
   files: string[],
@@ -107,6 +119,7 @@ async function attempt(
       mkdirSync(dirname(target), { recursive: true });
       copyFileSync(source, target);
     }
+    linkPackages(copy, files);
     if (!files.includes(m.file) || !files.includes(m.test))
       return { result: 'error', reason: 'missing source or test' };
     const path = join(copy, m.file);
@@ -217,7 +230,8 @@ export async function mutants(root: string, args: string[]): Promise<number> {
   const json = args.includes('--json');
   try {
     const { coreMutants } = await import('../../packages/core/mutants.ts');
-    const report = await runMutants(root, coreMutants, args);
+    const { serverMutants } = await import('../../packages/server/mutants.ts');
+    const report = await runMutants(root, [...coreMutants, ...serverMutants], args);
     if (json) console.log(JSON.stringify(report));
     else {
       if ('catalogue' in report) {
