@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import {
   cpSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -16,6 +17,8 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type TestContext, test } from 'node:test';
+import type { TestEvent } from 'node:test/reporters';
+import verdict from './mutant-reporter.ts';
 import { exitCode, type Mutant, runMutants } from './mutants.ts';
 
 const original = 'export const value = 1; // same same\n';
@@ -200,16 +203,100 @@ test('empty, skipped and crashing tests give no evidence', async (t) => {
   );
 });
 
-for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
-  test(`${signal} during a mutant leaves the tree intact and removes the copy`, (t) => {
+test('a runtime error takes precedence over an assertion failure in either order', async (t) => {
+  const { root, write } = fixture(t);
+  write(
+    'value.test.ts',
+    `
+    import {test} from 'node:test';
+    import assert from 'node:assert/strict';
+    import {value} from './value.ts';
+    const crash = () => { throw new TypeError('bad replacement') };
+    if (value === 0) test('before', crash);
+    test('unchanged', () => assert.equal(value, 1));
+    if (value === 2) test('after', crash);
+  `,
+  );
+  const report = await runMutants(root, [killed, survivor], []);
+  assert.ok('results' in report);
+  assert.deepEqual(
+    report.results.map((m) => m.result),
+    ['error', 'error'],
+  );
+});
+
+async function reported(...events: TestEvent[]) {
+  async function* source() {
+    yield* events;
+  }
+  return (await verdict(source()).next()).value;
+}
+
+const event = { file: 'sample.test.ts', name: 'sample', nesting: 0, testNumber: 1 };
+function failure(failureType: string, todo = false): Extract<TestEvent, { type: 'test:fail' }> {
+  const error = Object.assign(new Error(), {
+    failureType,
+    cause: new assert.AssertionError({ message: 'synthetic failure' }),
+  });
+  return { type: 'test:fail', data: { ...event, todo, details: { duration_ms: 0, error } } };
+}
+
+test('the reporter ignores suite passes and both outcomes of TODO tests', async () => {
+  assert.equal(
+    await reported({
+      type: 'test:pass',
+      data: { ...event, details: { duration_ms: 0, type: 'suite' } },
+    }),
+    'empty',
+  );
+  assert.equal(
+    await reported({
+      type: 'test:pass',
+      data: { ...event, todo: true, details: { duration_ms: 0 } },
+    }),
+    'empty',
+  );
+  assert.equal(await reported(failure('testCodeFailure', true)), 'empty');
+});
+
+test('only test code assertions count, and a parent failure preserves the subtest verdict', async () => {
+  assert.equal(await reported(failure('hookFailed')), 'error');
+  assert.equal(await reported(failure('testCodeFailure'), failure('subtestsFailed')), 'failed');
+});
+
+const signals = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const;
+test('the runner restores signal listeners on success and baseline failure', async (t) => {
+  const { root, write } = fixture(t);
+  const listeners = () => signals.map((signal) => process.listeners(signal));
+  const before = listeners();
+  await runMutants(root, [killed], []);
+  assert.deepEqual(listeners(), before);
+  write('value.ts', 'export const value = -1;');
+  await assert.rejects(runMutants(root, [killed], []), /baseline failed/);
+  assert.deepEqual(listeners(), before);
+});
+
+for (const signal of signals) {
+  test(`${signal} kills the test child, removes the copy and leaves the tree intact`, (t) => {
     const interrupt = mutant(
       'interrupt',
-      `1; process.kill(process.ppid, '${signal}'); setTimeout(()=>{},3000)`,
+      // Record a natural exit outside the copy so cleanup cannot hide a missed kill.
+      `1;
+      import {writeFileSync} from 'node:fs';
+      import {join} from 'node:path';
+      import {tmpdir} from 'node:os';
+      writeFileSync(join(tmpdir(),'child.pid'),String(process.pid));
+      process.on('exit',()=>writeFileSync(join(tmpdir(),'natural-exit'),''));
+      setTimeout(()=>{},3000);
+      process.kill(process.ppid, '${signal}')`,
     );
     const { kc, root, temp, git } = fixture(t, [interrupt]);
     const run = kc();
     assert.equal(run.status, 1);
     assert.deepEqual(JSON.parse(run.stdout), { error: 'interrupted' });
+    const pid = Number(readFileSync(join(temp, 'child.pid'), 'utf8'));
+    assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
+    assert.equal(existsSync(join(temp, 'natural-exit')), false);
     assert.equal(readFileSync(join(root, 'value.ts'), 'utf8'), original);
     assert.equal(git('diff', '--name-only'), '');
     assert.deepEqual(
