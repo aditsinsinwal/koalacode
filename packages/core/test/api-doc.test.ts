@@ -78,7 +78,7 @@ for (const code of ERROR_CODES) {
 
 test('the page states the current version and limits', () => {
   // Other limits are 64 too, so this one is looked up by its name.
-  const parts = /^\| Folders in one path or glob\b[^|]*\| ([\d,]+) +\|$/m.exec(doc)?.[1];
+  const parts = /^\| Parts of one path or glob\b[^|]*\| ([\d,]+) +\|$/m.exec(doc)?.[1];
   assert.equal(parts, String(LIMITS.pathParts));
   assert.ok(doc.includes(`Contract version: **${API_VERSION}**`));
   const rows = doc.slice(doc.indexOf('## Limits'));

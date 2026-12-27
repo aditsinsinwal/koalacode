@@ -46,6 +46,14 @@ const ANSWERED: Endpoint[] = [
   'POST /v1/decide',
   'POST /v1/events',
   'GET /v1/events',
+  'GET /v1/leases',
+  'POST /v1/leases',
+  'DELETE /v1/leases/{id}',
+  'POST /v1/leases/{id}/break',
+  'GET /v1/approvals',
+  'GET /v1/approvals/{id}',
+  'POST /v1/approvals',
+  'POST /v1/approvals/{id}/decision',
   'POST /v1/members',
   'POST /v1/members/{id}/invites',
   'POST /v1/members/{id}/revoke',
@@ -108,19 +116,28 @@ for (const role of ROLES) {
   });
 }
 
-test('every endpoint refuses a session it does not know', async (t) => {
-  const room = await newRoom(t);
-  await changesNothing(room, async () => {
-    for (const endpoint of GUARDED) {
-      const answer = await example(room, endpoint, room.owner.token, 's_nobody');
-      const params = { reason: 'unknown-session' } as const;
-      const failure = { code: 'principalUnresolved', params } as const;
-      // For `decide` this is a denial like any other (D-112, 4).
-      if (endpoint === 'POST /v1/decide') denied(answer as Answer<typeof endpoint>, failure);
-      else refused(answer, failure, endpoint);
-    }
+/** These answer a session that has ended. */
+const LATE: Endpoint[] = ['POST /v1/events'];
+
+for (const [reason, session, exceptions] of [
+  ['unknown-session', 's_nobody', []],
+  ['session-ended', 's_ended', LATE],
+] as const) {
+  test(`every endpoint refuses a session: ${reason}`, async (t) => {
+    const room = await newRoom(t);
+    addSession(room, 's_ended', room.owner, true);
+    await changesNothing(room, async () => {
+      for (const endpoint of GUARDED) {
+        if (exceptions.some((name) => name === endpoint)) continue;
+        const answer = await example(room, endpoint, room.owner.token, session);
+        const failure = { code: 'principalUnresolved', params: { reason } } as const;
+        // For `decide` this is a denial like any other (D-112, 4).
+        if (endpoint === 'POST /v1/decide') denied(answer as Answer<typeof endpoint>, failure);
+        else refused(answer, failure, endpoint);
+      }
+    });
   });
-});
+}
 
 test('an actor that cannot be resolved is never taken for the person', async (t) => {
   const room = await newRoom(t);

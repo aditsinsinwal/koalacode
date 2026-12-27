@@ -1,5 +1,5 @@
 /**
- * KC-110. KC-111. KC-112. What can be read and written inside a transaction.
+ * KC-110. KC-111. KC-112. KC-113. What can be read and written inside a transaction.
  *
  * Reads and writes: the store's file, through a `Connection`. The rules are in the database, so there
  * are few checks here (`migrations.ts`).
@@ -75,6 +75,10 @@ export interface ReadTx {
   /** On any day. */
   isCounted(call: CountedCall): boolean;
   callsToday(memberId: Id): number;
+  /** The newest decision about a call with this id by this person, from any session. */
+  decidedCall(memberId: Id, callId: Id): RoomEvent<'tool.decided'> | null;
+  /** How many approvals were asked for today on behalf of this person. */
+  approvalsToday(memberId: Id): number;
   /** The event recorded for a client's own event id, if there is one. */
   reportedAs(sessionId: Id, clientEventId: Id): Id | null;
   /** Also one that has expired or was revoked. */
@@ -105,7 +109,8 @@ export interface WriteTx extends ReadTx {
   addApproval(approval: Approval): void;
   /**
    * Stores a new state or decision. The rest of an approval never changes, and nothing does once it was
-   * used, denied or expired. `usedBy` is the id of the call that used it, and `usedCallHash` its hash.
+   * used, denied or expired. `usedBy` is the id of the call that used it, with its
+   * hash in `usedCallHash`, or of the lease or member that it was for.
    */
   saveApproval(approval: Approval, usedBy: Id | null, usedCallHash?: SaltedHash | null): void;
   /** Counts a call today. Works once for each call. */
@@ -300,6 +305,24 @@ export class Reads implements ReadTx {
   callsToday(memberId: Id): number {
     const row = this.db.get<{ count: number }>(
       'select count(*) as count from counted_calls where member_id = ? and day = ?',
+      ...[memberId, dayOf(this.now)],
+    );
+    return row?.count ?? 0;
+  }
+
+  decidedCall(memberId: Id, callId: Id): RoomEvent<'tool.decided'> | null {
+    const row = this.db.get<{ body: string }>(
+      `select body from newest_calls join events using (seq)
+       where newest_calls.member_id = ? and call_id = ?`,
+      ...[memberId, callId],
+    );
+    return row === undefined ? null : (JSON.parse(row.body) as RoomEvent<'tool.decided'>);
+  }
+
+  approvalsToday(memberId: Id): number {
+    const row = this.db.get<{ count: number }>(
+      `select count(*) as count from approvals
+       where member_id = ? and substr(requested_at, 1, 10) = ?`,
       ...[memberId, dayOf(this.now)],
     );
     return row?.count ?? 0;

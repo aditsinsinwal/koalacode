@@ -1,10 +1,12 @@
-/** KC-112. Shared by the tests of decide and of the log: a room with a team, and what they ask for. */
+/** KC-112. KC-113. Shared by the tests of decide, leases, approvals and the log: a room with a team, and what they ask for. */
 import assert from 'node:assert/strict';
 import type { TestContext } from 'node:test';
 
 import {
+  type ActionClass,
   type Approval,
   type ApprovalRecord,
+  type ApprovalRule,
   type ApprovalSubject,
   type Channel,
   type DecideRequest,
@@ -13,6 +15,7 @@ import {
   type Id,
   type Lease,
   type ReportedEvent,
+  type RequestOf,
   type RoomEvent,
   type UsageCaps,
 } from '@koalacode/core';
@@ -222,7 +225,58 @@ export const send = (
   ...list: ReportedEvent[]
 ) => call(room, 'POST /v1/events', { token, headers: as(session), body: { events: list } });
 
+// Leases and approvals.
+
+type LeaseClaim = RequestOf<'POST /v1/leases'>;
+
+export const claim = (
+  room: Room,
+  { token }: Person,
+  headers: ReturnType<typeof as>,
+  globs: string[],
+  over: Omit<LeaseClaim, 'globs'> = {},
+) => call(room, 'POST /v1/leases', { token, headers, body: { globs, ...over } });
+export const release = (room: Room, { token }: Person, id: Id, headers = as()) =>
+  call(room, 'DELETE /v1/leases/{id}', { token, id, headers });
+export const breakLease = (room: Room, { token }: Person, id: Id, approvalId?: Id, by = as()) => {
+  const body = approvalId === undefined ? {} : { approvalId };
+  return call(room, 'POST /v1/leases/{id}/break', { token, id, body, headers: by });
+};
+export const leasesOf = async (room: Room, { token }: Person): Promise<Lease[]> =>
+  ok(await call(room, 'GET /v1/leases', { token })).items;
+
+export const ask = (
+  room: Room,
+  { token }: Person,
+  body: RequestOf<'POST /v1/approvals'>,
+  headers = as(),
+) => call(room, 'POST /v1/approvals', { token, headers, body });
+export const settle = (
+  room: Room,
+  { token }: Person,
+  id: Id,
+  decision: 'approved' | 'denied' = 'approved',
+  headers = as(),
+) => call(room, 'POST /v1/approvals/{id}/decision', { token, id, headers, body: { decision } });
+
+/** Changes the rule of the room for one class of actions. */
+export function setRule(room: Room, actionClass: ActionClass, rule: Partial<ApprovalRule>): void {
+  room.store().write((tx) => {
+    const { settings } = tx.room() ?? assert.fail('no room');
+    const { approvalPolicy: policy } = settings;
+    const approvalPolicy = { ...policy, [actionClass]: { ...policy[actionClass], ...rule } };
+    tx.saveSettings({ ...settings, approvalPolicy });
+  });
+}
+
 // The log.
+
+/** Who did what, and in which channel. */
+export const deeds = (list: RoomEvent[]) =>
+  list.map(({ actor_id, on_behalf_of, channel, kind, data }) => [
+    ...[actor_id, on_behalf_of, channel],
+    ...[kind, data],
+  ]);
 
 /** The events that `work` adds. */
 export async function added(room: Room, work: () => unknown): Promise<RoomEvent[]> {

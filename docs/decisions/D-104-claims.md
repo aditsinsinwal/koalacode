@@ -60,9 +60,9 @@ block someone for no reason.
   | ------------------------------------------------ | ------------------- | ---------------- | ----------------- |
   | Writing to 120 paths, with one lease of 16 globs | 74 s                | 7 ms             | 0.5 s             |
   | Claiming 4 globs, against one lease of 16 globs  | 0.8 s               | 1 ms             | 19 ms             |
-  | Claiming 50 globs, against one lease of 50 globs | about 40 s          | 7 ms             | 0.9 s             |
+  | Claiming 50 globs, against one lease of 50 globs | about 40 s          | 7 ms             | 0.9 to 1.3 s      |
 
-  Each further lease adds as much. The limits on a claim as a whole come with KC-113.
+  Each further lease adds as much. The limits on a claim as a whole are in D-113.
 
 ## Considered
 

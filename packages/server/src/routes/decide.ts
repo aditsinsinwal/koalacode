@@ -4,24 +4,21 @@
  * Reads and writes: the store, through the transaction it is given.
  */
 import {
-  type Actor,
   type Approval,
-  type Claimant,
   checkApproval,
   checkCap,
   checkToolAction,
   checkWrite,
   type Failure,
-  type GuardedAction,
   type Id,
   type Lease,
-  protectedPaths,
   type ResponseOf,
   type Result,
 } from '@koalacode/core';
 
 import { record } from '../record.ts';
 import { errorBody } from '../refusal.ts';
+import { approvalsFor, claimantOf, guardsOf, settingsOf, useApproval } from '../rules.ts';
 import type { ReadTx, WriteTx } from '../store/store.ts';
 import type { Call } from './route.ts';
 
@@ -48,8 +45,7 @@ export function decide(call: DecideCall, tx: WriteTx): Answer {
     ? judged.value
     : { leases: [], approvalId: null, toUse: [] };
   for (const approval of toUse) {
-    tx.saveApproval({ ...approval, state: 'used' }, callId, callHash);
-    record(tx, call, 'approval.used', { approvalId: approval.id });
+    useApproval(tx, call, approval, callId, callHash);
   }
   record(tx, call, 'tool.decided', {
     callId,
@@ -96,37 +92,19 @@ function countOnce({ body, member }: DecideCall, tx: WriteTx, roleAllows: boolea
   return cap;
 }
 
-/** A sub-agent writes with the leases of its session. */
-function claimantOf(tx: ReadTx, { sessionId, memberId }: Actor): Claimant {
-  if (sessionId === null) return { principal: `human:${memberId}`, memberId };
-  const session = tx.sessions().get(sessionId);
-  if (session === undefined) throw new Error('the session is gone');
-  return { principal: `agent:${session.client}:${sessionId}`, memberId };
-}
-
 /** One approval for the protected paths, and one for what is destructive. */
 function checkApprovals(
   { actor, body, member }: DecideCall,
   tx: ReadTx,
 ): Result<Omit<Grounds, 'leases'>> {
-  const { callId, callHash, action, destructive } = body;
-  const settings = tx.room()?.settings;
-  if (settings === undefined) throw new Error('the room is gone');
-  const paths = action === 'read' ? [] : protectedPaths(body.paths ?? [], settings.protectedPaths);
-  const actions: GuardedAction[] = [];
-  if (paths.length > 0) actions.push({ actionClass: 'protected-path', callId, paths });
-  if (destructive !== null) actions.push({ actionClass: 'destructive', callId, callHash });
-
+  const { approvalPolicy, protectedPaths } = settingsOf(tx);
   const grounds: Omit<Grounds, 'leases'> = { approvalId: null, toUse: [] };
-  if (actions.length === 0) return { ok: true, value: grounds };
-  // Another call with the same id did not use it as this one (D-112, 6).
-  const records = tx.approvals().map(({ approval, usedBy, usedCallHash }) => ({
-    approval,
-    usedBy: usedCallHash === callHash ? usedBy : null,
-  }));
+  const guards = guardsOf(body, protectedPaths);
+  if (guards.length === 0) return { ok: true, value: grounds };
+  const records = approvalsFor(tx, body.callHash);
   const requester = { person: actor.onBehalfOf, role: member.role };
-  for (const each of actions) {
-    const checked = checkApproval(settings.approvalPolicy, each, requester, records, tx.now);
+  for (const { action } of guards) {
+    const checked = checkApproval(approvalPolicy, action, requester, records, tx.now);
     if (!checked.ok) return checked;
     const { approvalId, firstUse } = checked.value;
     const found = records.find(({ approval }) => approval.id === approvalId);
