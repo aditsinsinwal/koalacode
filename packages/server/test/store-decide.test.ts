@@ -189,3 +189,30 @@ test('a call is counted once for each member and hash, and a client event once f
   databaseRefuses(room, (db) => insert(db, 'reported', reported));
   assert.deepEqual(columns('reported'), ['client_event_id', 'event_id', 'session_id']);
 });
+
+test('a used approval names the call that used it, with its hash', (t) => {
+  const room = newRoom(t);
+  const one = approval('p_1', ANA, deletion());
+  room.store.write((tx) => tx.addApproval(one));
+  refuses(room, (tx) => tx.saveApproval({ ...one, state: 'used' }, null), 'invariant');
+  refuses(room, (tx) => tx.saveApproval(one, 'call_1', hash('a')), 'invariant');
+  refuses(room, (tx) => tx.saveApproval(one, null, hash('a')), 'invariant');
+  room.store.write((tx) => tx.saveApproval({ ...one, state: 'used' }, 'call_1', hash('a')));
+  const used = { approval: { ...one, state: 'used' }, usedBy: 'call_1', usedCallHash: hash('a') };
+  assert.deepEqual(
+    room.open().read((tx) => tx.approvals()),
+    [used],
+  );
+});
+
+test('an unknown session is private, and an approval is always for a person', (t) => {
+  const room = newRoom(t);
+  assert.equal(
+    room.store.read((tx) => tx.channelOf('s_none')),
+    'private',
+  );
+  for (const onBehalfOf of ['system', 'agent:m_ana'] as unknown as 'human:x'[]) {
+    const one = approval('p_1', ANA, deletion(), { onBehalfOf });
+    refuses(room, (tx) => tx.addApproval(one), 'invariant');
+  }
+});

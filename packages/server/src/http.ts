@@ -5,9 +5,9 @@
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
 
-import { describeFailure, ENDPOINTS, type Endpoint, HTTP_STATUS, LIMITS } from '@koalacode/core';
+import { ENDPOINTS, type Endpoint, HTTP_STATUS, LIMITS } from '@koalacode/core';
 
-import { type Refusal, refuse, refuseInput } from './refusal.ts';
+import { errorBody, type Refusal, refuse, refuseInput } from './refusal.ts';
 
 export interface Target {
   endpoint: Endpoint;
@@ -75,9 +75,7 @@ export function sendRefusal(response: ServerResponse, { failure }: Refusal): voi
   if (failure.code === 'rateLimited') {
     response.setHeader('Retry-After', failure.params.retryAfterSeconds);
   }
-  send(response, HTTP_STATUS[failure.code], {
-    error: { ...failure, ...describeFailure(failure) },
-  });
+  send(response, HTTP_STATUS[failure.code], { error: errorBody(failure) });
 }
 
 function send(response: ServerResponse, status: number, body: object): void {

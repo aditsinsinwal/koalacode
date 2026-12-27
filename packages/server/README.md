@@ -13,9 +13,11 @@ To add an endpoint of the contract:
 1. Write its handler in `src/routes/`. It gets the checked request, with who is acting, and the
    transaction. `tx.now` is the clock. It returns the response, or throws with `refuse`.
 2. Add a line to `src/routes/index.ts`: `read` for a handler that only reads, `write` for one that
-   changes something.
+   changes something. Before a `write` handler, `src/expiry.ts` ends the leases and approvals that ran
+   out ([D-112](../../docs/decisions/D-112-decide-and-events.md)).
 
-`record` in `src/record.ts` writes an event for the one who is acting.
+`record` in `src/record.ts` writes an event for the one who is acting, on the channel of their session.
+A handler that reads the log uses `isVisible` or `findVisible` from the same file.
 
 **Owned by the Room lane.** The other lane does not edit files here. To ask for a change, open an
 issue labelled `lane:room`.

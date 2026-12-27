@@ -1,19 +1,23 @@
 /**
- * KC-111. Records what a request did, with who did it.
+ * KC-111. KC-112. Records what happened, with who did it.
  *
  * Reads and writes: the store, through the transaction it is given.
  */
-import type {
-  Actor,
-  EventData,
-  EventKind,
-  Id,
-  RequestContext,
-  UnsealedEvent,
+import {
+  type Actor,
+  canSeeEvent,
+  type EventData,
+  type EventKind,
+  type HumanPrincipal,
+  type Id,
+  type Member,
+  type RequestContext,
+  type RoomEvent,
+  type UnsealedEvent,
 } from '@koalacode/core';
 
 import { newId } from './access.ts';
-import type { WriteTx } from './store/store.ts';
+import type { ReadTx, WriteTx } from './store/store.ts';
 
 /** For a request without a token: the member it made or let in. */
 export const person = (memberId: Id): Actor => ({
@@ -23,24 +27,62 @@ export const person = (memberId: Id): Actor => ({
   sessionId: null,
 });
 
+/** The channel filter of every read of the log. */
+export const isVisible = (event: RoomEvent, { id: memberId, role }: Member): boolean =>
+  canSeeEvent(event, { memberId, role });
+
+/** `null` for an event that does not exist, and for one that the member can't see. */
+export function findVisible(tx: ReadTx, member: Member, id: Id): RoomEvent | null {
+  const event = tx.event(id);
+  return event !== null && isVisible(event, member) ? event : null;
+}
+
+/** Returns the id of the new event. */
 export function record<K extends EventKind>(
   tx: WriteTx,
   { actor, context }: { actor: Actor; context: RequestContext },
   kind: K,
   data: EventData[K],
-): void {
-  const { causationId } = context;
-  const isKnown = causationId !== null && tx.events({ after: causationId, limit: 1 }) !== null;
-  tx.append({
-    event_id: newId('e'),
+): Id {
+  return append(tx, kind, data, {
     actor_id: actor.principal,
     on_behalf_of: actor.onBehalfOf,
-    causation_id: isKnown ? causationId : null,
+    causation_id: visibleCause(tx, actor.memberId, context.causationId),
     correlation_id: context.correlationId,
     client: context.client,
     model: actor.sessionId === null ? 'unknown' : context.model,
+    channel: actor.sessionId === null ? 'shared' : tx.channelOf(actor.sessionId),
+  });
+}
+
+/** For what the server does by itself, to something of this person. */
+export function recordSystem<K extends EventKind>(
+  tx: WriteTx,
+  onBehalfOf: HumanPrincipal,
+  kind: K,
+  data: EventData[K],
+): Id {
+  return append(tx, kind, data, {
+    actor_id: 'system',
+    on_behalf_of: onBehalfOf,
+    causation_id: null,
+    correlation_id: 'unknown',
+    client: 'server',
+    model: 'unknown',
     channel: 'shared',
-    kind,
-    data,
-  } as Omit<UnsealedEvent, 'ts'>);
+  });
+}
+
+/** An id is kept only if the member can see that event, or the log would tell that it exists. */
+function visibleCause(tx: ReadTx, memberId: Id, causationId: Id | null): Id | null {
+  const member = causationId === null ? null : tx.member(memberId);
+  if (causationId === null || member === null) return null;
+  return findVisible(tx, member, causationId) === null ? null : causationId;
+}
+
+type Attribution = Omit<UnsealedEvent, 'event_id' | 'ts' | 'kind' | 'data'>;
+
+function append(tx: WriteTx, kind: EventKind, data: object, by: Attribution): Id {
+  const event = { event_id: newId('e'), ...by, kind, data };
+  return tx.append(event as Omit<UnsealedEvent, 'ts'>).event_id;
 }

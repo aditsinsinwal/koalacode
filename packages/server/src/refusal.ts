@@ -3,7 +3,14 @@
  *
  * Reads and writes: nothing.
  */
-import type { ErrorParams, Failure, InputProblem, Result } from '@koalacode/core';
+import {
+  describeFailure,
+  type ErrorBody,
+  type ErrorParams,
+  type Failure,
+  type InputProblem,
+  type Result,
+} from '@koalacode/core';
 
 export class Refusal extends Error {
   readonly failure: Failure;
@@ -22,6 +29,12 @@ export const refuseInput = (field: string | null, problem: InputProblem): never 
 
 export const refuseToken = (reason: ErrorParams['tokenInvalid']['reason']): never =>
   refuse({ code: 'tokenInvalid', params: { reason } });
+
+/** What the client gets to see of a failure. */
+export function errorBody({ code, params }: Failure): ErrorBody {
+  const failure = { code, params } as Failure;
+  return { ...failure, ...describeFailure(failure) };
+}
 
 /** The value of one of core's results, or its refusal. */
 export function need<T>(result: Result<T>): T {

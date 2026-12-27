@@ -337,3 +337,37 @@ test('a long run of hidden events is skipped, and a page has up to 100', async (
     value: { events: found.length, lastHash: found.at(-1)?.hash },
   });
 });
+
+// The decisions of D-112 that came after the first tests.
+
+test('a cause is kept only for those who can see it', async (t) => {
+  const room = await newTeam(t);
+  const { ana, ben, owner } = room;
+  const [hidden] = await added(room, () => send(room, ana, 's_quiet', report('ce_1')));
+  const cause = hidden?.event_id ?? assert.fail();
+  const headers = { 'Koala-Causation': cause };
+  const causes = async (work: () => unknown) =>
+    (await added(room, work)).map(({ causation_id }) => causation_id);
+  assert.deepEqual(await causes(() => decide(room, ben, {}, headers)), [null]);
+  assert.deepEqual(await causes(() => decide(room, ana, {}, headers)), [cause]);
+  assert.deepEqual(await causes(() => decide(room, owner, {}, headers)), [cause]);
+  const about = report('ce_1', { causationId: cause });
+  assert.deepEqual(await causes(() => send(room, ben, 's_ben', about)), [null]);
+  assert.deepEqual(await causes(() => send(room, ana, 's_ana', about)), [cause]);
+});
+
+test('the sub-agent of the request is checked, but each event has its own', async (t) => {
+  const room = await newTeam(t);
+  const { ana } = room;
+  const from = (subagent: Id, ...list: ReturnType<typeof report>[]) => {
+    const headers = as('s_ana', subagent);
+    return call(room, 'POST /v1/events', { token: ana.token, headers, body: { events: list } });
+  };
+  const [recorded] = await added(room, async () => ok(await from('a_1', report('ce_1'))));
+  assert.equal(recorded?.actor_id, 'agent:codex:s_ana');
+  await changesNothing(room, async () => {
+    refused(await from('a_none', report('ce_2')), unresolved('unknown-subagent'));
+    const again = report('ce_1', { subagentId: 'a_none' });
+    refused(await send(room, ana, 's_ana', again), unresolved('unknown-subagent'));
+  });
+});

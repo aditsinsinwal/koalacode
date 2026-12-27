@@ -487,3 +487,57 @@ test('a log of 20,000 events does not slow a decision down', async (t) => {
   const full = await time('b');
   assert.ok(full < 5 * empty + 500, `${empty} ms, then ${full} ms`);
 });
+
+// The decisions of D-112 that came after the first tests.
+
+test('an approval is not for another call with the same id', async (t) => {
+  const room = await newTeam(t);
+  const { ana } = room;
+  addApprovals(room, approval('p_1', ana, edit(CI)));
+  allowed(await decide(room, ana, execute(CI)), 'p_1');
+  const other = { ...execute(CI), callHash: hash('b') };
+  denied(await decide(room, ana, other), isProtected('call_1', CI));
+  denied(await decide(room, ana, other), isProtected('call_1', CI), 'a second time');
+  allowed(await decide(room, ana, execute(CI)), 'p_1');
+});
+
+test('a folder above a protected path is protected, but not from reading', async (t) => {
+  const room = await newTeam(t);
+  const { ana } = room;
+  const protectedPaths = ['docs/secret/a.md'];
+  room.store().write((tx) => tx.saveSettings({ ...SETTINGS, protectedPaths }));
+  addLease(room, ana, 's_ana', ['l_1', 1, '**']);
+  const leases = [{ leaseId: 'l_1', fence: 1 }];
+  const paths = ['docs', 'docs/open'];
+  for (const action of ['write', 'execute'] as const) {
+    const answer = await decide(room, ana, { action, paths, leases }, as('s_ana'));
+    denied(answer, isProtected('call_1', 'docs'), action);
+  }
+  allowed(await decide(room, ana, { paths }));
+});
+
+test('an unresolved actor comes before the content, and ends nothing that ran out', async (t) => {
+  const room = await newTeam(t);
+  const { ana } = room;
+  addLease(room, ana, 's_ana', ['l_1', 1, 'src/**'], { expiresAt: at(60) });
+  moveTo(room, 60);
+  const before = dump(room.raw());
+  const bad = { command: 'x' } as object;
+  denied(await decide(room, ana, bad, as('s_none')), unresolved('unknown-session'));
+  denied(await decide(room, ana, {}, as('s_ana', 'b_1')), unresolved('unknown-subagent'));
+  assert.deepEqual(dump(room.raw()), before);
+});
+
+test('the record of a denial names no lease and no approval', async (t) => {
+  const room = await newTeam(t);
+  const { ana } = room;
+  addLease(room, ana, 's_ana', ['l_1', 1, '**']);
+  addApprovals(room, approval('p_1', ana, edit(CI)));
+  const leases = [{ leaseId: 'l_1', fence: 1 }];
+  const asked = { ...write(CI), destructive: 'delete-files', leases } as const;
+  const [recorded, ...rest] = await added(room, async () =>
+    denied(await decide(room, ana, asked, as('s_ana')), noApproval('none')),
+  );
+  assert.ok(recorded?.kind === 'tool.decided');
+  assert.deepEqual([recorded.data.leaseIds, recorded.data.approvalId, rest], [[], null, []]);
+});

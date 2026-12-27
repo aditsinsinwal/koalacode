@@ -1,5 +1,5 @@
 /**
- * KC-111. Every check on a request, in the order of D-111, and then its handler.
+ * KC-111. KC-112. Every check on a request, in the order of D-111, and then its handler.
  *
  * Reads and writes: the request, the store, and the counts of requests.
  */
@@ -10,6 +10,7 @@ import {
   checkEndpoint,
   ENDPOINTS,
   type Endpoint,
+  type Failure,
   type Member,
   parseHeaders,
   parseId,
@@ -21,12 +22,14 @@ import {
 
 import { identify } from './access.ts';
 import { addressKey, isExpected, isLoopback } from './address.ts';
+import { endExpired } from './expiry.ts';
 import { readJson, type Target } from './http.ts';
 import { Limits } from './limits.ts';
 import { need, Refusal, refuse, refuseInput } from './refusal.ts';
 import type { Call, Route, Routes } from './routes/route.ts';
 import type { ReadTx, Store } from './store/store.ts';
 
+type Unresolved = (failure: Failure<'principalUnresolved'>) => object;
 type Headers = Readonly<Record<string, string | undefined>>;
 
 export class Checks {
@@ -66,16 +69,19 @@ export class Checks {
     const isOpen = ENDPOINTS[endpoint].roles === null;
     if (isOpen && !isHealth) this.#count(this.#byAddress, addressKey(address));
 
-    return this.#run(endpoint, (tx) => {
+    const route = this.#routes[endpoint] as Route<Endpoint> | undefined;
+    const allowEnded = route !== undefined && 'write' in route && route.allowEnded === true;
+    return this.#run(route, (tx) => {
       const member = isOpen ? null : this.#identify(tx, headers['authorization'], address);
       const known = context === null ? null : need(context);
-      const actor = member && known && actorFor(tx, member, known);
+      const actor = member && known && actorFor(tx, member, known, { allowEnded });
       if (member && actor) need(checkEndpoint(endpoint, member.role, actor.principal));
       return {
         id: target.id === undefined ? null : need(parseId('id', target.id)),
         query: need(parseQuery(endpoint, new URLSearchParams(target.query))),
         body: need(parseRequest(endpoint, body)),
         actor,
+        member,
         context: known,
         isLocal: isLoopback(address),
       };
@@ -83,12 +89,20 @@ export class Checks {
   }
 
   /** Checks and handles in one transaction, so nothing can change in between. */
-  #run(endpoint: Endpoint, check: (tx: ReadTx) => object): object {
+  #run(route: Route<Endpoint> | undefined, check: (tx: ReadTx) => object): object {
     // `check` makes the call that this endpoint's handler takes. The types can't follow that.
-    const route = this.#routes[endpoint] as Route<Endpoint> | undefined;
     const callFor = check as (tx: ReadTx) => Call<Endpoint>;
     if (route !== undefined && 'write' in route) {
-      const result = this.#store.write((tx) => route.write(callFor(tx), tx));
+      const result = this.#store.write((tx) => {
+        let call: Call<Endpoint>;
+        try {
+          call = callFor(tx);
+        } catch (error) {
+          return unresolvedAnswer(route, error);
+        }
+        endExpired(tx);
+        return route.write(call, tx);
+      });
       route.stored?.();
       return result;
     }
@@ -119,10 +133,23 @@ export class Checks {
   }
 }
 
+/** The endpoint's own answer when nobody can be resolved. Every other error goes on. */
+function unresolvedAnswer({ unresolved }: { unresolved?: Unresolved }, error: unknown): object {
+  if (unresolved === undefined || !(error instanceof Refusal)) throw error;
+  const { failure } = error;
+  if (failure.code !== 'principalUnresolved') throw error;
+  return unresolved(failure);
+}
+
 const NOBODY = { sessions: new Map(), subagents: new Map() };
 
-function actorFor(tx: ReadTx, member: Member, { sessionId, subagentId }: RequestContext): Actor {
+function actorFor(
+  tx: ReadTx,
+  member: Member,
+  { sessionId, subagentId }: RequestContext,
+  options: { allowEnded: boolean },
+): Actor {
   const known =
     sessionId === null ? NOBODY : { sessions: tx.sessions(), subagents: tx.subagents() };
-  return need(resolveActor({ memberId: member.id, sessionId, subagentId }, known));
+  return need(resolveActor({ memberId: member.id, sessionId, subagentId }, known, options));
 }

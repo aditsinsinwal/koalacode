@@ -1,7 +1,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { globKey, globMatches, globsOverlap, isAbove, normaliseGlob } from '../src/glob.ts';
+import {
+  globKey,
+  globMatches,
+  globsOverlap,
+  isAbove,
+  normaliseGlob,
+  protectedPaths,
+} from '../src/glob.ts';
 
 // The same letter in its composed and decomposed Unicode form.
 const E_COMPOSED = '\u00e9';
@@ -418,4 +425,19 @@ test('hostile patterns of up to 1,024 characters finish in time', () => {
     }
     assert.ok(took < LIMIT_MS, `${name} took ${Math.round(took)} ms`);
   }
+});
+
+test('protectedPaths keeps what a glob matches and the folders above one, in order', () => {
+  const globs = ['docs/secret/a.md', '**/yarn.lock', '.github/**'];
+  const rows: [paths: string[], expected: string[]][] = [
+    [
+      ['src/a.ts', 'DOCS', 'app/yarn.lock', 'docs/secret', '.github', 'docs/secret/a.md'],
+      ['DOCS', 'app/yarn.lock', 'docs/secret', '.github', 'docs/secret/a.md'],
+    ],
+    // Beside it, below it, part of a name, or above a part with a star on.
+    [['docs/open', 'docs/secret/a.md/b', 'doc', 'app'], []],
+    [[], []],
+  ];
+  for (const [paths, expected] of rows) assert.deepEqual(protectedPaths(paths, globs), expected);
+  assert.deepEqual(protectedPaths(['docs'], []), []);
 });
