@@ -1,7 +1,7 @@
 /** KC-111. KC-114. Every endpoint of the contract behind the same checks, and the order of those checks. */
 import assert from 'node:assert/strict';
 import { StatementSync } from 'node:sqlite';
-import { test } from 'node:test';
+import { type TestContext, test } from 'node:test';
 
 import {
   API_VERSION,
@@ -16,7 +16,7 @@ import {
 } from '@koalacode/core';
 
 import { EXAMPLES } from '../../core/test/api-examples.ts';
-import { denied } from './decide-helpers.ts';
+import { accept, denied, did, handOff, markRead, newTeam, nudge } from './decide-helpers.ts';
 import { dump } from './helpers.ts';
 import {
   type Answer,
@@ -311,9 +311,8 @@ test('the other headers are checked as core says', async (t) => {
   }
 });
 
-test('the checks and the answer share one transaction', async (t) => {
-  const room = await newRoom(t);
-  const viewer = await joined(room, 'ana', 'viewer');
+/** Returns the transactions that began since it was last asked. */
+function watchBegins(t: TestContext): () => string[] {
   const begins: string[] = [];
   const run = StatementSync.prototype.run;
   t.mock.method(
@@ -324,16 +323,37 @@ test('the checks and the answer share one transaction', async (t) => {
       return run.apply(this, values);
     },
   );
-  const body = { name: 'kim', role: 'viewer' } as const;
-  const { token } = room.owner;
-  assert.equal((await call(room, 'POST /v1/members', { token, body })).status, 200);
-  assert.deepEqual(begins.splice(0), ['begin immediate']);
-  // A check that refuses is in the same one.
-  const role = failureOf(checkEndpoint('POST /v1/members', 'viewer', `human:${viewer.id}`));
-  refused(await call(room, 'POST /v1/members', { token: viewer.token, body }), role);
-  assert.deepEqual(begins.splice(0), ['begin immediate']);
-  assert.equal((await call(room, 'GET /v1/health')).status, 200);
-  assert.deepEqual(begins, ['begin']);
+  return () => begins.splice(0);
+}
+/** A write takes the lock before it checks, so nothing can change between its checks and its answer. */
+const oneFor = (endpoint: Endpoint) => [endpoint.startsWith('GET ') ? 'begin' : 'begin immediate'];
+
+test('the checks and the answer of every endpoint share one transaction', async (t) => {
+  const room = await newRoom(t);
+  const viewer = await joined(room, 'ana', 'viewer');
+  const begun = watchBegins(t);
+  // Some succeed. A check refuses others, or the handler does, because no item has this id.
+  for (const endpoint of [...OPEN, ...ANSWERED]) {
+    for (const token of [room.owner.token, viewer.token]) {
+      await example(room, endpoint, token);
+      assert.deepEqual(begun(), oneFor(endpoint), endpoint);
+    }
+  }
+});
+
+test('a write to an item that exists is one transaction too', async (t) => {
+  const room = await newTeam(t);
+  const { ana, owner } = room;
+  const task = await did(room, owner, 'POST /v1/tasks', { body: { title: 'A task' } });
+  const handoff = ok(await handOff(room, owner, ana));
+  const note = ok(await nudge(room, owner, ana));
+  const begun = watchBegins(t);
+  await did(room, ana, 'PATCH /v1/tasks/{id}', { id: task.id, body: { state: 'done' } });
+  assert.deepEqual(begun(), ['begin immediate']);
+  ok(await accept(room, ana, handoff.id));
+  assert.deepEqual(begun(), ['begin immediate']);
+  await markRead(room, ana, [note.id]);
+  assert.deepEqual(begun(), ['begin immediate']);
 });
 
 // The order. Each request is wrong in two ways, and the first check answers.

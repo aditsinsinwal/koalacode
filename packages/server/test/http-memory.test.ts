@@ -28,6 +28,7 @@ import {
 } from './decide-helpers.ts';
 import { at, databaseRefuses, dump, insert, row } from './helpers.ts';
 import {
+  type Answer,
   atOnce,
   events,
   invalid,
@@ -325,6 +326,55 @@ test('tasks are filtered by state and assignee, and a page goes on after a chang
   ok(await patch(room, ana, c, { state: 'dropped' }));
   const next = await page(room, kim, 'GET /v1/tasks', `?state=open&limit=2&cursor=${c}`);
   assert.deepEqual(next, { ids: [b], nextCursor: null });
+});
+
+test('a viewer writes nothing, but can mark a nudge as read', async (t) => {
+  const room = await newTeam(t);
+  const { ana, kim } = room;
+  const task = await newTask(room, ana);
+  const note = ok(await nudge(room, ana, kim));
+  const role: Failure = {
+    code: 'roleDenied',
+    params: { reason: 'role', role: 'viewer', needs: ['owner', 'operator', 'contributor'] },
+  };
+  await allRefused(room, [
+    ['goal', () => act(room, kim, 'PUT /v1/goal', { body: { text: 'x' } }), role],
+    [
+      'decision',
+      () => act(room, kim, 'POST /v1/decisions', { body: { title: 'x', text: '' } }),
+      role,
+    ],
+    ['new task', () => act(room, kim, 'POST /v1/tasks', { body: { title: 'x' } }), role],
+    ['task', () => patch(room, kim, task.id, { title: 'x' }), role],
+    ['handoff', () => handOff(room, kim, ana), role],
+    ['accept', () => accept(room, kim, 'h_none'), role],
+    ['nudge', () => nudge(room, kim, ana), role],
+  ]);
+  await markRead(room, kim, [note.id]);
+});
+
+test('each text can be as long as its limit, and no longer', async (t) => {
+  const room = await newTeam(t);
+  const { ana, ben } = room;
+  const task = await newTask(room, ana);
+  const x = (length: number) => 'x'.repeat(length);
+  const cases: [field: string, limit: number, send: (text: string) => Promise<Answer>][] = [
+    ['text', 2000, (text) => act(room, ana, 'PUT /v1/goal', { body: { text } })],
+    ['title', 120, (title) => act(room, ana, 'POST /v1/decisions', { body: { title, text: '' } })],
+    ['text', 4000, (text) => act(room, ana, 'POST /v1/decisions', { body: { title: 'x', text } })],
+    ['title', 120, (title) => act(room, ana, 'POST /v1/tasks', { body: { title } })],
+    ['text', 4000, (text) => act(room, ana, 'POST /v1/tasks', { body: { title: 'x', text } })],
+    ['title', 120, (title) => patch(room, ana, task.id, { title })],
+    ['text', 4000, (text) => patch(room, ana, task.id, { text })],
+    ['done', 4000, (done) => handOff(room, ana, ben, { done })],
+    ['remaining', 4000, (remaining) => handOff(room, ana, ben, { remaining })],
+    ['openQuestions', 4000, (openQuestions) => handOff(room, ana, ben, { openQuestions })],
+    ['text', 500, (text) => nudge(room, ana, ben, { text })],
+  ];
+  for (const [field, limit, send] of cases) {
+    ok(await send(x(limit)));
+    await allRefused(room, [[field, () => send(x(limit + 1)), invalid(field, 'too-long')]]);
+  }
 });
 
 test('a secret in any text is gone from the answer, the file and later reads', async (t) => {
