@@ -1,4 +1,4 @@
-# KC-001, KC-004. Runs every check in `scripts/kc verify`, one job per check, on Ubuntu and macOS.
+# KC-001, KC-004, KC-123. Runs every check in `scripts/kc verify`, one job per check, on Ubuntu and macOS.
 #
 # Network use:
 #   - actions/checkout fetches this repository from github.com
@@ -7,8 +7,7 @@
 # The tests themselves are blocked from non-loopback addresses. No secrets are used.
 #
 # adapter-fixture and scenario report not_run, and their jobs succeed, until a package defines
-# `test:fixtures` or `test:scenarios`. Not here yet, because nothing can supply them: mutants
-# (KC-123) and latency (KC-115).
+# `test:fixtures` or `test:scenarios`. Only latency (KC-115) is pending.
 name: ci
 
 on:
@@ -42,6 +41,7 @@ jobs:
             workflow-rules,
             adapter-fixture,
             scenario,
+            mutants,
           ]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
