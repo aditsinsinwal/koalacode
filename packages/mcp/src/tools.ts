@@ -187,6 +187,7 @@ const REPLIES: Partial<Record<Endpoint, Record<string, 'string' | 'array' | 'obj
   'GET /v1/tasks': { items: 'array' },
   'POST /v1/tasks': { id: 'string' },
   'PATCH /v1/tasks/{id}': { id: 'string' },
+  'GET /v1/decisions': { items: 'array' },
   'POST /v1/decisions': { id: 'string' },
   'PUT /v1/goal': { goal: 'object' },
 };
@@ -397,6 +398,13 @@ export const TOOLS: readonly Tool[] = [
         body: body<'PATCH /v1/tasks/{id}'>(change),
       });
     },
+  },
+  {
+    name: 'list_decisions',
+    endpoint: 'GET /v1/decisions',
+    description: 'Room decisions, newest first. Pass `nextCursor` as `cursor` for older decisions.',
+    fields: page,
+    run: (client, args) => client.call('GET /v1/decisions', { query: args }),
   },
   {
     name: 'record_decision',
