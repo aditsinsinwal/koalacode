@@ -137,6 +137,22 @@ test('only an owner outside a session reads and changes members', async (t) => {
   }
 });
 
+test('the list has forgotten members too, under the name that replaced theirs', async (t) => {
+  const room = await newRoom(t);
+  const { id } = await forgotten(room);
+  room.store().write((tx) => {
+    tx.saveMember({ ...(tx.member(id) ?? assert.fail(id)), name: 'forgotten-1' });
+  });
+  const { items } = await did(room, room.owner, 'GET /v1/members');
+  assert.deepEqual(
+    items.map(({ name, state }) => [name, state]),
+    [
+      ['sam', 'active'],
+      ['forgotten-1', 'forgotten'],
+    ],
+  );
+});
+
 // What a change is.
 
 test('a change is answered, stored and recorded without its values', async (t) => {
@@ -406,6 +422,21 @@ test('a new viewer loses the leases they hold and those kept for them, and nothi
   assert.deepEqual(sorted(rest), sorted(released));
   ok(await claim(room, ben, as('s_ben'), ['a/**']));
   assert.equal(stored(room, kim.id).role, 'viewer');
+});
+
+test('the events of one request come in the order that D-117 gives', async (t) => {
+  const room = await newTeam(t);
+  const { ana, owner } = room;
+  setRule(room, 'role-change', { requiredFor: ['owner'] });
+  addApprovals(room, approval('p_1', owner, roleChange(ana.id, 'viewer')));
+  addLease(room, ana, 's_ana', ['l_1', 1, 'a/**']);
+  const body = { name: 'anna', role: 'viewer', caps: CAPS } as const;
+  assert.deepEqual(kinds(await changes(room, ana.id, body, body)), [
+    'approval.used',
+    'lease.released',
+    'member.role-changed',
+    'member.changed',
+  ]);
 });
 
 test('a new role counts at once, in a session that is open and for an approval that waits', async (t) => {

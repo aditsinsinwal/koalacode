@@ -280,3 +280,19 @@ test('a secret in a new name is redacted, and the same one again is no change', 
   assert.deepEqual(await changes(room, { roomName: SECRET_NAME }, expected), []);
   await hidesSecret(room);
 });
+
+test('a name that redaction made longer than 64 characters is cut there', async (t) => {
+  // 64 characters, and the marker is longer than what it replaces.
+  const roomName = `${'x'.repeat(50)} password=abcd`;
+  assert.equal(roomName.length, 64);
+  const cut = `${'x'.repeat(50)} password=[red`;
+  const running = await newServer(t);
+  const made = ok(await createRoom(running, { settings: { ...SETTINGS, roomName } }));
+  assert.equal(made.room.name, cut);
+
+  const room = await newRoom(t);
+  const expected = { ...SETTINGS, roomName: cut };
+  assert.equal((await changes(room, { roomName }, expected)).length, 1);
+  assert.deepEqual(await changes(room, { roomName }, expected), []);
+  assert.deepEqual(await changes(room, { roomName: cut }, expected), []);
+});
