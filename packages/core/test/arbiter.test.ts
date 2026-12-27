@@ -1921,3 +1921,17 @@ test('over a long sequence, no two holders can write to one path and no old proo
   }
   assert.ok(retired.length >= 100);
 });
+
+test('a write to many long paths is checked in time against many long globs', () => {
+  // Character by character, this took over 20 seconds. It is a few milliseconds of work.
+  const LIMIT_MS = 2_000;
+  const number = (i: number) => String(i).padStart(3, '0');
+  const globs = Array.from({ length: 16 }, (_, i) => `*${'ß'.repeat(511)}${number(i)}`);
+  const paths = Array.from({ length: 120 }, (_, i) => `${'ß'.repeat(1_020)}x${number(i)}`);
+  const state = table([live('l_1', 1, globs)]);
+  const start = performance.now();
+  const answer = checkWrite(state, SAM, paths, [proof('l_1', 1)]);
+  const took = performance.now() - start;
+  fails(answer, 'leaseRequired', { paths });
+  assert.ok(took < LIMIT_MS, `took ${Math.round(took)} ms`);
+});
