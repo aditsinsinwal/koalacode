@@ -239,6 +239,52 @@ test('the digest counts the newest 500 events', async (t) => {
   assert.match(digest, /- 500 events since .*\n {2}\| kinds: turn\.ended 499, goal\.set 1\n/);
 });
 
+test('something private does not change the digest of an outsider', async (t) => {
+  const room = await newTeam(t);
+  addTurns(room, 500, 'shared', 'some');
+  const before = await brief(room, room.kim);
+  addTurns(room, 1, 'private', 'hidden');
+  assert.deepEqual(await brief(room, room.kim), before);
+  const digest = sectionOf(before, 'activity')?.text ?? '';
+  assert.match(digest, /- 500 events since .*\n {2}\| kinds: turn\.ended 500\n/);
+});
+
+test('everyone hears of a goal, decision or task from a private session, and of nothing else', async (t) => {
+  const room = await newTeam(t);
+  const { ana, ben, kim } = room;
+  const quiet = as('s_quiet');
+  const start = events(room).length;
+  const since = await cursorOf(room, kim);
+  await newGoal(room, ana, 'A quiet goal.', quiet);
+  const decision = await newDecision(room, ana, 'Use UTC', quiet);
+  const task = await newTask(room, ana, 'Quiet task', quiet);
+  const made = await brief(room, kim, since);
+  assert.deepEqual(names(made.text, { decision, task }), ['decision', 'task']);
+  assert.ok(made.text.includes('A quiet goal.'));
+
+  const body = { state: 'done' } as const;
+  await did(room, ana, 'PATCH /v1/tasks/{id}', { id: task, headers: quiet, body });
+  const changed = await brief(room, kim, made.cursor);
+  assert.deepEqual(names(changed.text, { decision, task }), ['task']);
+
+  ok(await handOff(room, ana, ben, {}, quiet));
+  ok(await nudge(room, ana, ben, { channel: 'shared' }, quiet));
+  ok(await decide(room, ana, {}, quiet));
+  assert.deepEqual(await brief(room, kim, changed.cursor), nothing(changed.cursor));
+  assert.deepEqual(
+    events(room)
+      .slice(start)
+      .map(({ kind, channel }) => [kind, channel]),
+    [
+      ...['goal.set', 'decision.recorded', 'task.created', 'task.changed'].map((kind) => [
+        kind,
+        'shared',
+      ]),
+      ...['handoff.posted', 'nudge.sent', 'tool.decided'].map((kind) => [kind, 'private']),
+    ],
+  );
+});
+
 test('a delta shows each change once, and then nothing', async (t) => {
   const room = await newTeam(t);
   const { ana, ben, kim } = room;
@@ -311,6 +357,17 @@ test('a cursor that can not be used gives the full brief', async (t) => {
   assert.equal((await brief(room, kim, first)).kind, 'delta');
   moveTo(room, 7 * DAY + 0.001);
   assert.deepEqual(await brief(room, kim, first), await brief(room, kim));
+});
+
+test('an old cursor with nothing visible after it gives an empty delta', async (t) => {
+  const room = await newTeam(t);
+  const { ana, ben, kim } = room;
+  const cursor = await cursorOf(room, kim);
+  moveTo(room, 30 * DAY);
+  assert.deepEqual(await brief(room, kim, cursor), nothing(cursor));
+  ok(await handOff(room, ana, ben, { channel: 'private' }));
+  assert.deepEqual(await brief(room, kim, cursor), nothing(cursor), 'one that is hidden');
+  assert.equal((await brief(room, ben, cursor)).kind, 'full', 'ben sees it');
 });
 
 test('a delta reads at most 1,000 visible events', async (t) => {

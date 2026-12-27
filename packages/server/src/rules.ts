@@ -1,5 +1,5 @@
 /**
- * KC-113. KC-114. KC-119. What handlers share: who acts and claims, how a session ends, what is not over,
+ * KC-113. KC-114. KC-119. KC-125. What handlers share: who acts and claims, how a session ends, what is not over,
  * approvals, lists, and what an item says and names.
  *
  * Reads and writes: the store, through the transaction it is given.
@@ -12,6 +12,7 @@ import {
   type ApprovalSubject,
   type Authorship,
   type Claimant,
+  checkDecider,
   type EventData,
   expireApprovals,
   type GuardedAction,
@@ -23,6 +24,8 @@ import {
   type LeaseEventData,
   LIMITS,
   type Member,
+  type MemberSummary,
+  type Nudge,
   type Page,
   protectedPaths,
   type RepoGlob,
@@ -99,6 +102,19 @@ export function currentApprovals(tx: ReadTx): Approval[] {
   return stored.map((approval) => expired.get(approval.id) ?? approval);
 }
 
+/**
+ * Whether the member asked for an approval or can decide it. An agent session sees what its person can
+ * decide.
+ */
+export function concernsMember(tx: ReadTx, { id, role }: Member): (approval: Approval) => boolean {
+  const { approvalPolicy } = settingsOf(tx);
+  const members = tx.members();
+  const decider = { principal: `human:${id}`, role } as const;
+  return (approval) =>
+    approval.onBehalfOf === decider.principal ||
+    checkDecider(approvalPolicy, approval, decider, 'approved', members).ok;
+}
+
 /** What every event about a lease says. */
 export const leaseFacts = ({ id: leaseId, globs, fence, expiresAt }: Lease): LeaseEventData => ({
   leaseId,
@@ -130,6 +146,12 @@ export function recordGivers(
 /** Those for this member that nobody has accepted, newest first. */
 export const openHandoffs = (tx: ReadTx, memberId: Id): Handoff[] =>
   tx.memory.handoffs().filter(({ state, to }) => state === 'open' && to.memberId === memberId);
+
+/** Those to this member, newest first. */
+export const unreadNudges = (tx: ReadTx, memberId: Id): Nudge[] =>
+  tx.memory.nudges().filter(({ toMemberId, readAt }) => toMemberId === memberId && readAt === null);
+
+export const summaryOf = ({ id, name, role }: Member): MemberSummary => ({ id, name, role });
 
 /** Refuses one that is unknown or forgotten. */
 export function memberOf(tx: ReadTx, id: Id): Member {

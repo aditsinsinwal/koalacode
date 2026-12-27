@@ -98,6 +98,8 @@ agent session. This guards against mistakes. It is not a security boundary.
 - Leases and approvals are always visible to every member, even from a private session, because
   others have to work around them. They hold paths and ids, never text. The same goes for their
   events.
+- The goal, decisions and tasks have no channel, so every member sees them. The events `goal.set`,
+  `decision.recorded`, `task.created` and `task.changed` are `shared` even from a private session.
 - An event is shown whole or not at all, so that its hash can be checked. Its `causation_id` or
   `prev_hash` may therefore name an event you can't see.
 

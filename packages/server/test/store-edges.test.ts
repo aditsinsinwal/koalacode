@@ -233,6 +233,7 @@ test('a page has a limit that is a whole number of at least 1', (t) => {
   store.write((tx) => tx.append(event('e_1')));
   for (const limit of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, '1' as never]) {
     storeError(() => store.read((tx) => tx.events({ after: null, limit })), 'invariant');
+    storeError(() => store.read((tx) => tx.eventsBefore({ before: null, limit })), 'invariant');
   }
 });
 

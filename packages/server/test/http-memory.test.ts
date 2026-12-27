@@ -63,8 +63,8 @@ test('the goal is one text that every role reads and an editor replaces', async 
   const cases = [
     [ana, as('s_ana', 'a_1'), 'subagent:codex:a_1', 'shared', 'Ship the first page.'],
     [owner, as(), `human:${owner.id}`, 'shared', 'Ship the second page now.'],
-    // Everyone reads the goal, but not that a private session set it.
-    [ana, as('s_quiet'), 'agent:codex:s_quiet', 'private', 'Ship\nit.'],
+    // Everyone reads the goal, so also that a private session set it (D-116, 8).
+    [ana, as('s_quiet'), 'agent:codex:s_quiet', 'shared', 'Ship\nit.'],
   ] as const;
   for (const [index, [person, headers, createdBy, channel, text]] of cases.entries()) {
     moveTo(room, index);

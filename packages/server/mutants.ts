@@ -1,5 +1,5 @@
 /**
- * KC-110. KC-111. KC-112. KC-113. KC-114. KC-119. Pure data. Reads only the literal changes below, one per fresh copy.
+ * KC-110. KC-111. KC-112. KC-113. KC-114. KC-119. KC-125. Pure data. Reads only the literal changes below, one per fresh copy.
  */
 import type { Mutant } from '../../scripts/kit/mutants.ts';
 
@@ -199,8 +199,8 @@ export const serverMutants = [
     'log.private',
     'private channel',
     'record',
-    "actor.sessionId === null ? 'shared' : tx.channelOf(actor.sessionId)",
-    "'shared'",
+    "? 'shared' : tx.channelOf(actor.sessionId)",
+    "? 'shared' : 'shared'",
     'Record the events of a private session as shared.',
     'http-log',
   ),
@@ -388,8 +388,8 @@ export const serverMutants = [
     'status.approvals',
     'what a member sees',
     'routes/status',
-    '      .filter(concernsMember)',
-    '      .filter((each) => concernsMember(each) || true)',
+    '      .filter(concernsMember(tx, member))',
+    '      .filter((each) => concernsMember(tx, member)(each) || true)',
     "Show approvals that are not the member's to decide.",
     'http-status',
   ),
@@ -473,5 +473,59 @@ export const serverMutants = [
     'Array.from(text)',
     'Store a text with the secret in it.',
     'http-memory',
+  ),
+  change(
+    'brief.events',
+    'channel filter on the brief',
+    'record',
+    'if (isVisible(event, member)) yield event;',
+    'yield event;',
+    'Count hidden events in the digest, and take one as the cursor.',
+    'http-brief',
+  ),
+  change(
+    'brief.handoffs',
+    'channel filter on the brief',
+    'routes/brief',
+    '.filter((handoff) => canSeeHandoff(handoff, viewer))',
+    '',
+    'Put private handoffs into the brief of every member.',
+    'http-brief',
+  ),
+  change(
+    'brief.nudges',
+    'channel filter on the brief',
+    'routes/brief',
+    'unreadNudges(tx, member.id)',
+    'tx.memory.nudges().filter(({ readAt }) => readAt === null)',
+    'Put the nudges to others into the brief.',
+    'http-brief',
+  ),
+  change(
+    'brief.approvals',
+    'channel filter on the brief',
+    'routes/brief',
+    '.filter(concernsMember(tx, member))',
+    '',
+    'Put the approvals of others into the brief.',
+    'http-brief',
+  ),
+  change(
+    'brief.ended-leases',
+    'a delta shows what ended',
+    'store/transactions',
+    'if (ended.length > 0) this.#keepEnded(new Set(ended));',
+    '',
+    'Forget a lease when it ends.',
+    'http-brief',
+  ),
+  change(
+    'brief.shared-memory',
+    'a delta shows every change',
+    'record',
+    'actor.sessionId === null || ALWAYS_SHARED.has(kind)',
+    'actor.sessionId === null',
+    'Hide that a private session set the goal.',
+    'http-brief',
   ),
 ];
