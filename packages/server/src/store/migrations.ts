@@ -1,5 +1,5 @@
 /**
- * KC-110. KC-111. The tables of the store and the rules the database itself enforces (D-110, D-111).
+ * KC-110. KC-111. KC-112. The tables of the store and the rules the database itself enforces (D-110 to D-112).
  *
  * Reads and writes: nothing. `store.ts` runs the SQL and registers `eventFits` as `event_fits`.
  *
@@ -189,8 +189,61 @@ create table keys (
 ) strict;
 `;
 
+const THIRD = `
+alter table sessions add column channel text not null default 'shared'
+  check (channel in ('shared', 'private'));
+
+create table approvals (
+  id text primary key,
+  subject text not null check (json_valid(subject)),
+  call_hash text,
+  state text not null check (state in ('pending', 'approved', 'denied', 'expired', 'used')),
+  requested_by text not null,
+  on_behalf_of text not null,
+  -- Null, and so refused, for anyone but a person.
+  member_id text not null references members (id) generated always as (
+    iif(on_behalf_of glob 'human:*', substr(on_behalf_of, 7), null)
+  ) virtual,
+  requested_at text not null,
+  expires_at text not null,
+  decided_by text,
+  decided_at text,
+  sole_human_self_approval integer not null check (sole_human_self_approval in (0, 1)),
+  -- The call that used it.
+  used_by text,
+  used_call_hash text,
+  check ((state = 'used') = (used_by is not null)),
+  check (used_call_hash is null or used_by is not null)
+) strict;
+
+create trigger approvals_update before update on approvals
+when old.state in ('denied', 'expired', 'used') begin
+  select raise(abort, 'the approval is over');
+end;
+
+-- Each call once, on the UTC day it was first asked.
+create table counted_calls (
+  member_id text not null references members (id),
+  call_id text not null,
+  call_hash text not null,
+  day text not null check (day glob '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
+  primary key (member_id, call_id, call_hash)
+) strict;
+
+create index counted_calls_day on counted_calls (member_id, day);
+
+-- The client events that were recorded. An event may be pruned from the log, so nothing refers to it.
+create table reported (
+  session_id text not null references sessions (id),
+  client_event_id text not null,
+  event_id text not null,
+  primary key (session_id, client_event_id)
+) strict;
+`;
+
 /** Each runs in a transaction of its own, which also sets `user_version` to its number. */
 export const MIGRATIONS: readonly { number: number; sql: string }[] = [
   { number: 1, sql: FIRST },
   { number: 2, sql: SECOND },
+  { number: 3, sql: THIRD },
 ];

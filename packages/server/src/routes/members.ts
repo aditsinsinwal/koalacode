@@ -65,7 +65,7 @@ const hasOtherOwner = (tx: ReadTx, id: Id): boolean =>
         tx.usableTokens(other.id) > 0,
     );
 
-/** Ends the leases a member holds and those kept for them. Expired ones are swept in KC-112. */
+/** Ends the leases a member holds and those kept for them. Expired ones have ended already. */
 function releaseLeases(call: Call<'POST /v1/members/{id}/revoke'>, tx: WriteTx, memberId: Id) {
   const table = tx.leaseTable();
   for (const { id: leaseId, globs, fence, expiresAt } of table.leases) {

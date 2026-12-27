@@ -493,9 +493,12 @@ More rules:
   that slip through are found later by `koala audit`.
 - `outsideRepo` changes no decision, and paths outside the repository are not listed. The fact is
   recorded.
-- Asking again with the same `callId` is decided afresh but counted once. A client may have to ask
-  twice for one call. The cap never refuses a call that was already counted.
-- An approval is used up by the first call it allows. The same `callId` may use it again.
+- Asking again with the same `callId` and `callHash` is decided afresh but counted once. A client may have
+  to ask twice for one call. The cap never refuses a call that was already counted.
+- An approval is used up by the first call it allows. The same `callId` with the same `callHash` may use it
+  again.
+- Protected paths matter for a `write`, and for an `execute` whose paths are known. A folder above a protected
+  path counts as protected too.
 - A call that is destructive and touches a protected path needs an approval for each. Both are used up
   when it is allowed, and `approvalId` names the destructive one.
 - **A retry has a new `callId`, and still finds its approval.** An approval counts for calls by the same

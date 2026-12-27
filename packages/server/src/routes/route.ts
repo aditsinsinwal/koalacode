@@ -6,7 +6,9 @@
 import type {
   Actor,
   Endpoint,
+  Failure,
   Id,
+  Member,
   QueryOf,
   RequestContext,
   RequestOf,
@@ -24,6 +26,8 @@ export interface Call<E extends Endpoint> {
   query: QueryOf<E>;
   body: RequestOf<E>;
   actor: E extends OpenEndpoint ? null : Actor;
+  /** The person whose token it is. */
+  member: E extends OpenEndpoint ? null : Member;
   /** Health is answered whatever the headers say. */
   context: E extends 'GET /v1/health' ? null : RequestContext;
   /** Whether it was sent from this machine. */
@@ -39,6 +43,10 @@ export type Route<E extends Endpoint> =
       write: Handler<E, WriteTx>;
       /** Runs once the change is stored. */
       stored?: () => void;
+      /** Whether a session that has ended may still send this. */
+      allowEnded?: boolean;
+      /** Answers a request whose actor can't be resolved. Without it, that is an error. */
+      unresolved?: (failure: Failure<'principalUnresolved'>) => ResponseOf<E>;
     };
 
 /** An endpoint that is missing here passes the checks and then answers `server-error`. */

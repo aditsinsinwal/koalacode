@@ -1,5 +1,5 @@
 /**
- * KC-110. KC-111. Pure data. Reads only the literal changes below, one per fresh copy.
+ * KC-110. KC-111. KC-112. Pure data. Reads only the literal changes below, one per fresh copy.
  */
 import type { Mutant } from '../../scripts/kit/mutants.ts';
 
@@ -178,11 +178,117 @@ export const serverMutants = [
     'http-revoke',
   ),
   change(
+    'log.filter',
+    'channel filter on each read path',
+    'routes/events',
+    'batch.filter((event) => isVisible(event, member))',
+    'batch',
+    'Show every event of the log to every member.',
+    'http-log',
+  ),
+  change(
+    'log.cursor',
+    'channel filter on each read path',
+    'routes/events',
+    'findVisible(tx, member, after) === null',
+    'tx.event(after) === null',
+    'Tell a member that a hidden event exists.',
+    'http-log',
+  ),
+  change(
+    'log.private',
+    'private channel',
+    'record',
+    "actor.sessionId === null ? 'shared' : tx.channelOf(actor.sessionId)",
+    "'shared'",
+    'Record the events of a private session as shared.',
+    'http-log',
+  ),
+  change(
+    'log.dedupe',
+    'client event recorded once',
+    'routes/events',
+    'if (first !== null) return { clientEventId, eventId: first };',
+    '',
+    'Record a client event again.',
+    'http-log',
+  ),
+  change(
+    'decide.lease',
+    'write needs a lease',
+    'routes/decide',
+    "body.action === 'write'",
+    "body.action === 'read'",
+    'Let every write go ahead without a lease.',
+    'http-decide',
+  ),
+  change(
+    'decide.count',
+    'usage cap',
+    'routes/decide',
+    'if (!counted && (cap.ok || !roleAllows)) tx.countCall(counting);',
+    '',
+    'Never count a call.',
+    'http-decide',
+  ),
+  change(
+    'decide.used',
+    'approval used once',
+    'routes/decide',
+    'if (firstUse && found !== undefined) grounds.toUse.push(found.approval);',
+    '',
+    'Leave an approval open after its call.',
+    'http-decide',
+  ),
+  change(
+    'decide.other-call',
+    'approval used once',
+    'routes/decide',
+    'usedBy: usedCallHash === callHash ? usedBy : null,',
+    'usedBy,',
+    'Let another call with the same id use an approval again.',
+    'http-decide',
+  ),
+  change(
+    'expiry.sweep',
+    'what ran out ends',
+    'checks',
+    'endExpired(tx);',
+    '',
+    'Never end a lease or an approval.',
+    'http-expiry',
+  ),
+  change(
+    'approval.final',
+    'approval used once',
+    'store/migrations',
+    "when old.state in ('denied', 'expired', 'used') begin",
+    'when false begin',
+    'Open an approval that is over again.',
+    'store-decide',
+  ),
+  change(
     'access.tx',
     'one transaction',
     'checks',
-    'this.#store.write((tx) => route.write(callFor(tx), tx))',
-    '((call) => this.#store.write((tx) => route.write(call, tx)))(this.#store.read(callFor))',
+    `const result = this.#store.write((tx) => {
+        let call: Call<Endpoint>;
+        try {
+          call = callFor(tx);`,
+    `const check = this.#store.read((tx) => {
+        try {
+          const call = callFor(tx);
+          return () => call;
+        } catch (error) {
+          return () => {
+            throw error;
+          };
+        }
+      });
+      const result = this.#store.write((tx) => {
+        let call: Call<Endpoint>;
+        try {
+          call = check();`,
     'Check in one transaction and write in another.',
     'http-checks',
   ),

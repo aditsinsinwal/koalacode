@@ -18,5 +18,5 @@ The owner can cap tool calls and approval requests per member per day. The contr
 5. **Getting back a request that is already pending does not count** as a new approval request.
 6. **Lowering a cap below today's use refuses new calls only.** Nothing is taken back.
 7. **All of a member's sessions and sub-agents share one count.**
-8. **The server decides whether a call already counted**, by looking for the same person and the same `callId` on
-   any day, leaving out answers of `capReached` (for M3). Another member's `callId` never matches.
+8. **The server decides whether a call already counted**, by looking for the same person, `callId` and `callHash` on
+   any day (D-112), leaving out answers of `capReached` (for M3). Another member's `callId` never matches.

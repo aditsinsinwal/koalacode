@@ -37,8 +37,7 @@ per token, and loopback by default. This record fills in the rest.
 ## Known limits
 
 - A request refused before its token is checked, for its `Host` or its body, isn't counted against its address.
-- An endpoint that isn't built yet answers `roomUnreachable`. A client whose room fails open would then allow
-  every call, so clients can't be used with this server before KC-112 adds `POST /v1/decide`.
+- An endpoint that isn't built yet answers `roomUnreachable`.
 - A proxy on the same machine makes calls from elsewhere look local, so the setup code would work through it.
   Make the room before starting one.
 - The key for `callHash` is in the store in clear, because each session needs it.

@@ -16,8 +16,10 @@ import {
 } from '@koalacode/core';
 
 import { EXAMPLES } from '../../core/test/api-examples.ts';
+import { denied } from './decide-helpers.ts';
 import { dump } from './helpers.ts';
 import {
+  type Answer,
   badToken,
   call,
   exchanged,
@@ -39,8 +41,11 @@ import {
 } from './http-helpers.ts';
 
 const OPEN: Endpoint[] = ['GET /v1/health', 'POST /v1/room', 'POST /v1/join'];
-/** The endpoints of this task that need a token. The others have no answer yet. */
-const MEMBERS: Endpoint[] = [
+/** The endpoints with a token that have an answer. The others are for later tasks. */
+const ANSWERED: Endpoint[] = [
+  'POST /v1/decide',
+  'POST /v1/events',
+  'GET /v1/events',
   'POST /v1/members',
   'POST /v1/members/{id}/invites',
   'POST /v1/members/{id}/revoke',
@@ -85,7 +90,7 @@ async function checksRole(room: Room, person: Person, role: Role, session?: stri
   const principal: Principal = session ? `agent:codex:${session}` : `human:${person.id}`;
   for (const endpoint of GUARDED) {
     const gate = checkEndpoint(endpoint, role, principal);
-    if (gate.ok && MEMBERS.includes(endpoint)) continue;
+    if (gate.ok && ANSWERED.includes(endpoint)) continue;
     const answer = await example(room, endpoint, person.token, session);
     refused(answer, gate.ok ? notYet : failureOf(gate), `${endpoint} as ${role}`);
   }
@@ -109,7 +114,10 @@ test('every endpoint refuses a session it does not know', async (t) => {
     for (const endpoint of GUARDED) {
       const answer = await example(room, endpoint, room.owner.token, 's_nobody');
       const params = { reason: 'unknown-session' } as const;
-      refused(answer, { code: 'principalUnresolved', params }, endpoint);
+      const failure = { code: 'principalUnresolved', params } as const;
+      // For `decide` this is a denial like any other (D-112, 4).
+      if (endpoint === 'POST /v1/decide') denied(answer as Answer<typeof endpoint>, failure);
+      else refused(answer, failure, endpoint);
     }
   });
 });

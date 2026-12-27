@@ -1,5 +1,5 @@
 /**
- * KC-103. Lease globs: what they match, and when two of them meet.
+ * KC-103. KC-112. Globs of leases and protected paths: what they match, and when two of them meet.
  *
  * Purity: pure.
  * Reads: only its arguments, which must be valid `RepoGlob` and `RepoPath` values.
@@ -141,4 +141,13 @@ export function partsAbove(path: Parts, glob: Parts): boolean {
     path.length < glob.length &&
     path.every((part, i) => glob[i]?.length === 1 && partMeets(part, glob[i]))
   );
+}
+
+/** KC-112. The paths that a protected glob matches, or that are a folder above one (D-112, 9). */
+export function protectedPaths(paths: readonly RepoPath[], globs: readonly RepoGlob[]): RepoPath[] {
+  const read = globs.map(readGlob);
+  return paths.filter((path) => {
+    const parts = readPath(path);
+    return read.some((glob) => partsMeet(glob, parts) || partsAbove(parts, glob));
+  });
 }
