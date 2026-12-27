@@ -267,4 +267,29 @@ export const serverMutants = [
     'Open an approval that is over again.',
     'store-decide',
   ),
+  change(
+    'access.tx',
+    'one transaction',
+    'checks',
+    `const result = this.#store.write((tx) => {
+        let call: Call<Endpoint>;
+        try {
+          call = callFor(tx);`,
+    `const check = this.#store.read((tx) => {
+        try {
+          const call = callFor(tx);
+          return () => call;
+        } catch (error) {
+          return () => {
+            throw error;
+          };
+        }
+      });
+      const result = this.#store.write((tx) => {
+        let call: Call<Endpoint>;
+        try {
+          call = check();`,
+    'Check in one transaction and write in another.',
+    'http-checks',
+  ),
 ];
