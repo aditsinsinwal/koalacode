@@ -104,12 +104,6 @@ function packageScriptCheck(id: string, script: string, owner: string): Check {
   };
 }
 
-function pendingCheck(id: string, command: string, reason: string): Check {
-  return { id, run: () => ({ status: 'not_run', command, reason }) };
-}
-
-export const BENCH_PENDING = 'there is no server to measure yet (KC-115)';
-
 export const CHECKS: readonly Check[] = [
   { id: 'lint', run: (root) => runCommand(root, 'npm', ['run', '--silent', 'lint']) },
   { id: 'typecheck', run: (root) => runCommand(root, 'npm', ['run', '--silent', 'typecheck']) },
@@ -120,7 +114,8 @@ export const CHECKS: readonly Check[] = [
   packageScriptCheck('adapter-fixture', 'test:fixtures', 'Clients lane, M3'),
   packageScriptCheck('scenario', 'test:scenarios', 'Clients lane, packages/evals'),
   { id: 'mutants', run: (root) => runCommand(root, 'scripts/kc', ['mutants']) },
-  pendingCheck('latency', 'scripts/kc bench', BENCH_PENDING),
+  // Last, so that no other check runs at the same time.
+  { id: 'latency', run: (root) => runCommand(root, 'scripts/kc', ['bench']) },
 ];
 
 export function runChecks(root: string, only: readonly string[]): CheckResult[] {

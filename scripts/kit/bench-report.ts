@@ -1,0 +1,91 @@
+/**
+ * KC-115. What `scripts/kc bench` makes of its figures (D-119).
+ *
+ * Purity: pure. Reads: only its arguments.
+ */
+export interface Measured {
+  name: string;
+  /** Milliseconds of each run that gave the right answer. */
+  samples: readonly number[];
+  /** Runs that crashed, or gave a wrong answer or none. */
+  errors: number;
+  /** How many samples there have to be. */
+  wanted: number;
+  /** p95 has to be under it. `null` when there is no target. */
+  targetMs: number | null;
+}
+
+export interface Row {
+  name: string;
+  result: 'passed' | 'failed' | 'unknown';
+  /** Why it is not good. Empty when it passed. */
+  reason: string;
+  /** `null` is unknown. */
+  p50: number | null;
+  p95: number | null;
+  samples: number;
+  errors: number;
+  targetMs: number | null;
+}
+
+/** By nearest rank. `null` without samples. */
+export function percentile(samples: readonly number[], percent: number): number | null {
+  const sorted = samples.toSorted((a, b) => a - b);
+  return sorted[Math.ceil((percent / 100) * sorted.length) - 1] ?? null;
+}
+
+export function judge({ name, samples, errors, wanted, targetMs }: Measured): Row {
+  const enough = samples.length > 0 && samples.length >= wanted;
+  const p50 = enough ? percentile(samples, 50) : null;
+  const p95 = enough ? percentile(samples, 95) : null;
+  const row = { name, p50, p95, samples: samples.length, errors, targetMs };
+  if (errors > 0) {
+    return { ...row, result: 'failed', reason: `${errors} ${errors === 1 ? 'error' : 'errors'}` };
+  }
+  if (p95 === null) {
+    return {
+      ...row,
+      result: 'unknown',
+      reason: `${samples.length} samples, and it needs ${wanted}`,
+    };
+  }
+  if (targetMs !== null && p95 >= targetMs) {
+    return { ...row, result: 'failed', reason: `p95 is not under ${targetMs} ms` };
+  }
+  return { ...row, result: 'passed', reason: '' };
+}
+
+export const isGood = (rows: readonly Row[]): boolean =>
+  rows.length > 0 && rows.every(({ result }) => result === 'passed');
+
+const HEADER = ['Measured', 'p50', 'p95', 'Target', 'Samples', 'Errors', 'Result', 'Reason'];
+const shown = (ms: number | null): string => (ms === null ? 'unknown' : ms.toFixed(1));
+
+export function benchTable(
+  rows: readonly Row[],
+  { platform, node }: { platform: string; node: string },
+): string {
+  const lines = rows.map((row) => [
+    row.name,
+    shown(row.p50),
+    shown(row.p95),
+    row.targetMs === null ? 'none' : `< ${row.targetMs}`,
+    String(row.samples),
+    String(row.errors),
+    row.result,
+    row.reason,
+  ]);
+  const table = [HEADER, HEADER.map(() => ''), ...lines];
+  const widths = HEADER.map((_, column) =>
+    Math.max(...table.map((line) => line[column]?.length ?? 0)),
+  );
+  const text = table.map((line, index) => {
+    const fill = index === 1 ? '-' : ' ';
+    return `| ${widths.map((width, column) => (line[column] ?? '').padEnd(width, fill)).join(' | ')} |`;
+  });
+  return [
+    `Latency in ms over loopback, on ${platform}, Node ${node}. On a LAN it is unknown.`,
+    '',
+    ...text,
+  ].join('\n');
+}

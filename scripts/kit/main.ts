@@ -6,7 +6,8 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { BENCH_PENDING, CHECKS, type CheckResult, runChecks } from './checks.ts';
+import { benchTable, isGood } from './bench-report.ts';
+import { CHECKS, type CheckResult, runChecks } from './checks.ts';
 import { git } from './git.ts';
 import { mutants } from './mutants.ts';
 import { checkTable, renderHandoff, renderRecord } from './report.ts';
@@ -22,7 +23,7 @@ const USAGE = `Usage: scripts/kc <command>
   handoff                      draft a pull request body for this branch
   mutants [--only <pattern>]... [--list] [--json]
                                break each gate and expect a test to fail
-  bench                        measure server latency
+  bench                        measure how long the hooks wait, over loopback
 
 Checks: ${CHECKS.map((c) => c.id).join(', ')}
 `;
@@ -168,6 +169,21 @@ function handoff(): void {
   );
 }
 
+/** Loaded only here, because it needs the packages and every other command works without them. */
+async function runBench(): Promise<number> {
+  try {
+    const { bench } = await import('./bench.ts');
+    const rows = await bench();
+    const platform = `${process.platform} ${process.arch}`;
+    process.stdout.write(`${benchTable(rows, { platform, node: process.versions.node })}\n`);
+    return isGood(rows) ? 0 : 1;
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    process.stderr.write(`kc: the bench could not run: ${reason}\n`);
+    return 1;
+  }
+}
+
 const [command, ...args] = process.argv.slice(2);
 switch (command) {
   case 'doctor':
@@ -193,7 +209,7 @@ switch (command) {
     process.exitCode = await mutants(root, args);
     break;
   case 'bench':
-    process.stdout.write(`not_run: ${BENCH_PENDING}\n`);
+    process.exitCode = await runBench();
     break;
   case 'help':
   case '--help':

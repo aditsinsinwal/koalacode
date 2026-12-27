@@ -1,13 +1,13 @@
-# KC-001, KC-004, KC-123. Runs every check in `scripts/kc verify`, one job per check, on Ubuntu and macOS.
+# KC-001, KC-004, KC-115, KC-123. Runs every check in `scripts/kc verify`, one job per check, on Ubuntu and macOS.
 #
 # Network use:
 #   - actions/checkout fetches this repository from github.com
 #   - actions/setup-node downloads Node.js if the runner does not have it
 #   - npm ci downloads the pinned dev dependencies from registry.npmjs.org
-# The tests themselves are blocked from non-loopback addresses. No secrets are used.
+# The tests themselves are blocked from non-loopback addresses. latency uses only loopback. No secrets are used.
 #
 # adapter-fixture and scenario report not_run, and their jobs succeed, until a package defines
-# `test:fixtures` or `test:scenarios`. Only latency (KC-115) is pending.
+# `test:fixtures` or `test:scenarios`.
 name: ci
 
 on:
@@ -42,6 +42,7 @@ jobs:
             adapter-fixture,
             scenario,
             mutants,
+            latency,
           ]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
