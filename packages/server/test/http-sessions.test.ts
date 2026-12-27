@@ -3,7 +3,14 @@ import assert from 'node:assert/strict';
 import { StatementSync } from 'node:sqlite';
 import { type TestContext, test } from 'node:test';
 
-import type { Failure, Id, Lease, RequestOf } from '@koalacode/core';
+import {
+  type Failure,
+  type Id,
+  type Lease,
+  type RequestOf,
+  type RoomEvent,
+  verifyChain,
+} from '@koalacode/core';
 
 import {
   added,
@@ -562,4 +569,29 @@ test('a revoke records the client of each session that it ends', async (t) => {
       ['member.revoked', 'cli', 'c_1'],
     ],
   );
+});
+
+// Secrets.
+
+test('a model that looks like a secret is stored redacted, and such an id is refused', async (t) => {
+  const room = await newTeam(t);
+  const { ana } = room;
+  const secret = `${'gh'}p_${'aB3dE6gH9'.repeat(4)}`;
+  const model = `model-${secret}`;
+  ok(await start(room, ana, 's_new', { model }));
+  ok(await send(room, ana, 's_new', report('c_1', { model })));
+
+  const bodies = room.raw().prepare('select body from events order by seq').all();
+  const stored = bodies.map(({ body }) => JSON.parse(String(body)) as RoomEvent);
+  assert.equal(verifyChain(stored, null).ok, true);
+  const last = stored.slice(-2).map(({ kind, model }) => [kind, model]);
+  assert.deepEqual(last, [
+    ['session.started', 'model-[redacted]'],
+    ['turn.ended', 'model-[redacted]'],
+  ]);
+
+  refused(await start(room, ana, secret), invalid('sessionId', 'bad-format'));
+  refused(await spawn(room, ana, 's_new', secret), invalid('subagentId', 'bad-format'));
+  refused(await probe(room, ana.token, as(secret)), invalid('Koala-Session', 'bad-format'));
+  assert.equal(JSON.stringify([dump(room.raw()), room.answers, room.log]).includes(secret), false);
 });
