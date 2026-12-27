@@ -7,7 +7,7 @@ import { checkHooks } from './doctor/hooks.ts';
 import { checkInstall } from './doctor/install.ts';
 import { checkRoom } from './doctor/room.ts';
 import { checkTracked } from './doctor/tracked.ts';
-import { EXIT, usageError } from './errors.ts';
+import { EXIT, printable, usageError } from './errors.ts';
 
 export interface Check {
   step: string;
@@ -47,7 +47,9 @@ export const doctorCommand: Command = {
       EXIT.ok,
     );
     const text = checks
-      .map(({ message, next }) => (next ? `${message} ${next}` : message))
+      .map(({ message, next }) =>
+        next ? `${printable(message)} ${printable(next)}` : printable(message),
+      )
       .join('\n');
     return { ok: true, value: { checks }, text, exit };
   },

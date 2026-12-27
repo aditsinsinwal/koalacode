@@ -10,7 +10,15 @@
 import { readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import { doctorCommand } from './doctor.ts';
-import { type CliError, EXIT, EXIT_MEANINGS, localError, roomError, usageError } from './errors.ts';
+import {
+  type CliError,
+  EXIT,
+  EXIT_MEANINGS,
+  localError,
+  printable,
+  roomError,
+  usageError,
+} from './errors.ts';
 import { joinCommand, uninstallCommand } from './join.ts';
 import { type Ask, createPrompt, type Prompt } from './prompt.ts';
 import { detectSession, type Session } from './session.ts';
@@ -71,9 +79,6 @@ export const redact = (text: string) =>
   text
     .replace(/kc_[A-Za-z0-9_-]+/g, 'kc_[redacted]')
     .replace(/(\/join#)[^\s"'`]+/g, '$1[redacted]');
-
-/** Removes control, bidirectional and zero-width characters, which can rewrite a terminal. */
-const printable = (text: string) => text.replace(/[\p{C}\p{Zl}\p{Zp}]/gu, '');
 
 function version(): string {
   const manifest = new URL('../package.json', import.meta.url);

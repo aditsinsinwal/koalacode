@@ -41,6 +41,52 @@ test('doctor never follows links or inspects client sign-in files', (t) => {
   renameSync(sub, join(root, 'outside'));
   writeFileSync(join(root, 'outside', 'file'), TOKEN);
   symlinkSync(join(root, 'outside'), sub);
-  assert.equal(checkTracked({ cwd, env }).result, 'passed');
+  const skipped = checkTracked({ cwd, env });
+  assert.equal(skipped.result, 'not_run');
+  assert.match(skipped.message, /Skipped 3 tracked/);
+  assert.match(skipped.message, /sign-in/);
+  assert.match(skipped.message, /links/);
   assert.equal(checkTracked({ cwd, env: {} }).result, 'not_run');
+});
+
+test('committed credential names and client backups count as skipped', (t) => {
+  const { repo: cwd, git, env, remove } = sandbox();
+  t.after(remove);
+  for (const name of ['db-credentials.json', '.claude.json.backup', 'auth.json.old']) {
+    writeFileSync(join(cwd, name), TOKEN);
+  }
+  git(['add', '.']);
+  git(['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-qm', 'fixture']);
+  const result = checkTracked({ cwd, env });
+  assert.equal(result.result, 'not_run');
+  assert.match(result.message, /Skipped 3 tracked.*sign-in/);
+});
+
+test('git pathspec variables cannot hide an indexed token', (t) => {
+  const { repo: cwd, git, env, remove } = sandbox();
+  t.after(remove);
+  const file = join(cwd, 'a.txt');
+  writeFileSync(file, TOKEN);
+  git(['add', '.']);
+  writeFileSync(file, 'clean');
+  for (const flag of [
+    'GIT_LITERAL_PATHSPECS',
+    'GIT_GLOB_PATHSPECS',
+    'GIT_NOGLOB_PATHSPECS',
+    'GIT_ICASE_PATHSPECS',
+  ]) {
+    assert.equal(checkTracked({ cwd, env: { ...env, [flag]: '1' } }).result, 'failed');
+  }
+});
+
+test('a non-UTF-8 tracked name retains its working copy bytes', {
+  skip: process.platform !== 'linux',
+}, (t) => {
+  const { repo: cwd, git, env, remove } = sandbox();
+  t.after(remove);
+  const file = Buffer.concat([Buffer.from(`${cwd}/`), Buffer.from([255])]);
+  writeFileSync(file, 'clean');
+  git(['add', '.']);
+  writeFileSync(file, TOKEN);
+  assert.equal(checkTracked({ cwd, env }).result, 'failed');
 });

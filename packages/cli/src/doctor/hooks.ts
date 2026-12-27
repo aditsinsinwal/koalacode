@@ -66,22 +66,21 @@ export async function checkHooks(
       },
     ];
   }
-  return adapters.map(({ name, entry }) => {
+  const checks = adapters.map<Check>(({ name, entry }) => {
     const step = `${name} hook`;
     if (name !== 'claude-code') {
       return {
         step,
         result: 'not_run',
-        message: 'This adapter has no supported dry run.',
-        next: 'Update koalacode and try again.',
-        exit: EXIT.notSetUp,
+        message: 'koalacode has no Codex adapter yet.',
+        next: 'Check the release notes for Codex support.',
       };
     }
     if (fires(entry)) {
       return {
         step,
         result: 'passed',
-        message: 'The Claude Code hook handler answered a dry-run event.',
+        message: 'The Claude Code package handler answered a dry-run event.',
       };
     }
     return {
@@ -92,4 +91,14 @@ export async function checkHooks(
       exit: EXIT.notSetUp,
     };
   });
+  if (adapters.some(({ name }) => name === 'claude-code')) {
+    checks.push({
+      step: 'claude-code hook registration',
+      result: 'not_run',
+      message:
+        'Claude Code hook registration was not checked because the dry run only tests the package handler.',
+      next: 'Use /hooks in Claude Code to confirm koalacode is registered before relying on it.',
+    });
+  }
+  return checks;
 }

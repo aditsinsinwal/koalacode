@@ -55,3 +55,30 @@ test('silent success, the wrong session id and a crash all fail without printing
   assert.equal(check?.result, 'failed');
   assert.doesNotMatch(JSON.stringify(check), /canary/);
 });
+
+for (const [name, delay] of [
+  ['empty hook environment', 0],
+  ['hook timeout', 3200],
+] as const) {
+  test(name, async (t) => {
+    const cwd = mkdtempSync(join(tmpdir(), 'koala-probe-'));
+    t.after(() => rmSync(cwd, { recursive: true, force: true }));
+    const file = join(cwd, 'fixture.mjs');
+    writeFileSync(
+      file,
+      `
+      export async function runHook(event,input) {
+        if (Object.keys(process.env).length) throw new Error('unexpected environment');
+        await new Promise(resolve=>setTimeout(resolve,${delay}));
+        const updatedInput={koala_session_id:JSON.parse(input).session_id};
+        const stdout=JSON.stringify({hookSpecificOutput:{hookEventName:event,updatedInput}});
+        return {exitCode:0,stdout,stderr:''};
+      }
+    `,
+    );
+    const [check] = await checkHooks(context, [
+      { name: 'claude-code', version: '0.0.0', entry: pathToFileURL(file).href },
+    ]);
+    assert.equal(check?.result, delay ? 'failed' : 'passed');
+  });
+}

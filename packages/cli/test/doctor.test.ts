@@ -115,9 +115,88 @@ test('keychain connections still check health without touching the keychain', as
   const result = await doctor('--fix', '--json');
   assert.equal(result.check('permissions')?.result, 'not_applicable');
   assert.equal(result.check('failMode')?.result, 'not_run');
+  assert.match(result.output, /Not checked, because doctor does not open the keychain/);
   assert.deepEqual(
     server.seen.map((r) => r.endpoint),
     ['GET /v1/health'],
   );
   assert.deepEqual(box.calls(), before);
+});
+
+test('Claude Code package presence and unchecked hook registration appear in text and JSON', async (t) => {
+  const { doctor, box } = await fixture(t);
+  symlinkSync(process.execPath, join(box.bin, 'claude'));
+  symlinkSync(process.execPath, join(box.bin, 'codex'));
+  const json = await doctor('--json');
+  const registration = json.check('claude-code hook registration');
+  assert.equal(registration?.result, 'not_run');
+  assert.match(registration.message, /not checked because/);
+  assert.ok(registration.next);
+  assert.match(json.check('claude-code adapter')?.message ?? '', /package is present/);
+  assert.equal(json.check('codex adapter')?.result, 'not_run');
+  const { output } = await doctor();
+  assert.match(output, /Claude Code adapter package is present/);
+  assert.doesNotMatch(output, /Claude Code adapter .*installed/);
+  assert.ok(output.includes(registration.message));
+  assert.ok(output.includes(registration.next));
+  assert.match(output, /koalacode has no Codex adapter yet/);
+});
+
+test('status times out even when health succeeds', async (t) => {
+  const { doctor, server } = await fixture(t);
+  server.replies.set('GET /v1/status', { body: { failMode: 'closed' }, delayMs: 1200 });
+  const result = await doctor('--json');
+  assert.equal(result.check('health')?.result, 'passed');
+  assert.equal(result.check('failMode')?.result, 'failed');
+  assert.equal(result.exit, EXIT.unreachable);
+});
+
+test('status refusal carries the room message and next step', async (t) => {
+  const { doctor, server } = await fixture(t);
+  const error = {
+    code: 'roleDenied',
+    params: {},
+    message: 'Status is restricted.',
+    next: 'Ask the owner for access.',
+  };
+  server.replies.set('GET /v1/status', { status: 403, body: { error } });
+  const result = await doctor('--json');
+  assert.equal(result.exit, EXIT.refused);
+  assert.equal(result.check('failMode')?.message, error.message);
+  assert.equal(result.check('failMode')?.next, error.next);
+  assert.ok((await doctor()).output.includes(`${error.message} ${error.next}`));
+});
+
+test('a different token file owner prevents repair and status', async (t) => {
+  const { doctor, server, path } = await fixture(t);
+  chmodSync(path, 0o644);
+  const other = statSync(path).uid + 1;
+  t.mock.method(process as { getuid: () => number }, 'getuid', () => other);
+  const result = await doctor('--fix', '--json');
+  assert.equal(result.check('permissions')?.result, 'failed');
+  assert.equal(statSync(path).mode & 0o777, 0o644);
+  assert.deepEqual(
+    server.seen.map((r) => r.endpoint),
+    ['GET /v1/health'],
+  );
+});
+
+test('roomReady false stops status', async (t) => {
+  const { doctor, server } = await fixture(t);
+  server.replies.set('GET /v1/health', {
+    body: { status: 'ok', apiVersion: '1.0', serverVersion: '0.1.0', roomReady: false },
+  });
+  const result = await doctor('--json');
+  assert.equal(result.exit, EXIT.notSetUp);
+  assert.equal(result.check('health')?.result, 'failed');
+  assert.equal(result.check('failMode')?.result, 'not_run');
+  assert.equal(server.seen.length, 1);
+});
+
+test('--reinstall without --fix is a usage error', async (t) => {
+  const { doctor, server } = await fixture(t);
+  const result = await doctor('--reinstall');
+  assert.equal(result.exit, EXIT.usage);
+  assert.match(result.output, /Use --reinstall with --fix/);
+  assert.equal(server.seen.length, 0);
 });

@@ -4,22 +4,22 @@
  * Purity: I/O. Runs git locally.
  * Reads: PATH, the repository index and tracked files, excluding client sign-in files.
  */
+
+import { spawnSync } from 'node:child_process';
 import { closeSync, constants, lstatSync, openSync, readSync, realpathSync } from 'node:fs';
-import { join } from 'node:path';
 import type { Context } from '../cli.ts';
-import { findProgram, runProgram } from '../config/tool.ts';
+import { findProgram } from '../config/tool.ts';
 import type { Check } from '../doctor.ts';
 import { EXIT } from '../errors.ts';
 
 const step = 'tracked files';
 const pattern = 'kc_[A-Za-z0-9_-]{32}';
 const token = new RegExp(pattern);
-const paths = [
-  ':/',
-  ...['*credentials*.json', 'auth.json', '.claude.json'].map(
-    (name) => `:(top,glob,exclude,icase)**/${name}`,
-  ),
-];
+const sensitive = ['*credentials*.json', 'auth.json*', '.claude.json*'];
+const exclusions = sensitive.map((name) => `:(top,glob,exclude,icase)**/${name}`);
+const signIn = sensitive.map(
+  (glob) => new RegExp(`^${glob.replaceAll('.', '\\.').replaceAll('*', '.*')}$`, 'is'),
+);
 
 const exposed: Check = {
   step,
@@ -36,9 +36,11 @@ const incomplete: Check = {
   next: 'Check that git is installed and run `koala doctor` in a readable repository.',
 };
 
-function containsToken(file: string, buffer: Buffer) {
+function containsToken(file: Buffer, buffer: Buffer) {
+  const parent = file.subarray(0, file.lastIndexOf(47));
+  if (!realpathSync.native(parent, { encoding: 'buffer' }).equals(parent)) return undefined;
   const stat = lstatSync(file, { throwIfNoEntry: false });
-  if (!stat?.isFile() || realpathSync(file) !== file) return false;
+  if (!stat?.isFile()) return undefined;
   const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     let tail = '';
@@ -58,22 +60,50 @@ function containsToken(file: string, buffer: Buffer) {
 export function checkTracked({ cwd, env }: Pick<Context, 'cwd' | 'env'>): Check {
   const git = findProgram('git', env);
   if (!git) return incomplete;
+  const gitEnv: NodeJS.ProcessEnv = { ...env, GIT_NO_LAZY_FETCH: '1' };
+  for (const flag of ['LITERAL', 'GLOB', 'NOGLOB', 'ICASE']) delete gitEnv[`GIT_${flag}_PATHSPECS`];
   const run = (...args: string[]) =>
-    runProgram(git, args, { ...env, GIT_NO_LAZY_FETCH: '1' }, { cwd });
-  const staged = run('grep', '--cached', '-q', '-a', '-E', pattern, '--', ...paths);
+    spawnSync(git, args, { cwd, env: gitEnv, maxBuffer: 64 * 1024 * 1024, timeout: 60_000 });
+  const staged = run('grep', '--cached', '-q', '-a', '-E', pattern, '--', ':/', ...exclusions);
   if (staged.status === 0) return exposed;
-  if (staged.status !== 1 || staged.stderr) return incomplete;
+  if (staged.status !== 1 || staged.stderr.length) return incomplete;
   const root = run('rev-parse', '--show-toplevel');
-  const files = run('ls-files', '--full-name', '-z', '--', ...paths);
-  if (root.status !== 0 || files.status !== 0) return incomplete;
-  try {
-    const dir = realpathSync(root.stdout.replace(/\n$/, ''));
-    const buffer = Buffer.alloc(65536);
-    for (const name of files.stdout.split('\0')) {
-      if (name && containsToken(join(dir, name), buffer)) return exposed;
+  const files = run('ls-files', '--full-name', '-z', '--', ':/');
+  if (root.status !== 0 || files.status !== 0 || !root.stdout.length) return incomplete;
+  const dir = root.stdout.subarray(0, -1);
+  const slash = Buffer.from('/');
+  const buffer = Buffer.alloc(65536);
+  let skipped = 0;
+  const reasons = new Set<string>();
+  for (let start = 0; start < files.stdout.length; ) {
+    const end = files.stdout.indexOf(0, start);
+    if (end < 0) return incomplete;
+    const name = files.stdout.subarray(start, end);
+    start = end + 1;
+    const base = name.subarray(name.lastIndexOf(47) + 1).toString('latin1');
+    if (signIn.some((pattern) => pattern.test(base))) {
+      reasons.add('possible sign-in files');
+    } else {
+      try {
+        const found = containsToken(Buffer.concat([dir, slash, name]), buffer);
+        if (found) return exposed;
+        if (found === false) continue;
+        reasons.add('links, missing files or non-regular files');
+      } catch {
+        reasons.add('unreadable paths');
+      }
     }
-  } catch {
-    return incomplete;
+    skipped++;
   }
-  return { step, result: 'passed', message: 'No koala room token was found in tracked files.' };
+  if (skipped)
+    return {
+      ...incomplete,
+      message: `Skipped ${skipped} tracked ${skipped === 1 ? 'path' : 'paths'} because of ${[...reasons].join(' and ')}.`,
+      next: 'Review the skipped paths safely before sharing the repository.',
+    };
+  return {
+    step,
+    result: 'passed',
+    message: 'No koala room token was found (only tracked files were checked).',
+  };
 }

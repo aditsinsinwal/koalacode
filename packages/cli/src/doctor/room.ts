@@ -16,7 +16,7 @@ import { createClient } from '../client/index.ts';
 import { loadRoom } from '../config/index.ts';
 import { isToken } from '../config/keychain.ts';
 import type { Check } from '../doctor.ts';
-import { EXIT, localError } from '../errors.ts';
+import { EXIT, localError, roomError } from '../errors.ts';
 
 function tokenFile(path: string, fix: boolean): { check: Check; token?: string } {
   const step = 'permissions';
@@ -111,6 +111,8 @@ export async function checkRoom({ cwd, env, session, flags }: Context): Promise<
       message: 'This room uses the keychain instead of a token file.',
     });
 
+  if (record.tokenStore !== 'file')
+    skipped.message = 'Room failMode: Not checked, because doctor does not open the keychain.';
   const options = {
     serverUrl: record.serverUrl,
     client: 'cli' as const,
@@ -171,17 +173,13 @@ export async function checkRoom({ cwd, env, session, flags }: Context): Promise<
   });
   if (!token) return [...checks, skipped];
   const status = await createClient({ ...options, token }).call('GET /v1/status');
-  const mode = status.ok ? status.value.failMode : undefined;
+  if (!status.ok) {
+    const { message, next, exit } = roomError(status.error);
+    return [...checks, { step: 'failMode', result: 'failed', message, next, exit }];
+  }
+  const mode = status.value.failMode;
   if (mode !== 'open' && mode !== 'open-reads' && mode !== 'closed')
-    return [
-      ...checks,
-      {
-        ...skipped,
-        result: 'failed',
-        exit:
-          !status.ok && status.error.code === 'roomUnreachable' ? EXIT.unreachable : EXIT.notSetUp,
-      },
-    ];
+    return [...checks, { ...skipped, result: 'failed', exit: EXIT.notSetUp }];
   return [
     ...checks,
     { step: 'failMode', result: 'passed', value: mode, message: `The room's failMode is ${mode}.` },
