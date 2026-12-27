@@ -76,6 +76,31 @@ for (const [endpoint, who] of WHO) {
   });
 }
 
+for (const endpoint of [
+  'GET /v1/none',
+  'get /v1/status',
+  'GET /v1/status ',
+  '',
+  '__proto__',
+  'constructor',
+  'toString',
+  'hasOwnProperty',
+  undefined,
+  null,
+] as unknown as Endpoint[]) {
+  test(`an unknown endpoint lets nobody in: ${JSON.stringify(endpoint)}`, () => {
+    for (const role of [...EVERY_ROLE, ...UNKNOWN_ROLES]) {
+      for (const principal of [PERSON, ...NOT_PEOPLE]) {
+        assert.deepEqual(
+          checkEndpoint(endpoint, role, principal),
+          wrongRole(role, []),
+          `${role || '(empty)'} as ${principal}`,
+        );
+      }
+    }
+  });
+}
+
 test('a viewer may only read, and the other roles may do all three', () => {
   for (const action of ['read', 'write', 'execute'] satisfies ToolAction[]) {
     for (const role of EDITORS) assert.deepEqual(checkToolAction(role, action), allowed);

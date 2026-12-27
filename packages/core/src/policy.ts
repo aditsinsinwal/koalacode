@@ -14,6 +14,7 @@ import type { Id, RepoPath, SaltedHash, Timestamp } from './ids.ts';
 import type { HumanPrincipal, Principal, Role } from './principals.ts';
 import type { Result } from './result.ts';
 import type { Member } from './settings.ts';
+import { parseTime } from './time.ts';
 
 /** One thing that may need an approval. */
 export type GuardedAction =
@@ -55,14 +56,6 @@ const HOUR_MS = 3_600_000;
 
 function badNow(): { ok: false } & Failure<'invalidInput'> {
   return { ok: false, code: 'invalidInput', params: { field: 'now', problem: 'bad-format' } };
-}
-
-/** The time in milliseconds, or `null` unless it is a real date in the exact form. */
-function parseTime(at: Timestamp): number | null {
-  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(at)) return null;
-  const ms = Date.parse(at);
-  // Date.parse moves a date such as 30 February into the next month, so compare it with the input.
-  return !Number.isNaN(ms) && new Date(ms).toISOString() === at ? ms : null;
 }
 
 /** Compares by code unit, so the order is the same on every machine. */

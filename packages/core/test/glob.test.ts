@@ -122,6 +122,21 @@ test('a `*` next to an accent gives one answer for both Unicode forms of the pat
   }
 });
 
+test('the order in which two accents were typed never matters', () => {
+  // Upper case turns the iota below (U+0345) into a letter, so an accent after it would move to that.
+  const [iotaFirst, iotaLast] = ['\u03b1\u0345\u0301', '\u03b1\u0301\u0345'];
+  assert.equal(globKey(iotaFirst), globKey(iotaLast));
+  for (const [a, b] of [
+    [iotaFirst, iotaLast],
+    [iotaLast, iotaFirst],
+    [iotaFirst, iotaFirst],
+  ] as const) {
+    assert.equal(globMatches(a, b), true);
+    assert.equal(globsOverlap(a, b), true);
+    assert.equal(isAbove(a, `${b}/x`), true);
+  }
+});
+
 test('every character has one key for all its cases and forms', () => {
   const wrong: string[] = [];
   for (let code = 0x80; code <= 0x1ffff; code++) {
@@ -212,28 +227,44 @@ function reference(glob: string): RegExp {
  * If both patterns have a wildcard, their shortest common path needs at most the literals of the
  * one followed by the literals of the other. If one has none, it is as long as that pattern.
  */
-const FAMILIES: { name: string; globs: string[]; paths: string[] }[] = [
+const FAMILIES: { name: string; wildcard: '*' | '**'; globs: string[]; paths: string[] }[] = [
   {
     // At most 3 literals each beside a `*`, so 6 characters are enough.
     name: 'one part of up to 4 characters',
+    wildcard: '*',
     globs: sequences(['a', 'b', '*'], 4, '').filter((glob) => !glob.includes('**')),
     paths: sequences(['a', 'b'], 6, ''),
   },
   {
     // At most 1 part beside a `**`, so 2 parts are enough, and 2 characters in each.
     name: 'up to 2 parts of up to 2 characters',
+    wildcard: '**',
     globs: sequences(sequences(['a', 'b', '*'], 2, ''), 2, '/'),
     paths: sequences(sequences(['a', 'b'], 2, ''), 2, '/'),
   },
   {
     // At most 2 parts beside a `**`, so 4 parts are enough, and 2 characters in each.
     name: 'up to 3 parts',
+    wildcard: '**',
     globs: sequences(['a', 'b', '*', 'a*', '*b', '**'], 3, '/'),
     paths: sequences(sequences(['a', 'b'], 2, ''), 4, '/'),
   },
+  {
+    // Long enough for two `**` with a part after each. At most 3 parts beside a `**`, so 6 are enough.
+    name: 'up to 4 parts of 1 character',
+    wildcard: '**',
+    globs: sequences(['a', 'b', '*', '**'], 4, '/'),
+    paths: sequences(['a', 'b'], 6, '/'),
+  },
 ];
 
-for (const { name, globs, paths } of FAMILIES) {
+/** Whether the glob has a `*` within a part, or a `**` for whole parts. */
+const has = (glob: string, wildcard: '*' | '**') =>
+  glob
+    .split('/')
+    .some((part) => (wildcard === '**' ? part === '**' : part !== '**' && part.includes('*')));
+
+for (const { name, wildcard, globs, paths } of FAMILIES) {
   test(`globMatches and globsOverlap agree with brute force: ${name}`, () => {
     const matched = globs.map((glob) => {
       const expected = reference(glob);
@@ -244,16 +275,19 @@ for (const { name, globs, paths } of FAMILIES) {
       });
       return BigInt(`0b${bits.join('')}`);
     });
-    const seen = { overlapping: 0, apart: 0 };
+    // The code takes another way for a wildcard on both sides, on one, and on none.
+    const wild = globs.map((glob) => has(glob, wildcard));
+    const seen = new Set<string>();
     globs.forEach((a, i) => {
       globs.forEach((b, j) => {
         const expected = ((matched[i] ?? 0n) & (matched[j] ?? 0n)) !== 0n;
-        seen[expected ? 'overlapping' : 'apart'] += 1;
+        const sides = Number(wild[i]) + Number(wild[j]);
+        seen.add(`${sides} with ${wildcard}, ${expected ? 'overlapping' : 'apart'}`);
         if (globsOverlap(a, b) !== expected)
           assert.fail(`globsOverlap: ${a} ${b}, not ${expected}`);
       });
     });
-    assert.ok(seen.overlapping > 0 && seen.apart > 0);
+    assert.equal(seen.size, 6, [...seen].join('; '));
   });
 }
 
@@ -299,10 +333,20 @@ test('isAbove', () => {
 });
 
 test('hostile patterns of up to 1,024 characters finish in time', () => {
-  // Far above what dynamic programming needs, and far below what backtracking needs.
-  const LIMIT_MS = 3000;
+  // The work grows at most with the product of the two lengths, about a million steps, which takes a
+  // few milliseconds. One more factor of the length takes some hundreds. The limit lies between, and
+  // the best of a few runs counts, so that a pause of a slow machine does not fail the test.
+  const LIMIT_MS = 150;
+  const RUNS = 3;
   const stars = '*a'.repeat(511);
   const folders = '**/a/'.repeat(204);
+  // The `b` is missing from the fixed text, so each `*` is tried at every place, and each try is long.
+  const letters = 'a'.repeat(1024);
+  const oneStar = `*${'a'.repeat(511)}b`;
+  const twoStars = `${`*${'a'.repeat(340)}`.repeat(2)}b`;
+  const parts = `${'a/'.repeat(511)}a`;
+  const oneFolder = `**/${'a/'.repeat(255)}b`;
+  const twoFolders = `${`**/${'a/'.repeat(168)}`.repeat(2)}b`;
   const rows: [name: string, inputs: string[], run: () => unknown, expected: unknown][] = [
     [
       'many `*` against a path',
@@ -340,6 +384,22 @@ test('hostile patterns of up to 1,024 characters finish in time', () => {
       () => globsOverlap(`${'**/*a/'.repeat(170)}b`, `${'**/a*/'.repeat(170)}c`),
       false,
     ],
+    ['one `*` that starts again', [oneStar, letters], () => globMatches(oneStar, letters), false],
+    [
+      'one `*` that starts again, in two globs',
+      [oneStar, letters],
+      () => globsOverlap(letters, oneStar),
+      false,
+    ],
+    ['two `*` that start again', [twoStars, letters], () => globMatches(twoStars, letters), false],
+    ['one `**` that starts again', [oneFolder, parts], () => globMatches(oneFolder, parts), false],
+    [
+      'one `**` that starts again, in two globs',
+      [oneFolder, parts],
+      () => globsOverlap(parts, oneFolder),
+      false,
+    ],
+    ['two `**` that start again', [twoFolders, parts], () => globMatches(twoFolders, parts), false],
     [
       'a long run of `**`',
       [`${'**/'.repeat(341)}a`],
@@ -348,10 +408,14 @@ test('hostile patterns of up to 1,024 characters finish in time', () => {
     ],
   ];
   for (const [name, inputs, run, expected] of rows) {
-    for (const input of inputs) assert.ok(input.length > 1000 && input.length <= 1024, name);
-    const start = performance.now();
-    assert.equal(run(), expected, name);
-    const took = performance.now() - start;
+    const longest = Math.max(...inputs.map((input) => input.length));
+    assert.ok(longest > 1000 && longest <= 1024, name);
+    let took = Number.POSITIVE_INFINITY;
+    for (let i = 0; i < RUNS && took >= LIMIT_MS; i++) {
+      const start = performance.now();
+      assert.equal(run(), expected, name);
+      took = Math.min(took, performance.now() - start);
+    }
     assert.ok(took < LIMIT_MS, `${name} took ${Math.round(took)} ms`);
   }
 });

@@ -35,27 +35,50 @@ function pathParts(path: RepoPath): Sequence<Part> {
     .map((part) => Array.from(part));
 }
 
-/**
- * Whether some sequence fits both `a` and `b`. Dynamic programming over their beginnings, so the time
- * is at most the product of the two lengths.
- */
+/** Whether some sequence fits both `a` and `b`. */
 function meet<T>(a: Sequence<T>, b: Sequence<T>, itemsMeet: (x: T, y: T) => boolean): boolean {
-  // fits[j]: the part of `a` read so far and the first `j` items of `b` have a sequence in common.
-  let fits = [true];
-  for (const [j, y] of b.entries()) fits.push(y === ANY && fits[j] === true);
-  for (const x of a) {
-    const next = [x === ANY && fits[0] === true];
-    for (const [j, y] of b.entries()) {
-      // An ANY on either side stands for nothing, or for one more item of the other side.
-      const fit =
-        x === ANY || y === ANY
-          ? fits[j + 1] === true || next[j] === true
-          : fits[j] === true && itemsMeet(x, y);
-      next.push(fit);
+  const itemFits = (x: T | typeof ANY | undefined, y: T | typeof ANY | undefined) =>
+    x != null && y != null && itemsMeet(x, y);
+  const [startA, startB] = [a.indexOf(ANY), b.indexOf(ANY)];
+  if (startA === -1) return startB === -1 ? sameLength(a, b, itemFits) : fits(b, a, itemFits);
+  if (startB === -1) return fits(a, b, itemFits);
+  // With an ANY on both sides, each one can stand for the middle of the other. Only the items before
+  // the first ANY and after the last one have to agree.
+  for (let i = 0; i < Math.min(startA, startB); i++) if (!itemFits(a[i], b[i])) return false;
+  const [endA, endB] = [a.length - a.lastIndexOf(ANY), b.length - b.lastIndexOf(ANY)];
+  for (let i = 1; i < Math.min(endA, endB); i++) if (!itemFits(a.at(-i), b.at(-i))) return false;
+  return true;
+}
+
+type ItemFits<T> = (x: T | typeof ANY | undefined, y: T | typeof ANY | undefined) => boolean;
+
+function sameLength<T>(a: Sequence<T>, b: Sequence<T>, itemFits: ItemFits<T>): boolean {
+  return a.length === b.length && a.every((x, i) => itemFits(x, b[i]));
+}
+
+/**
+ * Whether `pattern` fits `fixed`, which has no ANY. Each ANY stands for as little as possible. When that
+ * fails, only the last one has to stand for more.
+ */
+function fits<T>(pattern: Sequence<T>, fixed: Sequence<T>, itemFits: ItemFits<T>): boolean {
+  let at = 0;
+  let lastAny = -1;
+  let resume = 0;
+  for (let i = 0; i < fixed.length; ) {
+    if (pattern[at] === ANY) {
+      lastAny = at++;
+      resume = i;
+    } else if (itemFits(pattern[at], fixed[i])) {
+      at++;
+      i++;
+    } else if (lastAny !== -1) {
+      at = lastAny + 1;
+      i = ++resume;
+    } else {
+      return false;
     }
-    fits = next;
   }
-  return fits[b.length] === true;
+  return pattern.slice(at).every((x) => x === ANY);
 }
 
 const sameChar = (x: string, y: string): boolean => x === y;

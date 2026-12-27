@@ -23,8 +23,10 @@ const needsRole = (role: Role, needs: readonly Role[]): Gate => ({
   params: { reason: 'role', role, needs: [...needs] },
 });
 
-/** The first check on every request. The endpoint may add its own. */
+/** The first check on every request. The endpoint may add its own. An unknown one lets nobody in. */
 export function checkEndpoint(endpoint: Endpoint, role: Role, principal: Principal): Gate {
+  // Typed code can't pass another endpoint, but a name such as `constructor` would find something here.
+  if (!Object.hasOwn(ENDPOINTS, endpoint)) return needsRole(role, []);
   const { roles, agents } = ENDPOINTS[endpoint];
   if (roles === null) return allow();
   if (!agents && !principal.startsWith('human:')) {

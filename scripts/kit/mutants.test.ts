@@ -45,7 +45,8 @@ function fixture(t: TestContext, catalogue: Mutant[] = [killed, survivor]) {
   const root = join(base, 'repo');
   const temp = join(base, 'tmp');
   mkdirSync(temp);
-  mkdirSync(join(root, 'packages/core'), { recursive: true });
+  for (const name of ['core', 'server', 'adapter-claude-code'])
+    mkdirSync(join(root, 'packages', name), { recursive: true });
   cpSync(join(import.meta.dirname, '..'), join(root, 'scripts'), { recursive: true });
   const write = (name: string, data: string) => writeFileSync(join(root, name), data);
   write(
@@ -53,7 +54,7 @@ function fixture(t: TestContext, catalogue: Mutant[] = [killed, survivor]) {
     JSON.stringify({ type: 'module', scripts: { test: 'node --test value.test.ts' } }),
   );
   write('packages/core/mutants.ts', `export const coreMutants = ${JSON.stringify(catalogue)};`);
-  mkdirSync(join(root, 'packages/adapter-claude-code'));
+  write('packages/server/mutants.ts', 'export const serverMutants = [];');
   write('packages/adapter-claude-code/mutants.ts', 'export const claudeCodeMutants = [];');
   write('value.ts', original);
   write(
@@ -183,6 +184,38 @@ test('a copy skips links, preloads the network guard and keeps stdout separate',
   const report = await runMutants(root, [survivor], []);
   assert.ok('results' in report);
   assert.equal(report.results[0]?.result, 'survived');
+});
+
+test('a package in the copy imports the changed copy of another one', async (t) => {
+  const { root, write } = fixture(t);
+  write(
+    'packages/core/package.json',
+    '{"name":"@demo/core","type":"module","exports":"./value.ts"}',
+  );
+  write('packages/core/value.ts', original);
+  write(
+    'packages/server/value.test.ts',
+    `
+    import {test} from 'node:test';
+    import assert from 'node:assert/strict';
+    import {value} from '@demo/core';
+    test('positive',()=>assert.ok(value>0));
+  `,
+  );
+  const across = { file: 'packages/core/value.ts', test: 'packages/server/value.test.ts' };
+  const report = await runMutants(
+    root,
+    [
+      { ...killed, ...across },
+      { ...survivor, ...across },
+    ],
+    [],
+  );
+  assert.ok('results' in report);
+  assert.deepEqual(
+    report.results.map((m) => m.result),
+    ['killed', 'survived'],
+  );
 });
 
 test('empty, skipped and crashing tests give no evidence', async (t) => {
