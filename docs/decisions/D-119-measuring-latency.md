@@ -27,7 +27,10 @@ measures from the start of the hook's command to its exit. The size of the room 
 - The keychain isn't used, so its time is missing. The adapters give it at most 2 seconds.
 - A busy computer gives higher figures. The bench doesn't try to correct for that.
 
+- 50 globs may not be the dearest shape: in a rough search, 32 long ones were slower. The limits are decided in #54.
+- When this was written, `PreToolUse` missed its target, at about 240 ms (#63). The bench fails until that is fixed.
+
 ## Considered
 
-- Calling the adapters in one process: it would leave out the start of Node, which is most of the wait.
+- Calling the adapters in one process: it would leave out the start of the hook, which is most of the wait.
 - Comparing with earlier runs: runners in CI differ too much from one another.
