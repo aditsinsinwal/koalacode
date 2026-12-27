@@ -257,8 +257,7 @@ function join(spans: Span[], more: Span[] = []): Span[] {
       result.push(span);
       continue;
     }
-    const both = { from: last.from, to: Math.max(last.to, span.to) };
-    result[result.length - 1] = both;
+    result[result.length - 1] = { from: last.from, to: Math.max(last.to, span.to) };
   }
   return result;
 }
