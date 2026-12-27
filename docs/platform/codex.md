@@ -33,15 +33,19 @@ Before deployment, check manually that an identity rewrite still prompts the mem
 - Every MCP call passes through the room gate, including this server's tools. Known read
   tools on this server count as reads. Only `mcp__koalacode__` calls receive the identity
   rewrite and its required explicit allow. Shell invocations of `koala` or `koalacode`
-  are refused. The guard can also catch a literal mention. Use MCP for agent work.
+  are refused. The guard checks command names, including paths and `env` or `npx` prefixes.
+  Use MCP for agent work.
   Members use their own terminal for status and handoffs. There is no plugin command
   menu, room footer or agent-drafted handoff.
-- A named child must register before its first gated call. All children use the session
+- A named child registers before its first gated call. A refusal blocks the call.
+  An unreachable room applies the same failMode as for the root, including identity
+  rewriting on allowed koalacode MCP calls. All children use the session
   as root, including nested workers. A missing child ID on a tool call looks like the
   root. No timing or transcript heuristic supplies a parent.
 - Patch headers for adds, updates, moves and deletions supply write paths. A deletion
-  also requests destructive approval. Only an explicitly local target enables filesystem
-  resolution of links. Other paths are placed lexically and can miss symlink escapes.
+  also requests destructive approval. Local and unspecified targets follow filesystem links.
+  For remote targets, the adapter resolves the session directory first and places target
+  paths lexically without reading them.
 - PermissionRequest makes a single status check and never approves. An unknown outage
   policy leaves this prompt to Codex, while the pre gate defaults to closed.
 - There is no separate failure hook. The Bash parser accepts a nonnegative safe integer
@@ -520,8 +524,9 @@ Matcher — reason. For the main thread only, call `POST /v1/sessions/{id}/end` 
   [Hooks][H]
 - On pre/post, optional string parent_tool_use_id identifies an outer shell call for
   intercepted patches. Optional workspace_cwd is a string, workspace_roots a string array
-  (also optional on both stop events). Skip local target reads unless tool_target_is_remote
-  is explicitly false. Pre review_only true means no execution or post event.
+  (also optional on both stop events). Skip target filesystem reads when
+  `tool_target_is_remote` is explicitly true. Otherwise use the shared link-aware resolver.
+  Pre review_only true means no execution or post event.
   [Schemas][S]
 - **PostToolUse** accepts `{"decision":"block","reason":"Review the result."}` or
   exit 2 with stderr to replace the result with feedback. A false continue with stopReason

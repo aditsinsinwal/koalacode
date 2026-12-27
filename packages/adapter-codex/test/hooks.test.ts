@@ -4,7 +4,7 @@
  */
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type TestContext, test } from 'node:test';
@@ -27,7 +27,7 @@ const session = 'synthetic-session_id',
   agent = 'synthetic-agent_id';
 const error = (code: string) => ({
   code,
-  params: {},
+  params: code === 'roomUnreachable' ? { reason: 'no-connection' } : {},
   message: 'Refused.',
   next: 'Check the room.',
 });
@@ -74,7 +74,7 @@ function setup(t: TestContext) {
   const bodies = <E extends Endpoint>(endpoint: E) =>
     sent(endpoint).map((c) => c.args.body as RequestOf<E>);
   const events = (): ReportedEvent[] => bodies('POST /v1/events').flatMap((b) => b.events);
-  return { run, deps, replies, calls, sent, bodies, events };
+  return { cwd, run, deps, replies, calls, sent, bodies, events };
 }
 
 test('each fixture runs through its installed command hook without network access', async (t) => {
@@ -175,7 +175,7 @@ test('gate precedes identity rewrite and children always register under the root
     [agent, 'nested'].map((subagentId) => ({ subagentId, parentSubagentId: null })),
   );
   assert.ok(s.sent(child).every((c) => c.options.sessionId === session && !c.options.subagentId));
-  s.replies.set(child, ['roomUnreachable']);
+  s.replies.set(child, ['principalUnresolved']);
   assert.equal(
     output(await s.run(pre, { ...tool, agent_id: 'missing' })).permissionDecision,
     'deny',
@@ -297,4 +297,126 @@ test('malformed gates block without exposing input or acting as a person', async
   assert.equal((await runHook('PreToolUse', '{', s.deps)).exitCode, 2);
   assert.equal((await runHook('Stop', '{', s.deps)).stdout, '');
   assert.deepEqual(s.calls, []);
+});
+
+const patchCall = (command: string) => ({
+  tool_name: 'apply_patch',
+  tool_input: { command: `*** Begin Patch\n${command}\n*** End Patch` },
+});
+
+for (const [label, folder, target, expected, remote] of [
+  ['linked root', 'alias', 'a', 'a'],
+  ['linked subfolder', 'sub', 'a', 'src/a'],
+  ['absolute through link', 'repo', 'absolute', 'src/a'],
+  ['internal link', 'repo', 'link/a', 'src/a'],
+  ['remote from linked cwd', 'alias', 'link/a', 'link/a', true],
+] as const) {
+  test(`patch placement with ${label}`, async (t) => {
+    const s = setup(t);
+    const base = s.deps.stateDir;
+    mkdirSync(join(s.cwd, 'src'));
+    symlinkSync(s.cwd, join(base, 'alias'));
+    symlinkSync(join(s.cwd, 'src'), join(base, 'sub'));
+    symlinkSync('src', join(s.cwd, 'link'));
+    const file = target === 'absolute' ? join(base, 'alias', 'src', 'a') : target;
+    await s.run(pre, {
+      cwd: join(base, folder),
+      tool_target_is_remote: remote,
+      ...patchCall(`*** Update File: ${file}\n@@\n-a\n+b`),
+    });
+    const [call] = s.bodies(decide);
+    assert.deepEqual([call?.paths, call?.outsideRepo], [[expected], false]);
+  });
+}
+
+for (const [label, header] of [
+  ['leading spaces', '  *** Delete File: src/secret.ts'],
+  ['leading tab', '\t*** Delete File: src/secret.ts'],
+  ['trailing spaces', '*** Delete File: src/secret.ts  '],
+  ['CRLF', ' *** Delete File: src/secret.ts \r'],
+] as const) {
+  test(`patch headers with ${label}`, async (t) => {
+    const s = setup(t);
+    await s.run(
+      pre,
+      patchCall(
+        `*** Add File: a\r\n+hello\r\n${header}\n  *** Update File: b  \n\t*** Move to: c  `,
+      ),
+    );
+    const [call] = s.bodies(decide);
+    assert.deepEqual(call?.paths, ['a', 'src/secret.ts', 'b', 'c']);
+    assert.equal(call.destructive, 'delete-files');
+  });
+}
+
+for (const mode of ['open', 'closed', 'open-reads']) {
+  test(`unregistered child during outage in ${mode}`, async (t) => {
+    const s = setup(t);
+    s.replies.set(register, [{ ...EXAMPLES[register].response, failMode: mode }]);
+    await s.run(start);
+    for (const [change, read] of [
+      [{ tool_name: 'mcp__koalacode__room_status', tool_input: { koala_session_id: 'bad' } }, true],
+      [patchCall('*** Delete File: a'), false],
+      [{}, false],
+    ] as const) {
+      s.replies.set(child, ['roomUnreachable']);
+      const result = await s.run(pre, { ...change, agent_id: agent });
+      const reply = output(result);
+      if (mode === 'closed' || (mode === 'open-reads' && !read)) {
+        assert.equal(reply.permissionDecision, 'deny');
+        assert.match(reply.permissionDecisionReason, /cannot be reached/);
+      } else if (read) {
+        assert.equal(reply.permissionDecision, 'allow');
+        assert.deepEqual(reply.updatedInput, {
+          koala_session_id: session,
+          koala_subagent_id: agent,
+        });
+      } else assert.equal(result.stdout, '');
+    }
+    s.replies.set(child, ['principalUnresolved']);
+    assert.equal(output(await s.run(pre, { agent_id: agent })).permissionDecision, 'deny');
+    assert.equal(s.sent(child).length, 4);
+    assert.equal(s.sent(decide).length, 0);
+  });
+}
+
+test('child session registration outage uses the last known room mode', async (t) => {
+  const s = setup(t);
+  s.replies.set(register, [
+    { ...EXAMPLES[register].response, failMode: 'open' },
+    'roomUnreachable',
+    'principalUnresolved',
+  ]);
+  await s.run(start);
+  const change = { agent_id: agent, session_id: 'different' };
+  assert.equal((await s.run(pre, change)).stdout, '');
+  assert.equal(output(await s.run(pre, change)).permissionDecision, 'deny');
+  assert.equal(s.sent(child).length, 0);
+});
+
+test('CLI guard distinguishes commands from arguments', async (t) => {
+  const s = setup(t);
+  for (const command of [
+    'koala status',
+    "bash -lc 'koala status'",
+
+    'env FOO=1 ./bin/koalacode status',
+    'npx --yes koala status',
+    'echo $(koala status)',
+    'true && "koala" status',
+  ]) {
+    assert.equal(
+      output(await s.run(pre, { tool_input: { command } })).permissionDecision,
+      'deny',
+      command,
+    );
+  }
+  for (const command of [
+    'cd ~/projects/koalacode && npm test',
+    'git -C /w/koalacode status',
+    'grep -r koalacode src',
+    'echo "try koala status"',
+  ]) {
+    assert.equal((await s.run(pre, { tool_input: { command } })).stdout, '', command);
+  }
 });

@@ -1,7 +1,7 @@
 /**
  * KC-221. Local Codex hooks.
  * Purity: I/O through the shared adapter.
- * Reads: hook fields, repository metadata, local paths for confirmed local targets and hook state.
+ * Reads: hook fields, repository metadata, local paths unless the target is remote and hook state.
  */
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import {
@@ -56,9 +56,12 @@ function validate(event: string, run: Run) {
 }
 
 function placement(run: Run) {
-  if (run.raw['tool_target_is_remote'] === false) return placer(run.root, run.cwd);
+  const local = placer(run.root, run.cwd);
+  if (run.raw['tool_target_is_remote'] !== true) return local;
+  const folder = local('.', true);
   return (path: string) => {
-    const inside = relative(run.root, resolve(run.cwd, path));
+    if (folder === null) return null;
+    const inside = relative(run.root, resolve(run.root, folder, path));
     return inside === '..' ||
       inside.startsWith('../') ||
       isAbsolute(inside) ||
@@ -93,11 +96,14 @@ async function pre(deps: Deps, run: Run) {
       'The koala command cannot identify this agent. Use room_status or the corresponding koalacode MCP tool.',
     );
   }
+  const allowed = toolName.startsWith(own) ? () => identified(run, input) : silent;
+  const what = describeTool(toolName, input, placement(run));
   if (run.agentId && !run.registered(run.agentId)) {
-    if (
-      (!run.session() && !(await run.register()).ok) ||
-      !(await run.registerSubagent(run.agentId))
-    ) {
+    const session = run.session() ? undefined : await run.register();
+    const result = session && !session.ok ? session : await run.registerSubagent(run.agentId);
+    if (!result.ok) {
+      const reason = reasonOf(result.error);
+      if (reason) return offline(run, reason, what.action === 'read', allowed);
       const { message, next } = describeFailure({
         code: 'principalUnresolved',
         params: { reason: 'unknown-subagent' },
@@ -105,8 +111,7 @@ async function pre(deps: Deps, run: Run) {
       return deny(`${message} ${next}`);
     }
   }
-  const allowed = toolName.startsWith(own) ? () => identified(run, input) : silent;
-  return gate(run, call, describeTool(toolName, input, placement(run)), allowed);
+  return gate(run, call, what, allowed);
 }
 
 async function stops(deps: Deps, run: Run, event: string) {

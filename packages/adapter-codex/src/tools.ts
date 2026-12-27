@@ -8,6 +8,7 @@ import {
   isObject,
   located,
   type Place,
+  quoted,
 } from '@koalacode/adapter-shared';
 
 export const own = 'mcp__koalacode__';
@@ -21,9 +22,31 @@ const reads = [
   'list_decisions',
 ];
 
-export function runsCli(command: string) {
-  return /(?:^|[\s/;&|()`<>])(?:koala|koalacode)(?:\.exe)?(?=$|[\s;&|()`<>])/i.test(
-    command.replace(/\\\r?\n/g, '').replace(/['"\\]/g, ''),
+export function runsCli(command: string, depth = 0): boolean {
+  if (depth > 16) return true;
+  let unread = false;
+  const commands = quoted(command, false, () => {
+    unread = true;
+  });
+  return (
+    unread ||
+    commands.some((words) => {
+      let prefix = false;
+      for (const [index, word] of words.entries()) {
+        if (/^[A-Za-z_]\w*=/.test(word) || (prefix && word.startsWith('-'))) continue;
+        const name = word.slice(word.lastIndexOf('/') + 1);
+        if (/^(env|npx|sudo|command|exec)$/.test(name)) {
+          prefix = true;
+          continue;
+        }
+        if (/^(bash|sh|zsh|dash|ksh)$/.test(name)) {
+          const flag = words.findIndex((arg, i) => i > index && /^-[a-zA-Z]*c$/.test(arg));
+          return flag >= 0 && runsCli(words[flag + 1] ?? '', depth + 1);
+        }
+        return /^(koala|koalacode)(\.exe)?$/i.test(name);
+      }
+      return false;
+    })
   );
 }
 
@@ -40,7 +63,7 @@ export function describeTool(
   const paths = [];
   let deletion = false;
   for (const line of patch.split(/\r?\n/)) {
-    const match = /^\*\*\* (Add File|Delete File|Update File|Move to): (.+)$/.exec(line);
+    const match = /^\*\*\* (Add File|Delete File|Update File|Move to): (.+)$/.exec(line.trim());
     if (!match?.[2]) continue;
     const remove = match[1] === 'Delete File';
     deletion ||= remove;

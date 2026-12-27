@@ -221,7 +221,7 @@ function open(
     }
   };
 
-  async function registerSubagent(subagentId: string): Promise<boolean> {
+  async function registerSubagent(subagentId: string) {
     // Sent as the main session, whose model this hook may not have been told.
     const result = await client({ sessionId, model: 'unknown' }).call(
       'POST /v1/sessions/{id}/subagents',
@@ -231,13 +231,13 @@ function open(
       },
     );
     if (result.ok) store.write({}, shared, 'subagents', fileName(subagentId));
-    return result.ok;
+    return result;
   }
 
   /** For `principalUnresolved`: the room may never have heard of this session or sub-agent. */
   async function introduce(): Promise<boolean> {
     if (!(await register()).ok) return false;
-    return agentId === undefined || registerSubagent(agentId);
+    return agentId === undefined || (await registerSubagent(agentId)).ok;
   }
 
   return {
@@ -616,7 +616,7 @@ export async function dispatch(
   }
 }
 
-export { type Classification, isReadTool, located, type Place } from './classify.ts';
+export { type Classification, isReadTool, located, type Place, quoted } from './classify.ts';
 export { fileName } from './state.ts';
 export {
   answer,

@@ -108,7 +108,7 @@ const MAX_DEPTH = 100;
  * argument stays one word. So does the word around `$(…)`, backticks or `${…}`, quoted or not, and
  * what they hold is read as a command of its own.
  */
-function quoted(text: string, powershell: boolean, tooDeep: () => void): string[][] {
+export function quoted(text: string, powershell: boolean, tooDeep: () => void): string[][] {
   const escaper = powershell ? '`' : '\\';
   const commands: string[][] = [];
   /** Reads from `at` up to `close`, and returns where it stopped. */
