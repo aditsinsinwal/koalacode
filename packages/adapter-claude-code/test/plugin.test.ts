@@ -7,7 +7,15 @@
  */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { saveConnection } from 'koalacode/config';
@@ -180,6 +188,15 @@ test('without a data folder, or with an unfinished payload, only a read goes ahe
   assert.deepEqual(await hook('Stop', call(box.repo), box.env), SILENT);
   const env = { ...box.env, CLAUDE_PLUGIN_DATA: data, CLAUDE_PROJECT_DIR: box.repo };
   assert.equal((await hook('PreToolUse', '{"cwd":', env)).code, 2);
+  // From outside, the room is still found by the file or by the folder the session started in.
+  const outside = join(box.root, 'outside-no-data');
+  mkdirSync(outside, { recursive: true });
+  const started = { ...box.env, CLAUDE_PROJECT_DIR: box.repo };
+  const file = join(box.repo, 'src', 'a.ts');
+  const edit = { ...call(outside, 'Edit'), tool_input: { file_path: file, old_string: 'a' } };
+  const touch = { ...call(outside), tool_input: { command: `touch ${file}` } };
+  assert.equal((await hook('PreToolUse', edit, started)).code, 2);
+  assert.equal((await hook('PreToolUse', touch, started)).code, 2);
   assert.equal(stub.seen.length, before);
 });
 
@@ -227,14 +244,30 @@ test('outside the repository, edits to its files and commands still reach its ro
   mkdirSync(nested, { recursive: true });
   box.git(['init', '-q'], nested);
   const file = join(box.repo, 'src', 'a.ts');
-  const edit = (cwd: string) => ({
+  mkdirSync(join(box.repo, 'src'), { recursive: true });
+  writeFileSync(file, 'a\n');
+  const edit = (cwd: string, path = file) => ({
     ...call(cwd, 'Edit'),
-    tool_input: { file_path: file, old_string: 'a', new_string: 'b' },
+    tool_input: { file_path: path, old_string: 'a', new_string: 'b' },
   });
   const touch = (cwd: string) => ({ ...call(cwd), tool_input: { command: `touch ${file}` } });
   const env = { ...box.env, CLAUDE_PLUGIN_DATA: data, CLAUDE_PROJECT_DIR: box.repo };
   const started = { ...box.env, CLAUDE_PLUGIN_DATA: data, CLAUDE_PROJECT_DIR: outside };
   const gone = join(box.root, 'gone');
+  // Links (KC-220 B1): to the repository, to a folder in it, and to a file in it, there or not yet.
+  const linked = join(box.root, 'linked-repo');
+  symlinkSync(box.repo, linked);
+  const into = join(outside, 'into-src');
+  symlinkSync(join(box.repo, 'src'), into);
+  const other = join(box.root, 'other');
+  mkdirSync(other);
+  box.git(['init', '-q'], other);
+  symlinkSync(join(box.repo, 'src'), join(other, 'joined-src'));
+  symlinkSync(file, join(outside, 'file-link.ts'));
+  symlinkSync(join(box.repo, 'src', 'new.ts'), join(outside, 'new-link.ts'));
+  const unset = { ...box.env, CLAUDE_PLUGIN_DATA: data };
+  const inLink = { ...box.env, CLAUDE_PLUGIN_DATA: data, CLAUDE_PROJECT_DIR: linked };
+  const inOther = { ...box.env, CLAUDE_PLUGIN_DATA: data, CLAUDE_PROJECT_DIR: other };
   for (const [name, payload, where] of [
     ['an edit from a plain folder', edit(outside), env],
     ['an edit from a session that started outside', edit(outside), started],
@@ -243,6 +276,21 @@ test('outside the repository, edits to its files and commands still reach its ro
     ['a command from an unjoined repository inside', touch(nested), env],
     ['an edit from a folder that is gone', edit(gone), env],
     ['a command from a folder that is gone', touch(gone), env],
+    ['a command from a working folder that links to the repository', touch(linked), unset],
+    ['a command in a session that started in a link to the repository', touch(outside), inLink],
+    ['an edit of a file through a folder link', edit(outside, join(into, 'a.ts')), started],
+    ['an edit of a new file through a folder link', edit(outside, join(into, 'b.ts')), started],
+    [
+      "an edit through an unjoined repository's own link",
+      edit(other, join(other, 'joined-src', 'a.ts')),
+      inOther,
+    ],
+    ['an edit of a link to a file', edit(outside, join(outside, 'file-link.ts')), started],
+    [
+      'an edit of a link to a file not yet made',
+      edit(outside, join(outside, 'new-link.ts')),
+      started,
+    ],
   ] as const) {
     let ran = await hook('PreToolUse', payload, where);
     for (let tries = 0; tries < 5 && /cannot be reached/.test(ran.stdout); tries += 1) {
@@ -283,6 +331,85 @@ test('a slow keychain cannot outlast the hook', {
   const took = performance.now() - startedAt;
   assert.ok(took < 4_500, `took ${Math.round(took)} ms`);
   // The room cannot be asked, so its fail mode decides: a room never reached is closed.
+  assert.equal(ran.code, 0);
+  assert.match(reason(ran), /reach/i);
+});
+
+/** Puts a `git` in front of the real one that waits `ms` before running it. */
+function slowGit(bin: string, ms: number): void {
+  const git = join(bin, 'git');
+  const real = readlinkSync(git);
+  // The link only: writing through it would change the real git.
+  rmSync(git);
+  const run = `require('node:child_process').spawnSync(${JSON.stringify(real)}, process.argv.slice(2), { stdio: 'inherit' })`;
+  writeFileSync(
+    git,
+    `#!${process.execPath}\nsetTimeout(() => process.exit(${run}.status ?? 1), ${ms});\n`,
+    {
+      mode: 0o755,
+    },
+  );
+}
+
+/** A repository joined to the stub room, in its own sandbox. */
+function joinedSandbox(name: string) {
+  const slow = sandbox();
+  after(() => slow.remove());
+  slow.env['NODE_OPTIONS'] = process.env['NODE_OPTIONS'];
+  const connection = {
+    serverUrl: stub.url,
+    token: TOKEN,
+    room: { id: 'r_3', name },
+    member: { id: 'm_sam', name: 'sam' },
+    expiresAt: null,
+  };
+  const system = { env: slow.env, platform: process.platform };
+  assert.equal(saveConnection(slow.repo, connection, system).ok, true);
+  return slow;
+}
+
+test('a slow git cannot outlast the hook', {
+  skip: !['darwin', 'linux'].includes(process.platform),
+}, async () => {
+  const slow = joinedSandbox('Slow git');
+  // From here git answers after 8 seconds: longer than Claude Code waits for a hook.
+  slowGit(slow.bin, 8_000);
+  const env = { ...slow.env, CLAUDE_PLUGIN_DATA: join(slow.root, 'data') };
+  const startedAt = performance.now();
+  const ran = await hook('PreToolUse', call(slow.repo, 'Edit'), env);
+  const took = performance.now() - startedAt;
+  assert.ok(took < 4_500, `took ${Math.round(took)} ms`);
+  assert.equal(ran.code, 0);
+  assert.match(reason(ran), /reach/i);
+});
+
+test('several slow lookups share one time budget', {
+  skip: !['darwin', 'linux'].includes(process.platform),
+}, async () => {
+  const slow = joinedSandbox('Three lookups');
+  // The file and the working folder are in two unjoined repositories, so three folders are tried.
+  const first = join(slow.root, 'first');
+  const second = join(slow.root, 'second');
+  for (const folder of [first, second]) {
+    mkdirSync(folder);
+    slow.git(['init', '-q'], folder);
+  }
+  // Each git run fits in 2 seconds, so a limit per run would let three of them take over 4.5.
+  slowGit(slow.bin, 1_300);
+  const env = {
+    ...slow.env,
+    CLAUDE_PLUGIN_DATA: join(slow.root, 'data'),
+    CLAUDE_PROJECT_DIR: slow.repo,
+  };
+  const payload = {
+    ...call(second, 'Edit'),
+    tool_input: { file_path: join(first, 'a.ts'), old_string: 'a', new_string: 'b' },
+  };
+  const startedAt = performance.now();
+  const ran = await hook('PreToolUse', payload, env);
+  const took = performance.now() - startedAt;
+  assert.ok(took < 4_500, `took ${Math.round(took)} ms`);
+  // The budget ran out inside a repository, so the lookup failed and the room's fail mode decides.
   assert.equal(ran.code, 0);
   assert.match(reason(ran), /reach/i);
 });

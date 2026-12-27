@@ -17,11 +17,14 @@ import { findRoom } from './room.ts';
 /** Claude Code writes the payload at once. This only stops a pipe left open from hanging us. */
 const STDIN_MS = 1_000;
 /**
- * The most git or the keychain may take for one lookup. The lookup cannot be interrupted, so this
- * keeps the whole hook well inside the 5 seconds Claude Code gives it. A keychain that has not
- * answered by then counts as unavailable, and the room's fail mode decides.
+ * How long after the hook starts all of its lookups must be done. Every run of git or the keychain
+ * gets only what is left of this one budget, however many folders are tried. The lookups block the
+ * hook while they run, so this keeps the whole hook well inside the 5 seconds Claude Code gives it.
+ * A run still going when the budget ends is stopped. Inside a repository that counts as a failed
+ * lookup, and the room's fail mode decides.
  */
 const LOOKUP_MS = 2_000;
+const lookupsEnd = Date.now() + LOOKUP_MS;
 
 /** What has arrived by the deadline. A payload cut short does not parse, so it fails safe. */
 function readStdin(): Promise<string> {
@@ -40,7 +43,14 @@ function readStdin(): Promise<string> {
 }
 
 const connect: Deps['connect'] = async (root) => {
-  const system = { env: process.env, platform: process.platform, timeoutMs: LOOKUP_MS };
+  const system = {
+    env: process.env,
+    platform: process.platform,
+    // Read as each program starts. At least 1 ms, since 0 would mean no limit at all.
+    get timeoutMs() {
+      return Math.max(1, lookupsEnd - Date.now());
+    },
+  };
   const loaded = loadConnection(root, system);
   if (loaded.ok) {
     const { serverUrl, token } = loaded.value;

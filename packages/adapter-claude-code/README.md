@@ -36,8 +36,10 @@ In a folder with no room the hooks do nothing. State is kept in the plugin's dat
 - A call goes to the room of the file it names, else of the working folder, else of the folder the
   session started in. A command run outside any joined repository, in a session that also started
   outside one, is not checked, whatever files it touches.
-- If the keychain does not give the room's token within 2 seconds, the room counts as unreachable
-  and its fail mode decides.
+- A hook gives the room 800 ms in all, and that includes the time git and the keychain take to
+  find the room's token. A keychain slower than that makes the room count as unreachable, and its
+  fail mode decides. Git and the keychain are stopped 2 seconds after the hook starts, however many
+  folders are tried, so a hook ends well inside the 5 seconds Claude Code gives it.
 - If koalacode's own config cannot be used (for example, when your home directory is itself a git
   repository), the hooks cannot tell whether a folder has a room. They then refuse changes.
 - A broken install, such as a missing `npm ci`, makes Claude Code refuse changes in every folder

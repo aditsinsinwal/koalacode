@@ -11,12 +11,15 @@
 import { lstatSync } from 'node:fs';
 import { dirname, isAbsolute, resolve } from 'node:path';
 import { toolPath } from './classify.ts';
-import { findRoot } from './repo.ts';
+import { findRoot, real } from './repo.ts';
 
 /** What a lookup says about one repository. `notConnected` means it has no room. */
 export type Lookup = { ok: true; value: unknown } | { ok: false; code: string };
 
-/** The nearest folder at or above `path` that exists, so a lookup can run in it. */
+/**
+ * The nearest folder at or above `path` that exists, so a lookup can run in it. `findRoom` follows
+ * the links in `path` first, so a link to a folder or file counts where it points (KC-220 B1).
+ */
 function existingFolder(path: string): string {
   for (let at = path; ; at = dirname(at)) {
     if (lstatSync(at, { throwIfNoEntry: false })?.isDirectory()) return at;
@@ -65,7 +68,9 @@ export async function findRoom<T extends Lookup>(
   const start = projectDir !== undefined && isAbsolute(projectDir) ? projectDir : undefined;
   const folders =
     cwd === undefined ? [start ?? fallback] : [path, cwd, start].filter((at) => at !== undefined);
-  const roots = [...new Set(folders.map((at) => findRoot(existingFolder(resolve(at)))))];
+  const roots = [
+    ...new Set(folders.map((at) => findRoot(existingFolder(real(resolve(at), true))))),
+  ];
   let first: { root: string; connection: T } | undefined;
   for (const root of roots) {
     const connection = await lookup(root);

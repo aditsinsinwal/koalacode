@@ -385,8 +385,10 @@ test('a handler error blocks anything but a read', async (t) => {
   assert.equal((await s.run('PreToolUse/edit', { session_id: '../x' })).exitCode, 2);
   assert.deepEqual(await s.run('PreToolUse/read', { session_id: '../x' }), SILENT);
   assert.deepEqual(await s.run('PostToolUse/edit', { session_id: '../x' }), SILENT);
-  assert.equal((await runHook('PreToolUse', 'not json', s.deps)).exitCode, 2);
-  assert.deepEqual(await runHook('Stop', 'not json', s.deps), SILENT);
+  // An unreadable payload is placed by the folder the session started in, not by this process's.
+  const deps = { ...s.deps, env: { CLAUDE_PROJECT_DIR: s.repo } };
+  assert.equal((await runHook('PreToolUse', 'not json', deps)).exitCode, 2);
+  assert.deepEqual(await runHook('Stop', 'not json', deps), SILENT);
 });
 
 test('outcomes, turn ends, sub-agents and the session end', async (t) => {
