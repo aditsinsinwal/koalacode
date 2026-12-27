@@ -121,9 +121,9 @@ test('a check nothing supplies is not_run, and one a package supplies really run
   assert.match(scenarios.output, row('scenario', 'failed'));
 });
 
-test('checks that do not exist yet are never reported as passed', (t) => {
+test('an absent mutant catalogue fails and latency remains pending', (t) => {
   const result = sampleRepo(t, {}).kc('verify', '--only', 'mutants', '--only', 'latency');
-  assert.match(result.output, row('mutants', 'not_run'));
+  assert.match(result.output, row('mutants', 'failed'));
   assert.match(result.output, row('latency', 'not_run'));
 });
 
@@ -136,7 +136,7 @@ test('no record is written from a tree with uncommitted changes', (t) => {
 });
 
 test('CI runs every check that can run', () => {
-  const pending = ['mutants', 'latency'];
+  const pending = ['latency'];
   const workflow = readFileSync(join(source, '.github/workflows/ci.yml'), 'utf8');
   const matrix = /^ +check:\s*\[([^\]]+)\]/m.exec(workflow)?.[1] ?? '';
   assert.deepEqual(

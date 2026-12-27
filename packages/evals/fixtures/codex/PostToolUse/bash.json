@@ -1,0 +1,15 @@
+{
+  "hook_event_name": "PostToolUse",
+  "session_id": "synthetic-session_id",
+  "cwd": "synthetic-cwd",
+  "model": "synthetic-model",
+  "permission_mode": "default",
+  "transcript_path": null,
+  "turn_id": "synthetic-turn_id",
+  "tool_name": "Bash",
+  "tool_input": {
+    "command": "echo synthetic-output"
+  },
+  "tool_response": "synthetic-tool_response",
+  "tool_use_id": "synthetic-tool_use_id"
+}

@@ -1,0 +1,11 @@
+{
+  "hook_event_name": "Stop",
+  "session_id": "synthetic-session_id",
+  "cwd": "synthetic-cwd",
+  "model": "synthetic-model",
+  "permission_mode": "default",
+  "transcript_path": null,
+  "turn_id": "synthetic-turn_id",
+  "last_assistant_message": null,
+  "stop_hook_active": false
+}
