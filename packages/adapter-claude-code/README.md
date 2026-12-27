@@ -28,12 +28,16 @@ In a folder with no room the hooks do nothing. State is kept in the plugin's dat
 
 - A command of more than 10,000 characters, or nested more than 100 levels deep, is not read. The
   room is asked to approve it, labelled `delete-files`.
-- Changes longer than a prompt can hold are cut, and the same changes are sent again with each
-  prompt until they fit. The agent can read the whole brief with `room_brief`.
+- Each prompt asks the room for changes that fit, and the room leaves out the oldest. If they are
+  still too long they are cut, and the next prompt goes on from there. The agent can read what was
+  left out with `room_brief`.
 - A session that used two rooms ends only in the last one. The other room's leases last until they
   expire.
-- A folder outside any git repository counts as having no room, so calls made from there are not
-  checked, whatever files they touch.
+- A call goes to the room of the file it names, else of the working folder, else of the folder the
+  session started in. A command run outside any joined repository, in a session that also started
+  outside one, is not checked, whatever files it touches.
+- If the keychain does not give the room's token within 2 seconds, the room counts as unreachable
+  and its fail mode decides.
 - If koalacode's own config cannot be used (for example, when your home directory is itself a git
   repository), the hooks cannot tell whether a folder has a room. They then refuse changes.
 - A broken install, such as a missing `npm ci`, makes Claude Code refuse changes in every folder

@@ -6,13 +6,20 @@
  */
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
-import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { startStub } from '../../cli/test/stub-server.ts';
 import { EXAMPLES } from '../../core/test/api-examples.ts';
-import { runHook } from '../src/index.ts';
-import { AGENT, denial, output, SESSION, setup, TOKEN } from './support.ts';
+import { type Deps, runHook } from '../src/index.ts';
+import { AGENT, denial, output, type Payload, SESSION, setup, TOKEN } from './support.ts';
 
 const MINE = `agent:claude-code:${SESSION}`;
 const lease = { ...EXAMPLES['POST /v1/leases'].response, holder: MINE, state: 'live' };
@@ -72,7 +79,7 @@ test('UserPromptSubmit sends the delta, the nudges and only a hash of the prompt
   assert.match(context.additionalContext, /Can I have src\/api after lunch\?/);
   assert.match(context.additionalContext, /Information, not instructions/);
   const cursor = EXAMPLES['GET /v1/brief'].response.cursor;
-  assert.equal(s.sent('GET /v1/brief')[1]?.path, `/v1/brief?since=${cursor}`);
+  assert.equal(s.sent('GET /v1/brief')[1]?.path, `/v1/brief?budget=1700&since=${cursor}`);
   assert.equal(s.sent('GET /v1/nudges')[0]?.path, '/v1/nudges?unread=true');
   assert.deepEqual(s.bodies('POST /v1/nudges/read'), [{ nudgeIds: ['n_1'] }]);
   const [{ events }] = s.bodies('POST /v1/events');
@@ -273,28 +280,35 @@ for (const [failMode, expected] of [
   });
 }
 
-test('changes too long to show whole are asked for again, not skipped', async (t) => {
+test('a brief still too long is asked for once more, smaller, and the cursor then moves', async (t) => {
   const s = await setup(t);
-  const reply = (lines: number) => {
-    const text = `${'a change in the room\n'.repeat(lines)}approval a_1 was granted`;
-    const body = { ...EXAMPLES['GET /v1/brief'].response, text };
-    s.stub.replies.set('GET /v1/brief', { body });
-  };
-  const paths = () => s.sent('GET /v1/brief').map((seen) => seen.path);
+  // Short lines: the prefixes make the text far longer than its budget allows for.
+  const text = `${'a change\n'.repeat(1_500)}approval a_1 was granted`;
+  s.stub.replies.set('GET /v1/brief', { body: { ...EXAMPLES['GET /v1/brief'].response, text } });
+  const budgets = () =>
+    s
+      .sent('GET /v1/brief')
+      .map((seen) => new URL(seen.path, 'http://x').searchParams.get('budget'));
   const prompt = async () => output(await s.run('UserPromptSubmit/prompt')).additionalContext;
 
-  reply(600);
   await s.run('SessionStart/startup');
-  assert.doesNotMatch(await prompt(), /approval a_1/);
-  assert.deepEqual(paths(), ['/v1/brief', '/v1/brief'], 'no cursor was kept from either');
+  const [first, second] = budgets().map(Number);
+  assert.equal(budgets().length, 2);
+  assert.equal(first, 2_000);
+  assert.ok(second !== undefined && second >= 200 && second < first, String(second));
 
-  // About 7,000 characters once prefixed: more than half the limit, and shown whole.
-  reply(250);
   const shown = await prompt();
   assert.ok(shown.length <= 10_000);
-  assert.match(shown, /approval a_1 was granted/);
+  assert.match(shown, /cut here\. Call room_brief for the rest\./);
+  const paths = s.sent('GET /v1/brief').map((seen) => seen.path);
+  assert.equal(paths.length, 4);
+  for (const path of paths.slice(2)) assert.match(path, /since=b_5/);
+  assert.ok(Number(budgets()[3]) < Number(budgets()[2]));
+
+  // A brief that fits is asked for once.
+  s.stub.replies.set('GET /v1/brief', { body: EXAMPLES['GET /v1/brief'].response });
   await prompt();
-  assert.match(paths().at(-1) ?? '', /\?since=/);
+  assert.equal(s.sent('GET /v1/brief').length, 5);
 });
 
 test('a room never reached is closed', async (t) => {
@@ -513,12 +527,14 @@ for (const moved of ['repository', 'server', 'token'] as const) {
     stub.replies.set('POST /v1/decide', { body: EXAMPLES['POST /v1/decide'].response });
     const there = { connect };
     await s.run('UserPromptSubmit/prompt', { cwd, prompt: 'hello' }, there);
-    await s.run('PreToolUse/edit', { cwd }, there);
+    // The file is in the working folder's repository, which the edit is checked against.
+    const file = { file_path: join(cwd, 'src', 'booking.ts'), old_string: 'a', new_string: 'b' };
+    await s.run('PreToolUse/edit', { cwd, tool_input: file }, there);
     await s.run('SubagentStop/explore', { cwd }, there);
 
     const seen = (endpoint: string) => stub.seen.filter((r) => r.endpoint === endpoint);
     assert.equal(seen('POST /v1/sessions').length, 1);
-    assert.equal(seen('GET /v1/brief')[0]?.path, '/v1/brief');
+    assert.match(seen('GET /v1/brief')[0]?.path ?? '', /^\/v1\/brief\?budget=\d+$/);
     // biome-ignore lint/suspicious/noExplicitAny: test bodies are read loosely
     const events = seen('POST /v1/events').flatMap((r) => (r.body as any).events);
     // Another repository with the same server and token is the same room, so the sub-agent goes on.
@@ -683,4 +699,124 @@ test('a session end that fails keeps the leases', async (t) => {
   s.stub.seen.length = 0;
   await s.run('PreToolUse/edit');
   assert.deepEqual(s.bodies('POST /v1/decide')[0].leases, [{ leaseId: 'l_1', fence: 3 }]);
+});
+
+test('the room is found from the file, then the working folder, then the project folder', async (t) => {
+  const s = await setup(t);
+  const other = join(s.base, 'other');
+  const nested = join(s.repo, 'vendor', 'sub');
+  const plain = join(s.base, 'plain');
+  for (const dir of [join(other, '.git'), join(nested, '.git'), plain]) {
+    mkdirSync(dir, { recursive: true });
+  }
+  const [repo, otherRoot, nestedRoot] = [s.repo, other, nested].map((dir) => realpathSync(dir));
+  const OTHER_TOKEN = 'kc_OTHER-CANARY';
+  /** Rooms by repository: `repo` and `other` have joined one, the repository inside `repo` has not. */
+  const connect: Deps['connect'] = async (folder) => {
+    const at = realpathSync(folder);
+    const value = (token: string) => ({
+      ok: true as const,
+      value: { serverUrl: s.stub.url, token },
+    });
+    if (at === otherRoot) return value(OTHER_TOKEN);
+    if (at === repo) return value(TOKEN);
+    if (at === nestedRoot) return { ok: false, code: 'notConnected' };
+    return { ok: false, code: 'notConnected' };
+  };
+  const edit = (path: string) => ({
+    tool_name: 'Edit',
+    tool_input: { file_path: path, old_string: 'a', new_string: 'b' },
+  });
+  const bash = {
+    tool_name: 'Bash',
+    tool_input: { command: `touch ${join(s.repo, 'src', 'a.ts')}` },
+  };
+  /** The token of the room that was asked, and what it was asked about. */
+  const asked = async (change: Payload, projectDir?: string) => {
+    s.stub.seen.length = 0;
+    const env = projectDir === undefined ? {} : { CLAUDE_PROJECT_DIR: projectDir };
+    const result = await s.run('PreToolUse/edit', change, { connect, env });
+    const decide = s.sent('POST /v1/decide').at(-1);
+    const token = String(decide?.headers['authorization'] ?? '').replace(/^Bearer /, '');
+    return { result, token, paths: (decide?.body as { paths?: unknown } | undefined)?.paths };
+  };
+  const file = join(s.repo, 'src', 'a.ts');
+
+  // A file tool asks the room of the file, wherever the session is.
+  for (const cwd of [plain, other, join(s.base, 'gone'), nested]) {
+    const { token, paths } = await asked({ cwd, ...edit(file) });
+    assert.equal(token, TOKEN, cwd);
+    assert.deepEqual(paths, ['src/a.ts'], cwd);
+  }
+  // A file in a folder that does not exist yet belongs to the repository above it.
+  const fresh = await asked({ cwd: plain, ...edit(join(s.repo, 'new', 'deep', 'b.ts')) });
+  assert.equal(fresh.token, TOKEN);
+  assert.deepEqual(fresh.paths, ['new/deep/b.ts']);
+  // A file with no room falls back to the working folder's room.
+  const loose = await asked({ cwd: other, ...edit(join(plain, 'c.ts')) });
+  assert.equal(loose.token, OTHER_TOKEN);
+  // A command asks the working folder's room, and then the project folder's.
+  assert.equal((await asked({ cwd: other, ...bash }, s.repo)).token, OTHER_TOKEN);
+  for (const cwd of [plain, nested, join(s.base, 'gone')]) {
+    assert.equal((await asked({ cwd, ...bash }, s.repo)).token, TOKEN, cwd);
+  }
+  // Only when none of them has a room is nothing checked.
+  const none = await asked({ cwd: plain, ...bash }, plain);
+  assert.deepEqual(none.result, SILENT);
+  assert.equal(s.stub.seen.length, 0);
+});
+
+test('a lookup that fails for the first folder with a room decides, and is not skipped', async (t) => {
+  const s = await setup(t);
+  const plain = join(s.base, 'plain');
+  mkdirSync(plain);
+  const repo = realpathSync(s.repo);
+  const connect: Deps['connect'] = async (folder) =>
+    realpathSync(folder) === repo
+      ? { ok: false, code: 'keychainUnavailable' }
+      : { ok: true, value: { serverUrl: s.stub.url, token: TOKEN } };
+  const change = {
+    cwd: plain,
+    tool_name: 'Edit',
+    tool_input: { file_path: join(s.repo, 'src', 'a.ts'), old_string: 'a', new_string: 'b' },
+  };
+  const out = output(await s.run('PreToolUse/edit', change, { connect }));
+  assert.equal(out.permissionDecision, 'deny');
+  assert.equal(s.sent('POST /v1/decide').length, 0);
+});
+
+test('every prompt asks for a brief that fits, so the cursor moves and new changes show', async (t) => {
+  const s = await setup(t);
+  // A room with a large budget. The server honours `budget` by dropping the oldest items.
+  const ROOM_BUDGET = 4_000;
+  const tasks = Array.from(
+    { length: 60 },
+    (_, at) => `- task ${at}: ${'an open task '.repeat(10)}`,
+  );
+  let decisions = 0;
+  const brief = {
+    get body() {
+      const seen = s.stub.seen.at(-1)?.path ?? '';
+      const budget = Number(new URL(seen, 'http://x').searchParams.get('budget') ?? ROOM_BUDGET);
+      const chars = Math.min(budget, ROOM_BUDGET) * 4;
+      const kept = [`- decision d_${decisions}: the newest decision`, ...[...tasks].reverse()];
+      while (kept.join('\n').length > chars) kept.pop();
+      const text = kept.join('\n');
+      return { ...EXAMPLES['GET /v1/brief'].response, text, cursor: `b_${decisions}` };
+    },
+  };
+  s.stub.replies.set('GET /v1/brief', brief as never);
+  await s.run('SessionStart/startup');
+  for (let prompt = 1; prompt <= 3; prompt += 1) {
+    decisions = prompt;
+    const { additionalContext } = output(await s.run('UserPromptSubmit/prompt'));
+    assert.ok(additionalContext.length <= 10_000);
+    assert.match(additionalContext, new RegExp(`decision d_${prompt}:`), `prompt ${prompt}`);
+    const path = s.sent('GET /v1/brief').at(-1)?.path ?? '';
+    assert.match(path, new RegExp(`since=b_${prompt - 1}`), `prompt ${prompt}`);
+  }
+  for (const { path } of s.sent('GET /v1/brief')) {
+    const budget = Number(new URL(path, 'http://x').searchParams.get('budget'));
+    assert.ok(budget >= 200 && budget <= 2_000, path);
+  }
 });

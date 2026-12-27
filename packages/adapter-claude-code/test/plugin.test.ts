@@ -124,12 +124,19 @@ test('the plugin is named koala and registers every handled event with a timeout
   }
   // Reads and everything else are split, and only the second blocks when the hook itself fails.
   const [reads, rest] = hooks.PreToolUse;
-  for (const tool of ['Read', 'Glob', 'Grep', 'Bash', 'Edit', 'ReadMcpResourceTool', 'mcp__a__b']) {
-    const read = reads.matcher.split('|').includes(tool);
-    assert.equal(new RegExp(rest.matcher).test(tool), !read, tool);
+  assert.equal(reads.matcher, 'Read|Glob|Grep');
+  const writing = ['Bash', 'Edit', 'Write', 'NotebookEdit', 'PowerShell', 'Monitor'];
+  for (const tool of [...writing, 'ReadMcpResourceTool', 'mcp__a__b', 'Reader', 'Read|Glob']) {
+    assert.ok(new RegExp(rest.matcher).test(tool), tool);
   }
+  for (const tool of ['Read', 'Glob', 'Grep'])
+    assert.ok(!new RegExp(rest.matcher).test(tool), tool);
   assert.equal(reads.hooks[0].onFailure, undefined);
   assert.equal(rest.hooks[0].onFailure, 'block');
+  // Claude Code ignores `onFailure` on an async hook, and an async hook cannot deny anything.
+  for (const groups of Object.values(hooks) as { hooks: object[] }[][]) {
+    for (const group of groups) assert.ok(!('async' in (group.hooks[0] ?? {})));
+  }
 });
 
 test('where there is no room, every hook is silent and nothing is sent or kept', async () => {
@@ -209,6 +216,75 @@ test('the MCP server the plugin names starts and reaches the room', async () => 
   );
   assert.equal(JSON.parse(ran.stdout).result.isError, undefined);
   assert.equal(stub.seen.at(-1)?.headers['koala-client'], 'claude-code');
+});
+
+test('outside the repository, edits to its files and commands still reach its room', async () => {
+  const error = { code: 'leaseHeld', params: {}, message: 'Sam holds it.', next: 'Wait.' };
+  stub.replies.set('POST /v1/decide', { body: { decision: 'deny', error } });
+  const outside = join(box.root, 'outside');
+  const nested = join(box.repo, 'vendor', 'sub');
+  mkdirSync(outside, { recursive: true });
+  mkdirSync(nested, { recursive: true });
+  box.git(['init', '-q'], nested);
+  const file = join(box.repo, 'src', 'a.ts');
+  const edit = (cwd: string) => ({
+    ...call(cwd, 'Edit'),
+    tool_input: { file_path: file, old_string: 'a', new_string: 'b' },
+  });
+  const touch = (cwd: string) => ({ ...call(cwd), tool_input: { command: `touch ${file}` } });
+  const env = { ...box.env, CLAUDE_PLUGIN_DATA: data, CLAUDE_PROJECT_DIR: box.repo };
+  const started = { ...box.env, CLAUDE_PLUGIN_DATA: data, CLAUDE_PROJECT_DIR: outside };
+  const gone = join(box.root, 'gone');
+  for (const [name, payload, where] of [
+    ['an edit from a plain folder', edit(outside), env],
+    ['an edit from a session that started outside', edit(outside), started],
+    ['a command from a plain folder', touch(outside), env],
+    ['an edit from an unjoined repository inside', edit(nested), env],
+    ['a command from an unjoined repository inside', touch(nested), env],
+    ['an edit from a folder that is gone', edit(gone), env],
+    ['a command from a folder that is gone', touch(gone), env],
+  ] as const) {
+    let ran = await hook('PreToolUse', payload, where);
+    for (let tries = 0; tries < 5 && /cannot be reached/.test(ran.stdout); tries += 1) {
+      ran = await hook('PreToolUse', payload, where);
+    }
+    assert.equal(ran.code, 0, name);
+    assert.match(reason(ran), /Sam holds it\. Wait\./, name);
+  }
+  stub.replies.delete('POST /v1/decide');
+  // A command from outside, in a session that also started outside, has no room to ask.
+  const before = stub.seen.length;
+  assert.deepEqual(await hook('PreToolUse', touch(outside), started), SILENT);
+  assert.equal(stub.seen.length, before);
+});
+
+test('a slow keychain cannot outlast the hook', {
+  skip: !['darwin', 'linux'].includes(process.platform),
+}, async () => {
+  const slow = sandbox(['security', 'secret-tool']);
+  after(() => slow.remove());
+  slow.env['NODE_OPTIONS'] = process.env['NODE_OPTIONS'];
+  const connection = {
+    serverUrl: stub.url,
+    token: TOKEN,
+    room: { id: 'r_2', name: 'Slow keychain' },
+    member: { id: 'm_sam', name: 'sam' },
+    expiresAt: null,
+  };
+  const system = { env: slow.env, platform: process.platform };
+  assert.equal(saveConnection(slow.repo, connection, system).ok, true);
+  // From here the keychain answers after 8 seconds: longer than Claude Code waits for a hook.
+  for (const tool of ['security', 'secret-tool']) {
+    writeFileSync(join(slow.bin, tool), `#!${process.execPath}\nsetTimeout(() => {}, 8000);\n`);
+  }
+  const env = { ...slow.env, CLAUDE_PLUGIN_DATA: join(slow.root, 'data') };
+  const startedAt = performance.now();
+  const ran = await hook('PreToolUse', call(slow.repo, 'Edit'), env);
+  const took = performance.now() - startedAt;
+  assert.ok(took < 4_500, `took ${Math.round(took)} ms`);
+  // The room cannot be asked, so its fail mode decides: a room never reached is closed.
+  assert.equal(ran.code, 0);
+  assert.match(reason(ran), /reach/i);
 });
 
 test('an unreachable server follows the room fail mode', async () => {

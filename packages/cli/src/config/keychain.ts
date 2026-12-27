@@ -35,10 +35,11 @@ function found(ran: Ran, missing: boolean): ReturnType<Keychain['load']> {
   return { ok: false, code: missing ? 'tokenMissing' : 'keychainUnavailable' };
 }
 
-function macos(program: string, env: NodeJS.ProcessEnv): Keychain {
+function macos(program: string, env: NodeJS.ProcessEnv, timeoutMs?: number): Keychain {
   const entry = (account: string) => ['-s', SERVICE, '-a', account];
   const load: Keychain['load'] = (account) => {
-    const ran = runProgram(program, ['find-generic-password', ...entry(account), '-w'], env);
+    const args = ['find-generic-password', ...entry(account), '-w'];
+    const ran = runProgram(program, args, env, { timeoutMs });
     return found(ran, ran.status === NOT_FOUND);
   };
   return {
@@ -58,10 +59,10 @@ function macos(program: string, env: NodeJS.ProcessEnv): Keychain {
   };
 }
 
-function secretService(program: string, env: NodeJS.ProcessEnv): Keychain {
+function secretService(program: string, env: NodeJS.ProcessEnv, timeoutMs?: number): Keychain {
   const entry = (account: string) => ['service', SERVICE, 'account', account];
   const load: Keychain['load'] = (account) => {
-    const ran = runProgram(program, ['lookup', ...entry(account)], env);
+    const ran = runProgram(program, ['lookup', ...entry(account)], env, { timeoutMs });
     // Exit 1 with nothing to say means no such item. A message means the service failed.
     return found(ran, ran.status === 1 && ran.stderr === '');
   };
@@ -83,10 +84,12 @@ function secretService(program: string, env: NodeJS.ProcessEnv): Keychain {
 }
 
 /** The keychain on this machine, or `undefined` when there is no tool for one. */
-export function findKeychain({ env, platform }: System): Keychain | undefined {
+export function findKeychain({ env, platform, timeoutMs }: System): Keychain | undefined {
   const name =
     platform === 'darwin' ? 'security' : platform === 'linux' ? 'secret-tool' : undefined;
   const program = name && findProgram(name, env);
   if (!program) return undefined;
-  return platform === 'darwin' ? macos(program, env) : secretService(program, env);
+  return platform === 'darwin'
+    ? macos(program, env, timeoutMs)
+    : secretService(program, env, timeoutMs);
 }

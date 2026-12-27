@@ -35,6 +35,13 @@ const SHELL_TOOLS = ['Bash', 'PowerShell', 'Monitor'];
 export const isReadTool = (toolName: string) =>
   Object.hasOwn(FILE_TOOLS, toolName) && FILE_TOOLS[toolName]?.[0] === 'read';
 
+/** The path a file tool names, as written, or `undefined` for any other call. */
+export function toolPath(toolName: string, input: Readonly<Record<string, unknown>>) {
+  const field = Object.hasOwn(FILE_TOOLS, toolName) ? FILE_TOOLS[toolName]?.[1] : undefined;
+  const value = field === undefined ? undefined : input[field];
+  return typeof value === 'string' && value !== '' ? value : undefined;
+}
+
 /** Most serious first. */
 const SEVERITY: readonly DestructiveOperation[] = [
   'force-push',

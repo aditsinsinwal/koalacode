@@ -5,7 +5,15 @@
  * Reads: the fixtures in `packages/evals/fixtures/claude-code`.
  */
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { TestContext } from 'node:test';
@@ -33,7 +41,11 @@ export async function setup(t: TestContext) {
   });
 
   const deps: Deps = {
-    connect: async () => ({ ok: true, value: { serverUrl: stub.url, token: TOKEN } }),
+    // As `main.ts` does, a folder outside any repository has no room. Every repository has this one.
+    connect: async (root) =>
+      existsSync(join(root, '.git'))
+        ? { ok: true, value: { serverUrl: stub.url, token: TOKEN } }
+        : { ok: false, code: 'notConnected' },
     env: {},
     stateDir,
     now: () => Date.parse('2027-03-04T12:31:00.000Z'),
