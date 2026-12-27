@@ -1,5 +1,5 @@
 /**
- * KC-110. KC-111. KC-112. The tables of the store and the rules the database itself enforces (D-110 to D-112).
+ * KC-110. KC-111. KC-112. KC-113. The tables of the store and the rules the database itself enforces (D-110 to D-113).
  *
  * Reads and writes: nothing. `store.ts` runs the SQL and registers `eventFits` as `event_fits`.
  *
@@ -241,9 +241,31 @@ create table reported (
 ) strict;
 `;
 
+/** The newest decision of each call, so that nobody has to search the log for it. */
+const FOURTH = `
+create table newest_calls (
+  member_id text not null references members (id),
+  call_id text not null,
+  seq integer not null,
+  primary key (member_id, call_id)
+) strict;
+
+insert into newest_calls (member_id, call_id, seq)
+select member_id, body ->> '$.data.callId', max(seq) from events
+where body ->> '$.kind' = 'tool.decided' group by 1, 2;
+
+create trigger events_decided after insert on events
+when new.body ->> '$.kind' = 'tool.decided' begin
+  insert into newest_calls (member_id, call_id, seq)
+  values (new.member_id, new.body ->> '$.data.callId', new.seq)
+  on conflict (member_id, call_id) do update set seq = excluded.seq;
+end;
+`;
+
 /** Each runs in a transaction of its own, which also sets `user_version` to its number. */
 export const MIGRATIONS: readonly { number: number; sql: string }[] = [
   { number: 1, sql: FIRST },
   { number: 2, sql: SECOND },
   { number: 3, sql: THIRD },
+  { number: 4, sql: FOURTH },
 ];

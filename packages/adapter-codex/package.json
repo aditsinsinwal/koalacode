@@ -1,0 +1,24 @@
+{
+  "name": "@koalacode/adapter-codex",
+  "version": "0.0.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "bin": {
+    "koalacode-codex-hook": "./src/main.ts"
+  },
+  "scripts": {
+    "test:fixtures": "node --import ../../scripts/test-setup/no-network.mjs --test \"test/**/*.test.ts\""
+  },
+  "dependencies": {
+    "@koalacode/adapter-shared": "0.0.0",
+    "@koalacode/core": "0.0.0",
+    "koalacode": "0.0.0"
+  }
+}

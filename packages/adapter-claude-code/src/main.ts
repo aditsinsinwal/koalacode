@@ -9,10 +9,9 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
+import { findRoom, findRoot } from '@koalacode/adapter-shared';
 import { loadConnection } from 'koalacode/config';
 import { crashed, type Deps, type HookResult, runHook } from './hook.ts';
-import { findRoot } from './repo.ts';
-import { findRoom } from './room.ts';
 
 /** Claude Code writes the payload at once. This only stops a pipe left open from hanging us. */
 const STDIN_MS = 1_000;

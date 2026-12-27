@@ -340,6 +340,11 @@ const REFUSED: Partial<Record<InputProblem, Row[]>> = {
     ] as const
   )
     .map(([endpoint, path, limit]): Row => [endpoint, path, 'a'.repeat(limit + 1)])
+    // The globs of one claim together (D-113, 1).
+    .concat([
+      ['POST /v1/leases', 'globs', [...repeat(4, 'a'.repeat(LIMITS.path)), 'b']],
+      ['POST /v1/leases', 'globs', repeat(LIMITS.leaseGlobs, 'a'.repeat(82))],
+    ])
     .concat(
       IN_REPO.map(([endpoint, path]) => [
         endpoint,
@@ -390,6 +395,10 @@ const ACCEPTED: Row[] = [
   ['POST /v1/decide', 'leases', []],
   ['POST /v1/decide', 'paths', repeat(LIMITS.paths, 'a')],
   ['POST /v1/leases', 'globs', repeat(LIMITS.leaseGlobs, 'a')],
+  // 4,096 characters together are the most, and 50 globs of 80 still fit (D-113, 1).
+  ['POST /v1/leases', 'globs', repeat(4, 'a'.repeat(LIMITS.path))],
+  ['POST /v1/leases', 'globs', repeat(4, '🐨'.repeat(LIMITS.path))],
+  ['POST /v1/leases', 'globs', repeat(LIMITS.leaseGlobs, 'a'.repeat(80))],
   ['POST /v1/tasks', 'globs', []],
   ['POST /v1/nudges/read', 'nudgeIds', []],
   ['POST /v1/nudges/read', 'nudgeIds', repeat(LIMITS.nudgeIds, 'n_1')],
@@ -455,6 +464,28 @@ test('retention that is kept until deleted has no number of days', () => {
     }),
     refused('retention.events.days', 'unknown-field'),
   );
+});
+
+test('a glob with a secret in it is refused everywhere, but a path is not', () => {
+  const secret = `${'gh'}p_${'aB3dE6gH9'.repeat(4)}`;
+  const rows: [Endpoint, string][] = [
+    ['POST /v1/leases', 'globs'],
+    ['POST /v1/tasks', 'globs'],
+    ['PATCH /v1/tasks/{id}', 'globs'],
+    ['POST /v1/room', 'settings.protectedPaths'],
+    ['PATCH /v1/settings', 'protectedPaths'],
+  ];
+  for (const [endpoint, path] of rows) {
+    const { request } = EXAMPLES[endpoint];
+    for (const glob of [secret, `src/${secret}/**`, `config/token=${secret}`]) {
+      const result = parseRequest(endpoint, withField(request, path, ['src/**', glob]));
+      assert.deepEqual(result, refused(`${path}[1]`, 'bad-format'), endpoint);
+    }
+    const plain = ['**/*token*', '**/.env', 'src/password-reset/**', 'secrets/*.pem'];
+    assert.ok(parseRequest(endpoint, withField(request, path, plain)).ok, endpoint);
+  }
+  const { request } = EXAMPLES['POST /v1/decide'];
+  assert.ok(parseRequest('POST /v1/decide', withField(request, 'paths', [`src/${secret}`])).ok);
 });
 
 test('over-long ids and commits, and repeated roles, are refused', () => {

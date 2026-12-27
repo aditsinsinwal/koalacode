@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { destructiveIn } from '../src/classify.ts';
+import { destructiveIn } from '@koalacode/adapter-shared';
 import { cpuMs, setup } from './support.ts';
 
 test('destructive commands are recognised', async (t) => {

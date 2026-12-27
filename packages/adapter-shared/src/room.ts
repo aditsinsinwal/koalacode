@@ -5,8 +5,9 @@
  * Reads: the payload text, which folders exist along a path, and `.git` entries above them.
  *
  * The working folder follows `cd`, so it alone cannot say which room a call is for: an agent that
- * has moved out of the repository would otherwise go unchecked (KC-220 B1). The rule is kept apart
- * from the Claude Code hooks so that other adapters can use the same one.
+ * has moved out of the repository would otherwise go unchecked (KC-220 B1). The Claude Code adapter
+ * uses it. `toolPath` knows only Claude Code's tool names, so another adapter needs its own way to
+ * give a file's path before it can use the same rule.
  */
 import { lstatSync } from 'node:fs';
 import { dirname, isAbsolute, resolve } from 'node:path';

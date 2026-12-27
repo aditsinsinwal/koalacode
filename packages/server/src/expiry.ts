@@ -7,6 +7,7 @@ import { expireApprovals } from '@koalacode/core';
 
 import { recordSystem } from './record.ts';
 import { need } from './refusal.ts';
+import { leaseFacts } from './rules.ts';
 import type { WriteTx } from './store/store.ts';
 
 /** Runs before every change. Also ends those of members whose access was revoked. */
@@ -20,9 +21,8 @@ function endLeases(tx: WriteTx): void {
   const over = leases.filter(({ expiresAt }) => expiresAt <= now);
   if (over.length === 0) return;
   tx.applyLeases({ changed: [], ended: over.map(({ id }) => id), lastFence });
-  for (const { id: leaseId, memberId, globs, fence, expiresAt } of over) {
-    const data = { leaseId, globs, fence, expiresAt };
-    recordSystem(tx, `human:${memberId}`, 'lease.expired', data);
+  for (const lease of over) {
+    recordSystem(tx, `human:${lease.memberId}`, 'lease.expired', leaseFacts(lease));
   }
 }
 
