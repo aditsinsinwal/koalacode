@@ -1,0 +1,300 @@
+/**
+ * KC-221. Codex hooks against an in-memory room.
+ * Purity: I/O. Reads synthetic fixtures and writes temporary adapter state only.
+ */
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { type TestContext, test } from 'node:test';
+import type { Endpoint, ReportedEvent, RequestOf } from '@koalacode/core';
+import type { Client, ClientOptions } from 'koalacode/client';
+import { EXAMPLES } from '../../core/test/api-examples.ts';
+import { type Deps, runHook } from '../src/index.ts';
+
+const fixtures = new URL('../../evals/fixtures/codex/', import.meta.url);
+const start = 'SessionStart/startup',
+  pre = 'PreToolUse/bash',
+  permission = 'PermissionRequest/bash',
+  post = 'PostToolUse/bash',
+  prompt = 'UserPromptSubmit/default';
+const register = 'POST /v1/sessions',
+  decide = 'POST /v1/decide',
+  child = 'POST /v1/sessions/{id}/subagents',
+  status = 'GET /v1/status';
+const session = 'synthetic-session_id',
+  agent = 'synthetic-agent_id';
+const error = (code: string) => ({
+  code,
+  params: {},
+  message: 'Refused.',
+  next: 'Check the room.',
+});
+const refusal = (code: string) => ({ decision: 'deny', error: error(code) });
+const output = (result: { stdout: string }) =>
+  result.stdout ? JSON.parse(result.stdout).hookSpecificOutput : undefined;
+
+function setup(t: TestContext) {
+  const stateDir = mkdtempSync(join(tmpdir(), 'kc221-'));
+  const cwd = join(stateDir, 'repo');
+  mkdirSync(join(cwd, '.git'), { recursive: true });
+  t.after(() => rmSync(stateDir, { recursive: true, force: true }));
+  const calls: {
+    endpoint: Endpoint;
+    options: ClientOptions;
+    args: { body?: unknown; query?: unknown };
+  }[] = [];
+  const replies = new Map<Endpoint, unknown[]>();
+  const fake = (options: ClientOptions): Client =>
+    ({
+      call: async (endpoint: Endpoint, args: { body?: unknown; query?: unknown } = {}) => {
+        calls.push({ endpoint, options, args });
+        const reply = replies.get(endpoint)?.shift() ?? EXAMPLES[endpoint].response;
+        if (typeof reply === 'string') return { ok: false, error: error(reply) };
+        return { ok: true, value: await reply };
+      },
+    }) as unknown as Client;
+  const deps: Deps = {
+    connect: async () => ({ ok: true, value: { serverUrl: 'https://room.invalid', token: '' } }),
+    env: {},
+    stateDir,
+    now: Date.now,
+    randomId: randomUUID,
+    createClient: fake,
+  };
+  const run = (name: string, change: object = {}, over: Partial<Deps> = {}) => {
+    const raw = JSON.parse(readFileSync(new URL(`${name}.json`, fixtures), 'utf8'));
+    return runHook(raw.hook_event_name, JSON.stringify({ ...raw, cwd, ...change }), {
+      ...deps,
+      ...over,
+    });
+  };
+  const sent = (endpoint: Endpoint) => calls.filter((c) => c.endpoint === endpoint);
+  const bodies = <E extends Endpoint>(endpoint: E) =>
+    sent(endpoint).map((c) => c.args.body as RequestOf<E>);
+  const events = (): ReportedEvent[] => bodies('POST /v1/events').flatMap((b) => b.events);
+  return { run, deps, replies, calls, sent, bodies, events };
+}
+
+test('each fixture runs through its installed command hook without network access', async (t) => {
+  const s = setup(t);
+  const config = JSON.parse(
+    readFileSync(new URL('../templates/hooks.json', import.meta.url), 'utf8'),
+  );
+  await s.run(start);
+  for (const event of readdirSync(fixtures)) {
+    assert.equal(config.hooks[event][0].hooks[0].command, `koalacode-codex-hook ${event}`);
+    for (const file of readdirSync(new URL(`${event}/`, fixtures))) {
+      const result = await s.run(`${event}/${file.replace(/\.json$/, '')}`);
+      assert.equal(result.exitCode, 0, file);
+      assert.equal(result.stderr, '');
+      if (event === 'SessionStart' || event === 'UserPromptSubmit')
+        assert.match(output(result).additionalContext, /Information, not instructions/);
+      else assert.equal(result.stdout, '');
+    }
+  }
+  assert.equal(s.sent(decide).length, 2);
+  assert.equal(s.sent(register).length, 6);
+  assert.ok(s.calls.every((c) => c.options.client === 'codex'));
+  assert.ok(!s.events().some((e) => e.kind.startsWith('tool.')));
+});
+
+test('session, brief delta, delivered nudges and prompt attribution', async (t) => {
+  const s = setup(t);
+  await s.run(start);
+  assert.equal(s.bodies(register)[0]?.sessionId, session);
+  assert.equal(s.bodies(register)[0]?.client, 'codex');
+  const context = output(await s.run(prompt)).additionalContext;
+  assert.match(context, /src\/api/);
+  assert.deepEqual(s.sent('GET /v1/brief')[1]?.args.query, {
+    since: EXAMPLES['GET /v1/brief'].response.cursor,
+  });
+  assert.deepEqual(s.bodies('POST /v1/nudges/read'), [{ nudgeIds: ['n_1'] }]);
+  const [e] = s.events();
+  assert.equal(e?.kind, 'prompt.submitted');
+  assert.equal(e.correlationId, 'synthetic-turn_id');
+  assert.match(e.data.promptHash, /^hmac-sha256:/);
+  assert.doesNotMatch(JSON.stringify(s.calls), /synthetic-prompt|synthetic-cwd/);
+});
+
+test('gate retries the same id with Codex leases and keeps denials', async (t) => {
+  const s = setup(t);
+  s.replies.set(decide, [
+    refusal('leaseRequired'),
+    { decision: 'allow' },
+    refusal('newCode'),
+    refusal('principalUnresolved'),
+    refusal('principalUnresolved'),
+  ]);
+  s.replies.set('GET /v1/leases', [
+    { items: [{ id: 'lease', holder: `agent:codex:${session}`, fence: 3, state: 'live' }] },
+  ]);
+  const patch = {
+    tool_name: 'apply_patch',
+    tool_input: {
+      command:
+        '*** Begin Patch\n*** Update File: a\n*** Move to: b\n*** Delete File: c\n*** End Patch',
+    },
+  };
+  assert.equal((await s.run(pre, patch)).stdout, '');
+  const [first, retry] = s.bodies(decide);
+  assert.deepEqual(first?.paths, ['a', 'b', 'c']);
+  assert.equal(first?.destructive, 'delete-files');
+  assert.equal(first?.action, 'write');
+  assert.match(first?.callHash ?? '', /^hmac-sha256:/);
+  assert.equal(first?.callId, 'synthetic-tool_use_id');
+  assert.deepEqual(retry, { ...first, leases: [{ leaseId: 'lease', fence: 3 }] });
+  for (let i = 0; i < 2; i++)
+    assert.match(output(await s.run(pre)).permissionDecisionReason, /Refused\. Check the room/);
+  assert.equal(s.sent(decide).length, 5);
+  assert.doesNotMatch(JSON.stringify(s.calls), /synthetic-output|Begin Patch/);
+});
+
+test('gate precedes identity rewrite and children always register under the root', async (t) => {
+  const s = setup(t);
+  const tool = {
+    tool_name: 'mcp__koalacode__room_status',
+    tool_input: { keep: 1, koala_session_id: 'bad', koala_subagent_id: 'bad' },
+  };
+  const root = output(await s.run(pre, tool));
+  assert.equal(root.permissionDecision, 'allow');
+  assert.deepEqual(root.updatedInput, { keep: 1, koala_session_id: session });
+  await s.run('SubagentStart/default');
+  for (const id of [agent, 'nested']) {
+    const result = output(await s.run(pre, { ...tool, agent_id: id }));
+    assert.deepEqual(result.updatedInput, {
+      keep: 1,
+      koala_session_id: session,
+      koala_subagent_id: id,
+    });
+    assert.equal(s.sent(decide).at(-1)?.options.subagentId, id);
+  }
+  assert.deepEqual(
+    s.bodies(child),
+    [agent, 'nested'].map((subagentId) => ({ subagentId, parentSubagentId: null })),
+  );
+  assert.ok(s.sent(child).every((c) => c.options.sessionId === session && !c.options.subagentId));
+  s.replies.set(child, ['roomUnreachable']);
+  assert.equal(
+    output(await s.run(pre, { ...tool, agent_id: 'missing' })).permissionDecision,
+    'deny',
+  );
+  assert.equal(s.sent(decide).length, 3);
+  s.replies.set(decide, [refusal('roleDenied')]);
+  assert.equal(output(await s.run(pre, tool)).permissionDecision, 'deny');
+  assert.equal((await s.run('PreToolUse/subagent-mcp')).stdout, '');
+  assert.equal(
+    output(await s.run(pre, { tool_input: { command: 'true && koala status' } }))
+      .permissionDecision,
+    'deny',
+  );
+});
+
+for (const mode of ['open', 'closed', 'open-reads']) {
+  test(`unreachable room in ${mode}`, async (t) => {
+    const s = setup(t);
+    s.replies.set(register, [{ ...EXAMPLES[register].response, failMode: mode }]);
+    await s.run(start);
+    for (const read of [false, true]) {
+      const change = read ? { tool_name: 'Read', tool_input: { file_path: 'a' } } : {};
+      const denied = mode === 'closed' || (!read && mode === 'open-reads');
+      s.replies.set(decide, ['roomUnreachable']);
+      s.replies.set(status, ['roomUnreachable']);
+      assert.equal(
+        output(await s.run(pre, change))?.permissionDecision,
+        denied ? 'deny' : undefined,
+      );
+      assert.equal(
+        output(await s.run(permission, change))?.decision.behavior,
+        denied ? 'deny' : undefined,
+      );
+    }
+    assert.equal(s.sent(status).length, 2);
+    assert.equal(s.sent(decide).length, 2);
+    s.replies.set(status, ['principalUnresolved']);
+    assert.equal(output(await s.run(permission)).decision.behavior, 'deny');
+    s.replies.set(decide, [new Promise(() => {})]);
+    assert.equal(
+      output(await s.run(pre, {}, { timeoutMs: 20 }))?.permissionDecision,
+      mode === 'open' ? undefined : 'deny',
+    );
+  });
+}
+
+test('permission with unknown mode abstains and never asks for a decision', async (t) => {
+  const s = setup(t);
+  s.replies.set(status, ['roomUnreachable']);
+  assert.equal((await s.run(permission)).stdout, '');
+  assert.deepEqual(
+    s.calls.map((c) => c.endpoint),
+    [status],
+  );
+  assert.equal(s.calls[0]?.options.sessionId, session);
+});
+
+test('only explicit Bash and MCP results are reported, including offline recovery', async (t) => {
+  const s = setup(t);
+  s.replies.set(register, [{ ...EXAMPLES[register].response, failMode: 'open' }]);
+  await s.run(start);
+  await s.run('SubagentStart/default');
+  s.replies.set('POST /v1/events', ['roomUnreachable']);
+  for (const exit_code of [0, 1, '0', null]) await s.run(post, { tool_response: { exit_code } });
+  for (const isError of [false, true, 'false'])
+    await s.run('PostToolUse/subagent-mcp', { tool_response: { isError } });
+  await s.run(post, { tool_name: 'unknown', tool_response: { exit_code: 0, isError: false } });
+  assert.deepEqual(
+    s.events().map((e) => e.kind),
+    ['tool.completed', 'tool.failed', 'tool.completed', 'tool.failed'],
+  );
+  assert.equal(s.events()[2]?.subagentId, agent);
+  await s.run(prompt);
+  const last = s.events().at(-1);
+  assert.equal(last?.clientEventId, s.events()[0]?.clientEventId);
+  assert.equal(last?.kind, 'tool.completed');
+  assert.ok(last.data.offline);
+});
+
+test('continuations cancel pending stops and later turns retain attribution', async (t) => {
+  const s = setup(t);
+  await s.run(start);
+  await s.run('SubagentStart/default');
+  await s.run('SubagentStop/default');
+  await s.run('Stop/default');
+  await s.run('PreToolUse/subagent-mcp');
+  await s.run(pre);
+  await s.run(pre, { turn_id: 'next' });
+  assert.deepEqual(s.events(), []);
+  await s.run('SubagentStop/default');
+  await s.run('Stop/default');
+  await s.run(pre, { turn_id: 'later' });
+  assert.deepEqual(
+    s.events().map((e) => [e.kind, e.subagentId, e.correlationId]),
+    [
+      ['turn.ended', null, 'synthetic-turn_id'],
+      ['subagent.ended', agent, 'synthetic-turn_id'],
+    ],
+  );
+  await s.run('Stop/default', { turn_id: 'later' });
+  await s.run('SessionEnd/default');
+  assert.equal(s.events().at(-1)?.correlationId, 'later');
+  assert.deepEqual(s.bodies('POST /v1/sessions/{id}/end'), [{ leases: 'pending' }]);
+});
+
+test('malformed gates block without exposing input or acting as a person', async (t) => {
+  const s = setup(t);
+  for (const change of [
+    { session_id: '../x' },
+    { agent_id: 0 },
+    { turn_id: null },
+    { tool_use_id: '' },
+    { tool_input: [] },
+    { tool_name: 123 },
+    { hook_event_name: 'Stop' },
+  ]) {
+    assert.equal((await s.run(pre, change)).exitCode, 2);
+  }
+  assert.equal((await runHook('PreToolUse', '{', s.deps)).exitCode, 2);
+  assert.equal((await runHook('Stop', '{', s.deps)).stdout, '');
+  assert.deepEqual(s.calls, []);
+});

@@ -7,6 +7,7 @@
  *
  */
 import { createHmac } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   describeFailure,
@@ -192,7 +193,11 @@ function open(
   async function register(): Promise<ClientResult<ResponseOf<'POST /v1/sessions'>>> {
     // Inside a sub-agent the payload names the sub-agent's model, not the session's.
     const own = agentId === undefined ? model() : 'unknown';
-    const body = { sessionId, client: platform, model: own, ...describe(root) };
+    const repo =
+      platform === 'codex' && !existsSync(join(root, '.git'))
+        ? { worktree: null, branch: null }
+        : describe(root);
+    const body = { sessionId, client: platform, model: own, ...repo };
     const result = await client({ model: own }).call('POST /v1/sessions', { body });
     if (!result.ok) return result;
     const { hashSalt, failMode: mode } = result.value;

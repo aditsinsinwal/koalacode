@@ -17,6 +17,44 @@ supports global MCP hooks only, and no command hooks or `SessionEnd`. Its statem
 `PreToolUse` error, timeout or malformed reply can let a tool run is about those MCP hooks.
 [Hooks][H]
 
+## Installing KC-221 and differences from Claude Code
+
+With the workspace executables on PATH, merge the [hook template](../../packages/adapter-codex/templates/hooks.json)
+into the trusted project's `.codex/hooks.json` and the [MCP template](../../packages/adapter-codex/templates/config.toml)
+into `.codex/config.toml`. Review the commands in `/hooks`. Keep the server name
+`koalacode` and use interactive approvals with `approvals_reviewer = "user"`.
+Before deployment, check manually that an identity rewrite still prompts the member for stored text.
+
+- The command takes the installed event name and checks it against stdin. Codex uses
+  `turn_id` for correlation and requires a valid `tool_use_id` on pre/post events. It
+  never generates a replacement call ID. Malformed pre hooks block even reads. Other
+  malformed hooks are silent. Session starts include fork and compact. A missing model
+  leaves the header absent. Hook state is separate from Claude Code.
+- Every MCP call passes through the room gate, including this server's tools. Known read
+  tools on this server count as reads. Only `mcp__koalacode__` calls receive the identity
+  rewrite and its required explicit allow. Shell invocations of `koala` or `koalacode`
+  are refused. The guard can also catch a literal mention. Use MCP for agent work.
+  Members use their own terminal for status and handoffs. There is no plugin command
+  menu, room footer or agent-drafted handoff.
+- A named child must register before its first gated call. All children use the session
+  as root, including nested workers. A missing child ID on a tool call looks like the
+  root. No timing or transcript heuristic supplies a parent.
+- Patch headers for adds, updates, moves and deletions supply write paths. A deletion
+  also requests destructive approval. Only an explicitly local target enables filesystem
+  resolution of links. Other paths are placed lexically and can miss symlink escapes.
+- PermissionRequest makes a single status check and never approves. An unknown outage
+  policy leaves this prompt to Codex, while the pre gate defaults to closed.
+- There is no separate failure hook. The Bash parser accepts a nonnegative safe integer
+  `tool_response.exit_code` (zero succeeds). MCP accepts a boolean `tool_response.isError`
+  (true fails). These are conditional parsers, not guarantees that Codex supplies those
+  fields. Plain output, the captured examples, patch responses and other unconfirmed
+  results produce no outcome. Confirmed outcomes use the shared offline queue in open mode.
+- Stops are provisional. A later same-turn root hook or further child activity cancels
+  the corresponding stop. The next distinct root turn or session end reports pending
+  stops with their original event IDs, model and correlation. A permission check leaves
+  reporting to the next regular hook. Interrupt ends a turn immediately. SessionEnd
+  requests pending leases, as in Claude Code.
+
 ## Installation and coverage
 
 Local Codex loads system `/etc/codex/hooks.json` on Unix, user `$CODEX_HOME/hooks.json`
@@ -152,8 +190,7 @@ Unverified lead from source code, not from documentation:
 [`exec_env.rs` at `rust-v0.180.0`](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/core/src/exec_env.rs)
 injects `CODEX_THREAD_ID` and `CODEX_SESSION_ID` into shell environments. How they relate to the
 hook's `session_id` is **Unknown**, so never send either as `Koala-Session`. The CLI may treat
-their presence as a reason to refuse. Their absence does not show that a person is typing. The CLI
-package on `main` has no `koala` command yet, so none of this is enforced today.
+their presence as a reason to refuse. Their absence does not show that a person is typing. The hook checks the command text before execution.
 
 Each pair shows one complete synthetic stdin object followed by a supported stdout reply
 at exit 0. Empty stdout at exit 0 also succeeds. Schema links include optional fields.
@@ -408,7 +445,7 @@ Matcher — agent_type. Another matching hook can continue the sub-agent, and th
 [input](https://github.com/openai/codex/blob/main/codex-rs/hooks/schema/generated/stop.command.input.schema.json)
 [output](https://github.com/openai/codex/blob/main/codex-rs/hooks/schema/generated/stop.command.output.schema.json)
 
-Matcher — ignored. Stop does not show that the turn is over, because this or another Stop hook can continue it. Hold the `turn_id` locally. Treat it as ended, and record `turn.ended` via `POST /v1/events` with the Stop's time, when a later root hook (no `agent_id`) carries a different `turn_id`, or at SessionEnd. Whether a continuation keeps the `turn_id` is **Unknown**; a later hook with the same one means the turn is still running. A prompt may have no `turn.ended` (api-v1). Keep the session and leases open.
+Matcher — ignored. Stop does not show that the turn is over, because this or another Stop hook can continue it. Hold the `turn_id` locally. Treat it as ended, and record `turn.ended` via `POST /v1/events` with the original turn correlation, when a later root hook (no `agent_id`) carries a different `turn_id`, or at SessionEnd. Whether a continuation keeps the `turn_id` is **Unknown**; a later hook with the same one means the turn is still running. A prompt may have no `turn.ended` (api-v1). Keep the session and leases open. The pending record holds the Stop time locally. API v1 requires empty `turn.ended` data and timestamps receipt, so it cannot carry that time.
 
 ```json
 {
@@ -498,12 +535,11 @@ Matcher — reason. For the main thread only, call `POST /v1/sessions/{id}/end` 
 ## MCP and CLI
 
 [MCP][M] documents user `config.toml` and trusted project `.codex/config.toml`, with one
-`[mcp_servers.<name>]` table per server. Substitute the installed executable. The package on
-`main` does not ship one yet.
+`[mcp_servers.<name>]` table per server. Use the installed workspace executable.
 
 ```toml
 [mcp_servers.koalacode]
-command = "<stdio-executable>"
+command = "koalacode-mcp"
 args = []
 
 [mcp_servers.koalacode.env]
@@ -529,7 +565,7 @@ The command form sets the variable with `--env`. It does not set approval modes,
 tables to `config.toml`. [Commands][D]
 
 ```sh
-codex mcp add koalacode --env KOALA_CLIENT=codex -- <stdio-executable>
+codex mcp add koalacode --env KOALA_CLIENT=codex -- koalacode-mcp
 ```
 
 Keep the room token out of this config. `env_vars` names variables to allow and forward.
