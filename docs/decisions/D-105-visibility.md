@@ -15,6 +15,10 @@ The contract does not say what happens to lease and approval events, or to a vis
 
 1. **Lease and approval events are visible to every member**, from private sessions too, like the leases
    and approvals themselves. They hold paths, ids, times, fences and the kind of action, never text.
+   The envelope is visible too. For a private session it tells every member who acted (with the id of the
+   session or sub-agent), for which person, with which client and model, when, and that the channel is
+   private. Events with the same `correlation_id` came from the same prompt or command. The prompt itself
+   stays hidden.
 2. **Handoff and nudge events follow their item.** A private `handoff.posted` or `nudge.sent` is visible to
    the person it is addressed to. A private `handoff.accepted` or `nudge.read` does not name the sender,
    so the sender sees that state on the item instead of in the log.
