@@ -232,6 +232,15 @@ const inList = (endpoint: Endpoint, path: string, values: readonly unknown[]): R
 const RULE = 'settings.approvalPolicy.lease-break';
 const EVENT = 'events[0]';
 
+/** Every list of paths or globs. */
+const IN_REPO = [
+  ['POST /v1/decide', 'paths'],
+  ['POST /v1/leases', 'globs'],
+  ['POST /v1/tasks', 'globs'],
+  ['PATCH /v1/settings', 'protectedPaths'],
+] as const;
+const parts = (count: number) => Array(count).fill('a').join('/');
+
 const REFUSED: Partial<Record<InputProblem, Row[]>> = {
   'bad-format': [
     ...each('POST /v1/decide', 'callId', BAD_IDS),
@@ -329,7 +338,22 @@ const REFUSED: Partial<Record<InputProblem, Row[]>> = {
       ['POST /v1/join', 'inviteCode', LIMITS.opaque],
       ['POST /v1/room', 'setupCode', LIMITS.opaque],
     ] as const
-  ).map(([endpoint, path, limit]): Row => [endpoint, path, 'a'.repeat(limit + 1)]),
+  )
+    .map(([endpoint, path, limit]): Row => [endpoint, path, 'a'.repeat(limit + 1)])
+    .concat(
+      IN_REPO.map(([endpoint, path]) => [
+        endpoint,
+        path,
+        [parts(LIMITS.pathParts + 1)],
+        `${path}[0]`,
+      ]),
+      // Repeated `**` count too, and too long comes before any other problem.
+      ['**/'.repeat(64).concat('a'), '/'.repeat(64), '../'.repeat(64)].map((value) => [
+        'POST /v1/leases',
+        'globs[0]',
+        value,
+      ]),
+    ),
   'too-many': [
     ['POST /v1/decide', 'paths', repeat(LIMITS.paths + 1, 'a')],
     ['POST /v1/decide', 'leases', repeat(LIMITS.leaseRefs + 1, { leaseId: 'l_1', fence: 1 })],
@@ -352,6 +376,7 @@ for (const [problem, rows] of Object.entries(REFUSED) as [InputProblem, Row[]][]
 }
 
 const ACCEPTED: Row[] = [
+  ...IN_REPO.map(([endpoint, path]): Row => [endpoint, path, [parts(LIMITS.pathParts)]]),
   ...inList('POST /v1/decide', 'paths', [
     'app/[id]/page.tsx',
     '.github/workflows/ci.yml',

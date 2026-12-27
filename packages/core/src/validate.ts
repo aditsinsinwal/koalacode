@@ -67,11 +67,14 @@ function isLonger(text: string, limit: number): boolean {
   return text.length > 2 * limit || Array.from(text).length > limit;
 }
 
-/** Text of at most `limit` characters for which `fits` is true. */
-function text(limit: number, fits: (text: string) => boolean): Check<string> {
+/** Text of at most `limit` characters, and `maxParts` parts between `/`, for which `fits` is true. */
+function text(limit: number, fits: (text: string) => boolean, maxParts?: number): Check<string> {
   return (value, path) => {
     if (typeof value !== 'string') return refuse(path, 'wrong-type');
     if (isLonger(value, limit)) return refuse(path, 'too-long');
+    if (maxParts !== undefined && value.split('/').length > maxParts) {
+      return refuse(path, 'too-long');
+    }
     return fits(value) ? accept(value) : refuse(path, 'bad-format');
   };
 }
@@ -99,8 +102,8 @@ const saltedHash = text(Number.POSITIVE_INFINITY, (value) =>
   /^hmac-sha256:[0-9a-f]{64}$/.test(value),
 );
 const time = text(Number.POSITIVE_INFINITY, (value) => parseTime(value) !== null);
-const path = text(LIMITS.path, isPath);
-const glob = text(LIMITS.path, isGlob);
+const path = text(LIMITS.path, isPath, LIMITS.pathParts);
+const glob = text(LIMITS.path, isGlob, LIMITS.pathParts);
 const model = line(LIMITS.model);
 const branch = line(LIMITS.branch);
 const worktree = text(LIMITS.worktree, isFolderName);

@@ -9,10 +9,12 @@
  */
 import type { RepoGlob, RepoPath } from './ids.ts';
 
-/** Takes the place of `**` in a list of parts, and of `*` in a list of characters. */
+/** Takes the place of `**` in a list of parts. */
 const ANY = null;
-type Sequence<T> = readonly (T | typeof ANY)[];
-type Part = Sequence<string>;
+/** The texts around each `*` of one part. A part without a `*` is a single text. */
+type Part = readonly string[];
+/** A glob or path, read once so that it can be compared many times. */
+export type Parts = readonly (Part | typeof ANY)[];
 
 /**
  * One spelling for every case and Unicode form of a text. Lower case comes first, because `ẞ` is upper
@@ -22,45 +24,41 @@ function fold(text: string): string {
   return text.normalize('NFD').toLowerCase().toUpperCase().normalize('NFC');
 }
 
-function globParts(glob: RepoGlob): Sequence<Part> {
+export function readGlob(glob: RepoGlob): Parts {
   return globKey(glob)
     .split('/')
-    .map((part) => (part === '**' ? ANY : Array.from(part, (char) => (char === '*' ? ANY : char))));
+    .map((part) => (part === '**' ? ANY : part.split('*')));
 }
 
 /** A `*` in a path is a character like any other. */
-function pathParts(path: RepoPath): Sequence<Part> {
+export function readPath(path: RepoPath): Parts {
   return fold(path)
     .split('/')
-    .map((part) => Array.from(part));
+    .map((part) => [part]);
 }
 
-/** Whether some sequence fits both `a` and `b`. */
-function meet<T>(a: Sequence<T>, b: Sequence<T>, itemsMeet: (x: T, y: T) => boolean): boolean {
-  const itemFits = (x: T | typeof ANY | undefined, y: T | typeof ANY | undefined) =>
-    x != null && y != null && itemsMeet(x, y);
+/** Whether some path fits both `a` and `b`. */
+export function partsMeet(a: Parts, b: Parts): boolean {
   const [startA, startB] = [a.indexOf(ANY), b.indexOf(ANY)];
-  if (startA === -1) return startB === -1 ? sameLength(a, b, itemFits) : fits(b, a, itemFits);
-  if (startB === -1) return fits(a, b, itemFits);
-  // With an ANY on both sides, each one can stand for the middle of the other. Only the items before
+  if (startA === -1) return startB === -1 ? sameLength(a, b) : fits(b, a);
+  if (startB === -1) return fits(a, b);
+  // With an ANY on both sides, each one can stand for the middle of the other. Only the parts before
   // the first ANY and after the last one have to agree.
-  for (let i = 0; i < Math.min(startA, startB); i++) if (!itemFits(a[i], b[i])) return false;
+  for (let i = 0; i < Math.min(startA, startB); i++) if (!partMeets(a[i], b[i])) return false;
   const [endA, endB] = [a.length - a.lastIndexOf(ANY), b.length - b.lastIndexOf(ANY)];
-  for (let i = 1; i < Math.min(endA, endB); i++) if (!itemFits(a.at(-i), b.at(-i))) return false;
+  for (let i = 1; i < Math.min(endA, endB); i++) if (!partMeets(a.at(-i), b.at(-i))) return false;
   return true;
 }
 
-type ItemFits<T> = (x: T | typeof ANY | undefined, y: T | typeof ANY | undefined) => boolean;
-
-function sameLength<T>(a: Sequence<T>, b: Sequence<T>, itemFits: ItemFits<T>): boolean {
-  return a.length === b.length && a.every((x, i) => itemFits(x, b[i]));
+function sameLength(a: Parts, b: Parts): boolean {
+  return a.length === b.length && a.every((part, i) => partMeets(part, b[i]));
 }
 
 /**
  * Whether `pattern` fits `fixed`, which has no ANY. Each ANY stands for as little as possible. When that
  * fails, only the last one has to stand for more.
  */
-function fits<T>(pattern: Sequence<T>, fixed: Sequence<T>, itemFits: ItemFits<T>): boolean {
+function fits(pattern: Parts, fixed: Parts): boolean {
   let at = 0;
   let lastAny = -1;
   let resume = 0;
@@ -68,7 +66,7 @@ function fits<T>(pattern: Sequence<T>, fixed: Sequence<T>, itemFits: ItemFits<T>
     if (pattern[at] === ANY) {
       lastAny = at++;
       resume = i;
-    } else if (itemFits(pattern[at], fixed[i])) {
+    } else if (partMeets(pattern[at], fixed[i])) {
       at++;
       i++;
     } else if (lastAny !== -1) {
@@ -78,11 +76,36 @@ function fits<T>(pattern: Sequence<T>, fixed: Sequence<T>, itemFits: ItemFits<T>
       return false;
     }
   }
-  return pattern.slice(at).every((x) => x === ANY);
+  return pattern.slice(at).every((part) => part === ANY);
 }
 
-const sameChar = (x: string, y: string): boolean => x === y;
-const partsMeet = (x: Part, y: Part): boolean => meet(x, y, sameChar);
+/** Whether some text fits both parts. Whole texts are compared, because a loop over characters is slow. */
+function partMeets(a: Part | null | undefined, b: Part | null | undefined): boolean {
+  if (a == null || b == null) return false;
+  const [startA = '', startB = ''] = [a[0], b[0]];
+  if (a.length === 1) return b.length === 1 ? startA === startB : textFits(b, startA);
+  if (b.length === 1) return textFits(a, startB);
+  // With a `*` on both sides, only the ends have to agree, as in `partsMeet`.
+  const [endA = '', endB = ''] = [a.at(-1), b.at(-1)];
+  return (
+    (startA.startsWith(startB) || startB.startsWith(startA)) &&
+    (endA.endsWith(endB) || endB.endsWith(endA))
+  );
+}
+
+/** Whether a part with a `*` fits a text. Each text between two `*` is taken where it first occurs. */
+function textFits(part: Part, text: string): boolean {
+  const [start = '', end = ''] = [part[0], part.at(-1)];
+  if (!text.startsWith(start) || !text.endsWith(end)) return false;
+  let at = start.length;
+  for (let i = 1; i < part.length - 1; i++) {
+    const middle = part[i] ?? '';
+    const found = text.indexOf(middle, at);
+    if (found === -1) return false;
+    at = found + middle.length;
+  }
+  return at <= text.length - end.length;
+}
 
 /** Composes Unicode and writes each run of `**` once. Keeps the case. */
 export function normaliseGlob(glob: RepoGlob): RepoGlob {
@@ -96,12 +119,12 @@ export function globKey(glob: RepoGlob): string {
 }
 
 export function globMatches(glob: RepoGlob, path: RepoPath): boolean {
-  return meet(globParts(glob), pathParts(path), partsMeet);
+  return partsMeet(readGlob(glob), readPath(path));
 }
 
 /** Whether some path matches both. */
 export function globsOverlap(a: RepoGlob, b: RepoGlob): boolean {
-  return meet(globParts(a), globParts(b), partsMeet);
+  return partsMeet(readGlob(a), readGlob(b));
 }
 
 /**
@@ -109,10 +132,13 @@ export function globsOverlap(a: RepoGlob, b: RepoGlob): boolean {
  * a `*` tell.
  */
 export function isAbove(path: RepoPath, glob: RepoGlob): boolean {
-  const above = fold(path).split('/');
-  const parts = globKey(glob).split('/');
+  return partsAbove(readPath(path), readGlob(glob));
+}
+
+/** `isAbove` for a path and a glob that are already read. */
+export function partsAbove(path: Parts, glob: Parts): boolean {
   return (
-    above.length < parts.length &&
-    above.every((part, i) => part === parts[i] && !part.includes('*'))
+    path.length < glob.length &&
+    path.every((part, i) => glob[i]?.length === 1 && partMeets(part, glob[i]))
   );
 }

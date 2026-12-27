@@ -65,6 +65,8 @@ export const LIMITS = {
   itemText: 4_000,
   nudgeText: 500,
   path: 1_024,
+  /** In one path or glob, the file name included. */
+  pathParts: 64,
   paths: 200,
   leaseGlobs: 50,
   eventsPerBatch: 100,
