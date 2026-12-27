@@ -22,8 +22,8 @@ asked which nudges a delta shows, and what marks them read.
    decisions, so for those it names the dashboard.
 4. **Everything a member wrote as text is on lines that start with ` |`.** An item's first line starts with
    `- ` and holds ids, names, times and states, each cleaned to one short line. So a member can't write a line
-   that ends the block or looks like koalacode's own text. Control, bidirectional, zero-width and other invisible characters are removed, and
-   each item has a length limit.
+   that ends the block or looks like koalacode's own text. Control, bidirectional, zero-width and other
+   invisible characters are removed, and each item has a length limit.
 5. **A decision that a newer one replaces is left out.** In a delta, the newer one names it, because the reader
    may have seen it. It names only the one it replaces directly: if d_3 replaces d_2 and d_2 replaced d_1, the
    delta names d_2, which the reader may never have seen. The full brief names none.

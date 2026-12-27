@@ -36,7 +36,6 @@ const pending = [
   ['self-approval', 'KC-105'],
   ['channel filter on each read path', 'KC-104'],
   ['caps', 'KC-107'],
-  ['brief', 'KC-106'],
   ['UPDATE or DELETE on events', 'KC-110'],
 ].map(([gate, task]) => ({
   gate,
