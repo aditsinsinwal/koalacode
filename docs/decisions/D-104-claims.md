@@ -50,12 +50,19 @@ block someone for no reason.
   pending. Each handoff needs a person's confirmation.
 - **The server must not let time go back** (for the store in M3). A lease that expired would count again. The
   store ends expired leases in the same transaction as the next change.
-- **Many very long globs are still slow to compare.** The slowest pair found at 1,024 characters took 9 to 18 ms
-  on an Apple M5 laptop, busy with other work. It is one `*`, a long run of `ß` (which counts as `SS`) and an
-  ending that is missing from the other glob. With plain letters it is 2 to 4 ms. A claim compares each of its
-  globs with each glob of a lease, so 50 against one lease of 50 is 2,500 pairs. For the slowest pair that took
-  about 40 s, and each further lease adds as much. 2,500 pairs of ordinary short globs took about 11 ms. The
-  limits on a claim have to become tighter before the server accepts one.
+- **Many very long globs still take a moment to compare.** Since KC-124 parts are compared as whole texts,
+  not character by character, and a path or glob has at most 64 parts. Measured on an Apple M5 laptop, busy
+  with other work, with paths and globs of up to 1,024 characters. The first shape is one `*`, a long run of
+  `ß` (which counts as `SS`) and an ending that is missing from the other side. It was the slowest before. The
+  second is `**/` and 31 parts of `*a*a*a…`, against 63 parts of `aaa…`. It is the slowest found now.
+
+  | Work                                             | First shape, before | First shape, now | Second shape, now |
+  | ------------------------------------------------ | ------------------- | ---------------- | ----------------- |
+  | Writing to 120 paths, with one lease of 16 globs | 74 s                | 7 ms             | 0.5 s             |
+  | Claiming 4 globs, against one lease of 16 globs  | 0.8 s               | 1 ms             | 19 ms             |
+  | Claiming 50 globs, against one lease of 50 globs | about 40 s          | 7 ms             | 0.9 to 1.3 s      |
+
+  Each further lease adds as much. The limits on a claim as a whole are in D-113.
 
 ## Considered
 

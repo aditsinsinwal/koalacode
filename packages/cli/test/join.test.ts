@@ -1,0 +1,261 @@
+/**
+ * KC-231. `koala join` and `koala uninstall`, against the stub server.
+ *
+ * Purity: I/O. A temporary HOME, fake keychain tools and loopback only.
+ * Reads: only its fixtures.
+ */
+import assert from 'node:assert/strict';
+import { chmodSync, mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { after, afterEach, beforeEach, describe, test } from 'node:test';
+import { type Io, run } from '../src/cli.ts';
+import { loadConnection } from '../src/config/index.ts';
+import { parseInvite } from '../src/invite.ts';
+import { detectSession } from '../src/session.ts';
+import { sandbox, TOKEN } from './sandbox.ts';
+import { startStub } from './stub-server.ts';
+
+const stub = await startStub();
+after(() => stub.close());
+
+const SECRET = 'inv_Zebra~canary.1';
+const room = { id: 'r_1', name: 'Harbour app' };
+const member = { id: 'm_sam', name: 'sam', role: 'contributor' };
+const joined = { room, member, token: TOKEN, expiresAt: null };
+const link = (code = SECRET) => `${stub.url}/join#${code}`;
+
+let box: ReturnType<typeof sandbox>;
+let asked: string[];
+beforeEach(() => {
+  box = sandbox(['security', 'secret-tool']);
+  asked = [];
+  stub.seen.length = 0;
+  stub.replies.clear();
+  stub.usedInvites.clear();
+  stub.replies.set('POST /v1/join', { body: joined });
+});
+afterEach(() => box.remove());
+
+async function koala(argv: string[], more: Partial<Io> = {}) {
+  let stdout = '';
+  let stderr = '';
+  const exit = await run(argv, {
+    env: box.env,
+    cwd: box.repo,
+    stdout: (text) => {
+      stdout += text;
+    },
+    stderr: (text) => {
+      stderr += text;
+    },
+    ask: null,
+    ...more,
+  });
+  return { exit, stdout, stderr, all: `${stdout}${stderr}${asked.join('')}` };
+}
+
+const answering = (reply: string) => async (question: string) => {
+  asked.push(question);
+  return reply;
+};
+const connection = () => loadConnection(box.repo, { env: box.env, platform: process.platform });
+const noSecrets = (text: string) => {
+  assert.ok(!text.includes('Zebra'), 'the invite code was shown');
+  assert.ok(!text.includes(TOKEN), 'the token was shown');
+};
+
+describe('invite links', () => {
+  test('are https, or http to this computer', () => {
+    assert.deepEqual(parseInvite('https://room.example/join#abc'), {
+      serverUrl: 'https://room.example',
+      code: 'abc',
+    });
+    assert.equal(
+      parseInvite('https://h.example:8443/koala/join#a')?.serverUrl,
+      'https://h.example:8443/koala',
+    );
+    for (const host of ['localhost:1', '127.0.0.1', '[::1]:9']) {
+      assert.ok(parseInvite(`http://${host}/join#a`), host);
+    }
+  });
+
+  test('are refused when anything is off', () => {
+    for (const bad of [
+      'http://room.example/join#a',
+      'http://127.0.0.1.example/join#a',
+      'http://localhost.example/join#a',
+      'https://u:p@room.example/join#a',
+      'https://room.example/join',
+      'https://room.example/join#',
+      'https://room.example/other#a',
+      'https://room.example/join?x=1#a',
+      'https://room.example?x=1/join#a',
+      'https://@room.example/join#a',
+      'https://room.example/join#a b',
+      'https://room.example/join#a%20',
+      ` https://room.example/join#a`,
+      `https://room.example/join#${'a'.repeat(257)}`,
+      'ftp://room.example/join#a',
+      'room.example/join#a',
+    ]) {
+      assert.equal(parseInvite(bad), undefined, bad);
+    }
+  });
+});
+
+describe('koala join', () => {
+  test('shows the changes, asks, then stores the token', async () => {
+    const result = await koala(['join', link()], { ask: answering('y') });
+    assert.equal(result.exit, 0, result.stderr);
+    assert.match(asked[0] ?? '', /koala join will:[\s\S]*account [0-9a-f]{64}[\s\S]*rooms/);
+    assert.equal(stub.seen.length, 1);
+    assert.deepEqual(stub.seen[0]?.body, { inviteCode: SECRET });
+    const headers = stub.seen[0]?.headers ?? {};
+    assert.equal(headers['koala-client'], 'cli');
+    assert.ok(headers['koala-correlation']);
+    assert.equal(headers['authorization'], undefined);
+    const saved = connection();
+    assert.ok(saved.ok && saved.value.token === TOKEN && saved.value.tokenStore !== 'file');
+    assert.match(result.stdout, /Harbour app.*sam \(contributor\)/);
+    noSecrets(result.all);
+    for (const file of box.written()) noSecrets(file.text);
+  });
+
+  test('sends and stores nothing without consent', async () => {
+    const declined = await koala(['join', link()], { ask: answering('') });
+    assert.equal(declined.exit, 0);
+    const silent = await koala(['join', link()]);
+    assert.equal(silent.exit, 2);
+    assert.match(silent.stderr, /--yes/);
+    assert.equal(stub.seen.length, 0);
+    assert.deepEqual(connection(), { ok: false, code: 'notConnected' });
+  });
+
+  test('says which clients it found, and that nothing was installed', async () => {
+    writeFileSync(join(box.bin, 'claude'), '#!/bin/sh\nexit 1\n');
+    chmodSync(join(box.bin, 'claude'), 0o755);
+    const result = await koala(['join', link(), '--yes', '--json']);
+    const { steps } = JSON.parse(result.stdout) as { steps: { step: string; result: string }[] };
+    assert.deepEqual(
+      steps.map((s) => [s.step, s.result]),
+      [
+        ['claude adapter', 'not_run'],
+        ['codex adapter', 'not_applicable'],
+        ['koala doctor', 'not_run'],
+      ],
+    );
+    noSecrets(result.all);
+  });
+
+  test('is refused inside an agent session, before anything is sent', async () => {
+    for (const marker of [
+      { CLAUDECODE: '1' },
+      { CLAUDE_CODE_SESSION_ID: 's_1' },
+      { CODEX_THREAD_ID: 't' },
+      { CODEX_SESSION_ID: '' },
+    ]) {
+      for (const argv of [
+        ['join', link(), '--yes'],
+        ['uninstall', '--yes'],
+      ]) {
+        const result = await koala(argv, { env: { ...box.env, ...marker } });
+        assert.equal(result.exit, 1, JSON.stringify(marker));
+        assert.match(result.stderr, /Only a person/);
+      }
+    }
+    assert.equal(stub.seen.length, 0);
+  });
+
+  test('a Codex shell is never taken for a person or a Claude session', () => {
+    for (const env of [
+      { CODEX_THREAD_ID: 't' },
+      { CODEX_SESSION_ID: 't', CLAUDE_CODE_SESSION_ID: 's_1' },
+    ]) {
+      assert.deepEqual(detectSession(env), { ok: false, code: 'sessionUnusable' });
+    }
+  });
+
+  test('never repeats a link, however the command was mistyped', async () => {
+    for (const argv of [
+      ['join', link(), 'extra'],
+      ['join', 'extra', link()],
+      ['join', 'extra', SECRET],
+      [link()],
+      ['help', link()],
+      ['uninstall', link()],
+      ['join', `http://room.example/join#${SECRET}`],
+      ['join', link(), `--${link()}`],
+    ]) {
+      for (const json of [[], ['--json']]) {
+        const result = await koala([...argv, ...json]);
+        assert.equal(result.exit, 2, argv.join(' '));
+        noSecrets(result.all);
+      }
+    }
+    assert.equal(stub.seen.length, 0);
+  });
+
+  test('reports a used invite, without repeating it even if the server does', async () => {
+    await koala(['join', link(), '--yes']);
+    stub.replies.delete('POST /v1/join');
+    await koala(['join', link('once'), '--yes']);
+    const used = await koala(['join', link('once'), '--yes']);
+    assert.equal(used.exit, 4);
+    assert.match(used.stderr, /already used/);
+    const error = { code: 'later', params: { a: SECRET }, message: SECRET, next: SECRET };
+    stub.replies.set('POST /v1/join', { status: 401, body: { error } });
+    const echoed = await koala(['join', link(), '--yes', '--json']);
+    assert.equal(echoed.exit, 1);
+    noSecrets(echoed.all);
+  });
+
+  test('stores nothing when the answer is not the contract’s', async () => {
+    for (const body of [
+      { ...joined, token: 'nope' },
+      { ...joined, room: 'r_1' },
+      { ...joined, room: null },
+      { ...joined, member: { id: 'm', name: 'a\u001bb' } },
+      { ...joined, expiresAt: 5 },
+    ]) {
+      stub.replies.set('POST /v1/join', { body });
+      stub.usedInvites.clear();
+      const result = await koala(['join', link(), '--yes']);
+      assert.equal(result.exit, 1, JSON.stringify(body));
+      assert.match(result.stderr, /server's answer/);
+      assert.deepEqual(connection(), { ok: false, code: 'notConnected' });
+    }
+  });
+
+  test('keeps the invite unused when the config folder is read-only', async () => {
+    const config = join(box.root, 'config');
+    mkdirSync(config, { mode: 0o500 });
+    const result = await koala(['join', link(), '--yes']);
+    chmodSync(config, 0o700);
+    assert.equal(result.exit, 4);
+    assert.equal(stub.seen.length, 0);
+  });
+
+  test('keeps the invite unused when the token could not be saved', async () => {
+    const config = join(box.root, 'config', 'koalacode');
+    mkdirSync(config, { recursive: true });
+    writeFileSync(join(config, 'rooms'), 'in the way');
+    const result = await koala(['join', link(), '--yes']);
+    assert.equal(result.exit, 4);
+    const outside = await koala(['join', link(), '--yes'], { cwd: box.home });
+    assert.equal(outside.exit, 4);
+    assert.equal(stub.seen.length, 0);
+  });
+});
+
+describe('koala uninstall', () => {
+  test('removes the token and the record, only after consent', async () => {
+    await koala(['join', link(), '--yes']);
+    await koala(['uninstall'], { ask: answering('n') });
+    assert.ok(connection().ok);
+    const result = await koala(['uninstall', '--yes']);
+    assert.equal(result.exit, 0, result.stderr);
+    assert.deepEqual(connection(), { ok: false, code: 'notConnected' });
+    assert.deepEqual(box.written(), []);
+    assert.match((await koala(['uninstall'])).stdout, /Nothing was changed/);
+  });
+});

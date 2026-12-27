@@ -40,7 +40,7 @@ missing field.
 - **Whole numbers.** A fence, a number of minutes and a number of days start at 1. A cap or a duration
   may be 0. A cap of 0 allows none.
 - A list of roles names each role once. `field` is the repeated entry.
-- **Paths** have no empty, `.` or `..` part, no `\`, and no drive letter. In a glob, `**` is a whole
+- **Paths** have at most 64 parts, no empty, `.` or `..` part, no `\`, and no drive letter. In a glob, `**` is a whole
   part, as in `src/**`. Only `*` and `**` are special, so `app/[id]/page.tsx` is a plain path.
 - `commit` is 7 to 64 lowercase hex digits, and hashes are lowercase too. `worktree` is a folder name,
   never a path, `.` or `..`.
@@ -2276,6 +2276,7 @@ characters.
 | Decision or task text, and each part of a handoff | 4,000                                |
 | Nudge                                             | 500                                  |
 | One path or glob                                  | 1,024                                |
+| Parts of one path or glob: folders and file name  | 64                                   |
 | Paths in one tool call                            | 200                                  |
 | Globs in one lease or task                        | 50                                   |
 | Globs of one claim together                       | 4,096                                |
