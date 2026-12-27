@@ -9,6 +9,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
+import { doctorCommand } from './doctor.ts';
 import { type CliError, EXIT, EXIT_MEANINGS, localError, roomError, usageError } from './errors.ts';
 import { joinCommand, uninstallCommand } from './join.ts';
 import { type Ask, createPrompt, type Prompt } from './prompt.ts';
@@ -40,7 +41,7 @@ export interface Context {
 
 export type Outcome =
   /** `value` is what `--json` prints. `text` is for a person. */
-  { ok: true; value: unknown; text: string } | { ok: false; error: CliError };
+  { ok: true; value: unknown; text: string; exit?: number } | { ok: false; error: CliError };
 
 export interface Command {
   name: string;
@@ -125,7 +126,7 @@ function helpCommand(commands: () => readonly Command[]): Command {
   };
 }
 
-export const COMMANDS: readonly Command[] = [joinCommand, uninstallCommand];
+export const COMMANDS: readonly Command[] = [joinCommand, uninstallCommand, doctorCommand];
 
 async function dispatch(argv: string[], io: Io, commands: Command[]): Promise<Outcome> {
   const at = argv.findIndex((word) => !word.startsWith('-'));
@@ -219,7 +220,7 @@ export async function run(
 
   if (outcome.ok) {
     io.stdout(redact(`${json ? JSON.stringify(outcome.value) : outcome.text}\n`));
-    return EXIT.ok;
+    return outcome.exit ?? EXIT.ok;
   }
   const { code, params, message, next, exit } = outcome.error;
   if (json) io.stdout(redact(`${JSON.stringify({ code, params, message, next })}\n`));
