@@ -23,7 +23,7 @@ export interface BriefSection {
   /** The rendered section, already cleaned and wrapped as data. */
   text: string;
   shown: number;
-  /** Left out to stay under the budget. */
+  /** Left out to stay under the budget, or older than the last few that a section shows. */
   omitted: number;
   /** How to see what was left out. `null` when nothing was. */
   fetch: string | null;
@@ -32,7 +32,10 @@ export interface BriefSection {
 export interface Brief {
   /** `full` at session start, `delta` for only what changed since a cursor. */
   kind: 'full' | 'delta';
-  /** The sections joined, ready to add to an agent's context. Empty when a delta has no changes. */
+  /**
+   * The sections that have text, joined and marked as members' notes, ready to add to an agent's
+   * context. Empty when a delta has no changes.
+   */
   text: string;
   /** Characters divided by 4, rounded up. */
   estimatedTokens: number;
