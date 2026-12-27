@@ -30,6 +30,7 @@ import { at, databaseRefuses, dump, insert, row } from './helpers.ts';
 import {
   atOnce,
   events,
+  invalid,
   invited,
   noItem,
   ok,
@@ -338,13 +339,11 @@ test('a secret in any text is gone from the answer, the file and later reads', a
     secrets.push(token);
     return `with-${token}`;
   };
-  // Assembled, because it looks like a secret. A glob stays as it is.
-  const globs = [`src/${'token'}=abcdef1234567890/**`];
   const { goal } = await did(room, ana, 'PUT /v1/goal', { body: { text: text() } });
   const decision = await did(room, ana, 'POST /v1/decisions', {
     body: { title: text(), text: text() },
   });
-  const made = await newTask(room, ana, { title: text(), text: text(), globs });
+  const made = await newTask(room, ana, { title: text(), text: text() });
   const body = { title: text(), text: text(), branch: text() };
   const task = ok(await patch(room, ana, made.id, body));
   const notes = { done: text(), remaining: text(), openQuestions: text() };
@@ -362,7 +361,12 @@ test('a secret in any text is gone from the answer, the file and later reads', a
     shown.map(() => marked),
   );
   assert.equal(secrets.length, shown.length);
-  assert.deepEqual([made.globs, task.globs], [globs, globs]);
+  // A glob is refused instead (D-113, 10), and the search below covers this one too.
+  const globs = [`src/${secret('kc', 'Z')}/**`];
+  secrets.push(secret('kc', 'Z'));
+  const refusal = invalid('globs[0]', 'bad-format');
+  refused(await act(room, ana, 'POST /v1/tasks', { body: { title: 'x', globs } }), refusal);
+  refused(await patch(room, ana, made.id, { globs }), refusal);
   assert.deepEqual(await did(room, ben, 'GET /v1/goal'), { goal });
   assert.deepEqual((await did(room, ben, 'GET /v1/decisions')).items, [decision]);
   assert.deepEqual((await did(room, ben, 'GET /v1/tasks')).items, [task]);
