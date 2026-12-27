@@ -145,7 +145,9 @@ export function partsAbove(path: Parts, glob: Parts): boolean {
 
 /** KC-112. The paths that a protected glob matches, or that are a folder above one (D-112, 9). */
 export function protectedPaths(paths: readonly RepoPath[], globs: readonly RepoGlob[]): RepoPath[] {
-  return paths.filter((path) =>
-    globs.some((glob) => globMatches(glob, path) || isAbove(path, glob)),
-  );
+  const read = globs.map(readGlob);
+  return paths.filter((path) => {
+    const parts = readPath(path);
+    return read.some((glob) => partsMeet(glob, parts) || partsAbove(parts, glob));
+  });
 }
