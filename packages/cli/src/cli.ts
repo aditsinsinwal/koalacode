@@ -1,0 +1,208 @@
+/**
+ * KC-211. The `koala` command framework: commands, flags, output and exit codes.
+ *
+ * Purity: I/O through the `Io` it is given.
+ * Reads: the arguments, the environment it is given, and this package's manifest.
+ *
+ * Everything written goes through `redact`, so a room token is never shown, whatever text reached
+ * it.
+ */
+import { readFileSync } from 'node:fs';
+import { parseArgs } from 'node:util';
+import { type CliError, EXIT, EXIT_MEANINGS, localError, usageError } from './errors.ts';
+import { type Ask, createPrompt, type Prompt } from './prompt.ts';
+import { detectSession, type Session } from './session.ts';
+
+export interface Io {
+  env: NodeJS.ProcessEnv;
+  cwd: string;
+  stdout: (text: string) => void;
+  stderr: (text: string) => void;
+  /** `null` when there is no terminal to ask at. */
+  ask: Ask | null;
+}
+
+export interface Flag {
+  type: 'string' | 'boolean';
+  description: string;
+}
+
+export interface Context {
+  env: NodeJS.ProcessEnv;
+  cwd: string;
+  flags: Record<string, string | boolean>;
+  args: string[];
+  prompt: Prompt;
+  /** Set for commands that talk to the room. */
+  session: Session | null;
+}
+
+export type Outcome =
+  /** `value` is what `--json` prints. `text` is for a person. */
+  { ok: true; value: unknown; text: string } | { ok: false; error: CliError };
+
+export interface Command {
+  name: string;
+  summary: string;
+  flags?: Record<string, Flag>;
+  /** How many plain words may follow the command. The default is none. */
+  maxArgs?: number;
+  /** True when it sends requests, which then need to know who is acting. */
+  talksToRoom: boolean;
+  run: (context: Context) => Promise<Outcome>;
+}
+
+const GLOBAL_FLAGS: Record<string, Flag> = {
+  json: { type: 'boolean', description: 'Print JSON.' },
+  help: { type: 'boolean', description: 'Show help.' },
+};
+const VERSION_FLAG: Record<string, Flag> = {
+  version: { type: 'boolean', description: 'Show the version.' },
+};
+
+export const redact = (text: string) => text.replace(/kc_[A-Za-z0-9_-]+/g, 'kc_[redacted]');
+
+/** Removes control, bidirectional and zero-width characters, which can rewrite a terminal. */
+const printable = (text: string) => text.replace(/[\p{C}\p{Zl}\p{Zp}]/gu, '');
+
+function version(): string {
+  const manifest = new URL('../package.json', import.meta.url);
+  return (JSON.parse(readFileSync(manifest, 'utf8')) as { version: string }).version;
+}
+
+const rows = (entries: [string, string][]) => {
+  const width = Math.max(...entries.map(([name]) => name.length));
+  return entries.map(([name, about]) => `  ${name.padEnd(width)}  ${about}`).join('\n');
+};
+
+const flagRows = (flags: Record<string, Flag>): [string, string][] =>
+  Object.entries(flags).map(([name, flag]) => [
+    flag.type === 'string' ? `--${name} <value>` : `--${name}`,
+    flag.description,
+  ]);
+
+function help(commands: readonly Command[], name: string | undefined): Outcome {
+  if (name !== undefined) {
+    const command = commands.find((c) => c.name === name);
+    if (!command) return { ok: false, error: unknownCommand(name) };
+    const flags = { ...command.flags, ...GLOBAL_FLAGS };
+    return {
+      ok: true,
+      value: { name, summary: command.summary, flags },
+      text: `koala ${name}: ${command.summary}\n\n${rows(flagRows(flags))}`,
+    };
+  }
+  const listed = commands.map(({ name, summary }) => ({ name, summary }));
+  const flags = { ...GLOBAL_FLAGS, ...VERSION_FLAG };
+  const text = [
+    'Usage: koala <command> [flags]',
+    `Commands:\n${rows(listed.map((c) => [c.name, c.summary]))}`,
+    `Flags:\n${rows(flagRows(flags))}`,
+    `Exit codes:\n${rows(Object.entries(EXIT_MEANINGS))}`,
+  ].join('\n\n');
+  return { ok: true, value: { commands: listed, flags, exitCodes: EXIT_MEANINGS }, text };
+}
+
+const unknownCommand = (name: string) =>
+  usageError(`There is no \`koala ${printable(name)}\` command.`);
+
+function helpCommand(commands: () => readonly Command[]): Command {
+  return {
+    name: 'help',
+    summary: 'Show the commands, or one command: koala help <command>.',
+    maxArgs: 1,
+    talksToRoom: false,
+    run: async ({ args }) => help(commands(), args[0]),
+  };
+}
+
+export const COMMANDS: readonly Command[] = [];
+
+async function dispatch(argv: string[], io: Io, commands: Command[]): Promise<Outcome> {
+  const at = argv.findIndex((word) => !word.startsWith('-'));
+  const name = argv[at];
+  const command = name === undefined ? undefined : commands.find((c) => c.name === name);
+  if (name !== undefined && !command) return { ok: false, error: unknownCommand(name) };
+
+  const flags = { ...GLOBAL_FLAGS, ...(command ? command.flags : VERSION_FLAG) };
+  const { tokens } = parseArgs({
+    args: argv.filter((_, index) => index !== at),
+    options: Object.fromEntries(Object.entries(flags).map(([n, f]) => [n, { type: f.type }])),
+    strict: false,
+    allowPositionals: true,
+    tokens: true,
+  });
+
+  const given: Record<string, string | boolean> = {};
+  const args: string[] = [];
+  const refuse = (message: string): Outcome => ({ ok: false, error: usageError(message) });
+  for (const token of tokens) {
+    if (token.kind === 'positional') args.push(token.value);
+    if (token.kind !== 'option') continue;
+    const flag = Object.hasOwn(flags, token.name) ? flags[token.name] : undefined;
+    const shown = `\`${printable(token.rawName)}\``;
+    if (!flag) return refuse(`There is no ${shown} flag here.`);
+    if (flag.type === 'boolean') {
+      if (token.value !== undefined) return refuse(`${shown} does not take a value.`);
+      given[token.name] = true;
+    } else {
+      // A following flag is not a value. Write `--name=-x` for a value that starts with a dash.
+      if (token.value === undefined || (!token.inlineValue && token.value.startsWith('-'))) {
+        return refuse(`${shown} needs a value.`);
+      }
+      given[token.name] = token.value;
+    }
+  }
+  if (args.length > (command?.maxArgs ?? 0)) {
+    return refuse(`\`${printable(args[command?.maxArgs ?? 0] ?? '')}\` was not expected there.`);
+  }
+
+  if (given['help']) return help(commands, command?.name);
+  if (!command) {
+    if (!given['version']) return help(commands, undefined);
+    const current = version();
+    return { ok: true, value: { version: current }, text: current };
+  }
+
+  let session: Session | null = null;
+  if (command.talksToRoom) {
+    const detected = detectSession(io.env);
+    if (!detected.ok) return { ok: false, error: localError(detected.code) };
+    session = detected.value;
+  }
+  return command.run({
+    env: io.env,
+    cwd: io.cwd,
+    flags: given,
+    args,
+    session,
+    prompt: createPrompt(given, given['json'] ? null : io.ask),
+  });
+}
+
+/** Runs one command line and returns the exit code. */
+export async function run(
+  argv: string[],
+  io: Io,
+  extra: readonly Command[] = COMMANDS,
+): Promise<number> {
+  const commands: Command[] = [helpCommand(() => commands), ...extra];
+  const end = argv.indexOf('--');
+  const json = argv.slice(0, end === -1 ? argv.length : end).includes('--json');
+  let outcome: Outcome;
+  try {
+    outcome = await dispatch(argv, io, commands);
+  } catch {
+    // The thrown text is not shown: it could hold anything, a token included.
+    outcome = { ok: false, error: localError('internal') };
+  }
+
+  if (outcome.ok) {
+    io.stdout(redact(`${json ? JSON.stringify(outcome.value) : outcome.text}\n`));
+    return EXIT.ok;
+  }
+  const { code, params, message, next, exit } = outcome.error;
+  if (json) io.stdout(redact(`${JSON.stringify({ code, params, message, next })}\n`));
+  else io.stderr(redact(`${printable(message)}\n${printable(next)}\n`));
+  return exit;
+}

@@ -1,5 +1,5 @@
 /**
- * KC-001. Repository policy scanners: no credentials, no model calls, workflow rules.
+ * KC-001, KC-004, KC-109. Repository policy scanners: no credentials, no model calls, workflow rules.
  *
  * Purity: pure. Each scanner takes file contents and returns findings.
  * Reads: only its arguments.
@@ -7,6 +7,8 @@
  * Patterns are assembled from parts so this file does not match itself. That way no file in the
  * repository needs an exemption.
  */
+export { scanWorkflows } from './workflows.ts';
+
 export interface SourceFile {
   path: string;
   text: string;
@@ -29,14 +31,23 @@ const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\/]/g, '\\$
 /** Prose may name hosts, auth files and commands. Everything else may not. */
 const isProse = (path: string) => /\.(md|txt)$/.test(path) || path === 'LICENSE';
 
+/** Patterns see the whole file, so a match may span lines. One finding per message and line. */
 function scan(files: readonly SourceFile[], rules: readonly Rule[]): Finding[] {
   const findings: Finding[] = [];
   for (const { path, text } of files) {
-    text.split('\n').forEach((content, index) => {
-      for (const { pattern, message } of rules) {
-        if (pattern.test(content)) findings.push({ path, line: index + 1, message });
+    const seen = new Set<string>();
+    const found: Finding[] = [];
+    for (const { pattern, message } of rules) {
+      let line = 1;
+      let counted = 0;
+      for (const { index } of text.matchAll(new RegExp(pattern, `${pattern.flags}g`))) {
+        for (; counted < index; counted++) if (text[counted] === '\n') line++;
+        const key = `${line} ${message}`;
+        if (!seen.has(key)) found.push({ path, line, message });
+        seen.add(key);
       }
-    });
+    }
+    findings.push(...found.sort((a, b) => a.line - b.line));
   }
   return findings;
 }
@@ -126,11 +137,49 @@ const MODEL_PACKAGES = [
   join('@lang', 'chain/'),
   join('lang', 'chain'),
   join('olla', 'ma'),
+  join('@azure/', 'openai'),
+  join('@aws-sdk/', 'client-bedrock-runtime'),
+  join('@google-cloud/', 'vertexai'),
+  join('cohere', '-ai'),
 ];
 
 const packageAlternatives = MODEL_PACKAGES.map((name) =>
   name.endsWith('/') ? `${escapeRegExp(name)}[^'"]+` : `${escapeRegExp(name)}(?:/[^'"]*)?`,
 ).join('|');
+
+/*
+ * Unattended runs, as a shell command and as a quoted program name with quoted arguments. Not
+ * found: arguments kept in a variable away from the program name, and commands in Markdown files.
+ * Lengths are bounded so a long line cannot make the scan slow.
+ */
+/** Space between shell words, which a backslash may carry onto the next line. */
+const GAP = '(?:[^\\S\\n]|\\\\\\r?\\n)';
+const COMMAND_TEXT = '(?:\\\\\\r?\\n|[^\\n]){0,1000}?';
+const SHELL_VALUE = `(?:"[^"\\n]*"|'[^'\\n]*'|[^\\s'"-]\\S*)`;
+const SHELL_FLAG = `-[\\w-]+(?:=\\S*)?${GAP}+(?:${SHELL_VALUE}${GAP}+)?`;
+
+/** A quoted program, by name or path. */
+const quotedProgram = (program: string) =>
+  `(['"\`])(?:[^'"\`\\n]*[\\\\/])?${program}(?:\\.(?:cmd|exe|ps1))?\\1`;
+
+/** A quoted program, then in the same statement a quoted argument. `args` closes it with `\\2`. */
+const quotedRun = (program: string, args: string) =>
+  new RegExp(`${quotedProgram(program)}[^;]{0,300}?(['"\`])(?:${args})`);
+
+/*
+ * A quoted `e` counts anywhere in the statement after `codex`. In a list of clients, `codex` follows
+ * `claude`: there it counts only next to it, or after quoted options that may each have a value.
+ */
+const IN_CLIENT_LIST = `(?:'claude(?:-code)?'|"claude(?:-code)?")\\s{0,20},\\s{0,20}`;
+const SHORT_EXEC = new RegExp(`(?<!${IN_CLIENT_LIST})${quotedRun('codex', 'e\\2').source}`);
+const BETWEEN = '[\\s,[\\]()]{0,300}';
+const quotedText = (first: string) =>
+  `(?:${["'", '"', '`'].map((q) => `${q}${first}(?:\\\\.|[^\\\\\\n${q}]){0,300}${q}`).join('|')})`;
+const QUOTED_OPTION = `${quotedText('-')}${BETWEEN}(?:(?:${quotedText('(?!-)')}|[\\w.]{1,100})${BETWEEN})?`;
+const ARGS_KEY = `(?:['"]?args['"]?\\s{0,300}:\\s{0,300}\\[${BETWEEN})?`;
+const QUOTED_SHORT_EXEC = new RegExp(
+  `${quotedProgram('codex')}${BETWEEN}${ARGS_KEY}(?:${QUOTED_OPTION}){0,20}(['"\`])e\\2`,
+);
 
 const MODEL_RULES: Rule[] = [
   {
@@ -151,10 +200,21 @@ const MODEL_RULES: Rule[] = [
     message: 'depends on a model SDK',
   },
   {
-    pattern: new RegExp(join('\\bclaude', '\\s+(?:[^\\n]*\\s)?(?:-p|--print)\\b')),
+    pattern: new RegExp(`\\bclaude${GAP}+(?:${COMMAND_TEXT}${GAP})?(?:-c?p|--print)\\b`),
     message: 'runs Claude Code unattended',
   },
-  { pattern: new RegExp(join('\\bcodex', '\\s+(?:exec|e)\\b')), message: 'runs Codex unattended' },
+  {
+    pattern: quotedRun('claude', '(?:-c?p|--print)\\2|--print='),
+    message: 'runs Claude Code unattended',
+  },
+  {
+    // The short form `e` is not the start of "e.g.".
+    pattern: new RegExp(`\\bcodex${GAP}+(?:${SHELL_FLAG})*(?:exec\\b|e(?![\\w.-]))`),
+    message: 'runs Codex unattended',
+  },
+  { pattern: quotedRun('codex', 'exec\\2'), message: 'runs Codex unattended' },
+  { pattern: SHORT_EXEC, message: 'runs Codex unattended' },
+  { pattern: QUOTED_SHORT_EXEC, message: 'runs Codex unattended' },
 ];
 
 /** BRIEF §2 rules 1, 3 and 5: no model SDK, no model or auth host, no unattended client runs. */
@@ -163,52 +223,4 @@ export function scanModelCalls(files: readonly SourceFile[]): Finding[] {
     files.filter((f) => !isProse(f.path)),
     MODEL_RULES,
   );
-}
-
-/** BRIEF §12: rules every GitHub Actions workflow follows. */
-export function scanWorkflows(files: readonly SourceFile[]): Finding[] {
-  const findings: Finding[] = [];
-  for (const { path, text } of files) {
-    if (!/^\.github\/workflows\/[^/]+\.ya?ml$/.test(path)) continue;
-    const lines = text.split('\n');
-    const report = (line: number, message: string) => findings.push({ path, line, message });
-
-    const firstCode = lines.findIndex((l) => l.trim() !== '' && !l.startsWith('#'));
-    const header = lines.slice(0, firstCode === -1 ? lines.length : firstCode).join('\n');
-    if (!/KC-\d{3}/.test(header)) report(1, 'header comment does not name its task');
-    if (!/network/i.test(header)) report(1, 'header comment does not list network use');
-
-    if (!/^permissions:\n {2}contents: read\n(?! )/m.test(text)) {
-      report(1, 'needs a top-level `permissions:` with only `contents: read`');
-    }
-    if (!/^concurrency:\n(?: {2}.*\n)* {2}cancel-in-progress: true$/m.test(text)) {
-      report(1, 'needs top-level `concurrency` with `cancel-in-progress: true`');
-    }
-
-    const jobsAt = lines.findIndex((l) => /^jobs:/.test(l));
-    let job: { name: string; line: number; timeout: boolean } | undefined;
-    const closeJob = () => {
-      if (job && !job.timeout) report(job.line, `job \`${job.name}\` has no \`timeout-minutes\``);
-    };
-    lines.forEach((content, index) => {
-      const code = content.replace(/(^|\s)#.*$/, '');
-      const line = index + 1;
-      const uses = /^\s*(?:-\s+)?uses:\s*(\S+)/.exec(code)?.[1];
-      if (uses && !uses.startsWith('./') && !/@[0-9a-f]{40}$/.test(uses)) {
-        report(line, `\`${uses}\` is not pinned to a commit SHA`);
-      }
-      if (/\bsecrets\b/.test(code)) report(line, 'uses a secret');
-      if (/^\s+permissions:/.test(code)) report(line, 'a job changes `permissions`');
-      if (jobsAt === -1 || index <= jobsAt) return;
-      const name = /^ {2}([\w-]+):\s*$/.exec(code)?.[1];
-      if (name) {
-        closeJob();
-        job = { name, line, timeout: false };
-      } else if (job && /^ {4}timeout-minutes:\s*\d+/.test(code)) {
-        job.timeout = true;
-      }
-    });
-    closeJob();
-  }
-  return findings;
 }
