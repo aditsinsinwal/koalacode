@@ -10,6 +10,7 @@
 import { readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import { type CliError, EXIT, EXIT_MEANINGS, localError, roomError, usageError } from './errors.ts';
+import { everyday } from './everyday.ts';
 import { joinCommand, uninstallCommand } from './join.ts';
 import { type Ask, createPrompt, type Prompt } from './prompt.ts';
 import { detectSession, type Session } from './session.ts';
@@ -34,6 +35,7 @@ export interface Context {
   flags: Record<string, string | boolean>;
   args: string[];
   prompt: Prompt;
+  interactive?: boolean;
   /** Set for commands that talk to the room. */
   session: Session | null;
 }
@@ -125,7 +127,7 @@ function helpCommand(commands: () => readonly Command[]): Command {
   };
 }
 
-export const COMMANDS: readonly Command[] = [joinCommand, uninstallCommand];
+export const COMMANDS: readonly Command[] = [joinCommand, uninstallCommand, ...everyday];
 
 async function dispatch(argv: string[], io: Io, commands: Command[]): Promise<Outcome> {
   const at = argv.findIndex((word) => !word.startsWith('-'));
@@ -150,7 +152,10 @@ async function dispatch(argv: string[], io: Io, commands: Command[]): Promise<Ou
     if (token.kind !== 'option') continue;
     const flag = Object.hasOwn(flags, token.name) ? flags[token.name] : undefined;
     const shown = `\`${printable(token.rawName)}\``;
-    if (!flag) return refuse(`There is no ${shown} flag here.`);
+    if (!flag)
+      return refuse(
+        command?.secretArgs ? 'Unknown flag for this command.' : `There is no ${shown} flag here.`,
+      );
     if (flag.type === 'boolean') {
       if (token.value !== undefined) return refuse(`${shown} does not take a value.`);
       given[token.name] = true;
@@ -196,6 +201,7 @@ async function dispatch(argv: string[], io: Io, commands: Command[]): Promise<Ou
     flags: given,
     args,
     session,
+    interactive: !given['json'] && io.ask !== null,
     prompt: createPrompt(given, given['json'] ? null : io.ask),
   });
 }
