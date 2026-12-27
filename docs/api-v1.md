@@ -916,7 +916,8 @@ With `since`, a `cursor` from an earlier brief, it is only what changed, and `te
 nothing did. `budget` can lower the room's token budget, not raise it.
 
 - Over the budget, the activity digest is dropped first, then the oldest items. The goal, your role and
-  your own leases always stay.
+  your own leases always stay. In a delta, so do the results of your own approval requests.
+- In a delta, an item is as old as its last change, and a decision names the one it replaces.
 - A delta has no nudges. Get them from `GET /v1/nudges?unread=true`, then mark them read. The full brief
   shows unread nudges and does not mark them read.
 - A delta leaves out what the session in `Koala-Session` did itself.

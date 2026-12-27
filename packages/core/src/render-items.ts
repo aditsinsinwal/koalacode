@@ -97,7 +97,7 @@ export function nudgeText(nudge: Nudge, names: Names): string {
 export function taskText(task: Task, names: Names): string {
   const assignee = task.assigneeId === null ? 'nobody' : nameOf(task.assigneeId, names);
   return itemText(
-    `${word(task.id)}, ${word(task.state)}, assigned to ${assignee}, by ${author(task, names)} at ${word(task.updatedAt)}`,
+    `${word(task.id)}, ${word(task.state)}, assigned to ${assignee}, by ${author(task, names)}, updated at ${word(task.updatedAt)}`,
     cleanLine(task.title, 120),
     cleanText(task.text, 200),
   );
@@ -119,9 +119,15 @@ export function handoffText(handoff: Handoff, names: Names): string {
   );
 }
 
-export function decisionText(decision: Decision, names: Names): string {
+/** `sayReplaced` names the decision that this one replaces, if any. */
+export function decisionText(decision: Decision, names: Names, sayReplaced: boolean): string {
+  const { id, supersedes } = decision;
+  const replaces =
+    sayReplaced && supersedes !== null && supersedes !== id
+      ? `, replaces ${word(supersedes)},`
+      : '';
   return itemText(
-    `${word(decision.id)} ${byAt(decision, names)}`,
+    `${word(id)}${replaces} ${byAt(decision, names)}`,
     cleanLine(decision.title, 120),
     cleanText(decision.text, 400),
   );
