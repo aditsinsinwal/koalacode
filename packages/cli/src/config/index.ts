@@ -134,6 +134,35 @@ export function loadConnection(
   }
 }
 
+export interface Store {
+  /** `null` when this computer has no keychain tool, so the token goes in `tokenFile`. */
+  keychain: 'keychain' | 'secret-service' | null;
+  /** The keychain account for this repository. */
+  account: string;
+  recordFile: string;
+  tokenFile: string;
+}
+
+/**
+ * Where a connection for this folder would be saved. It fails if the config directory cannot be
+ * written, so that nobody uses up a single-use code first.
+ */
+export function prepareConnection(cwd: string, system: System = thisSystem()): ConfigResult<Store> {
+  try {
+    const place = locate(cwd, system);
+    if (!place.ok) return place;
+    const { dirs, account, record, tokenFile } = place.value;
+    for (const file of [record, tokenFile]) {
+      writePrivateFile(dirs, `${file}.probe`, '');
+      removeFile(`${file}.probe`);
+    }
+    const keychain = findKeychain(system)?.store ?? null;
+    return { ok: true, value: { keychain, account, recordFile: record, tokenFile } };
+  } catch {
+    return fail('configDirUnusable');
+  }
+}
+
 /** The result says where the token went, so the person can be told when it is a file. */
 export function saveConnection(
   cwd: string,

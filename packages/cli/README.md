@@ -2,9 +2,18 @@
 
 The `koala` command, also installed as `koalacode`.
 
-So far this package holds the foundation (KC-211): `koala help`, `koala --version`, where the room
-connection is kept, and the framework later commands use. There are no room commands yet. The full
-list of names is in [D-203](../../docs/decisions/D-203-cli-names.md).
+So far it has `koala help`, `koala --version`, `koala join` and `koala uninstall`. The full list of
+names is in [D-203](../../docs/decisions/D-203-cli-names.md).
+
+## Joining a room
+
+`koala join <invite-link>`, run inside your repository, shows what it will store, asks, and trades
+the link for your room token. `--yes` answers the question. The link must be
+`https://.../join#<code>`, or `http://` to this computer only. It works once.
+
+It does not yet install anything in Claude Code or Codex, or run `koala doctor`, and says so in its
+result. `koala uninstall` removes the token and room details for the repository. The empty config
+folders stay.
 
 ## Output
 
@@ -42,8 +51,10 @@ list of names is in [D-203](../../docs/decisions/D-203-cli-names.md).
 ## Agent sessions
 
 Inside Claude Code (`CLAUDE_CODE_SESSION_ID`) requests must carry `Koala-Session`. If the id is
-missing or unusable there, commands that talk to the room refuse. Codex sessions are not detected
-yet.
+missing or unusable there, commands that talk to the room refuse. In a Codex shell
+(`CODEX_THREAD_ID` or `CODEX_SESSION_ID`, an unverified lead) they always refuse. `join` and
+`uninstall` refuse in any agent session. This guards against mistakes and is not a security
+boundary.
 
 **Owned by the Clients lane.** The other lane does not edit files here. To ask for a change, open an
 issue labelled `lane:clients`.
