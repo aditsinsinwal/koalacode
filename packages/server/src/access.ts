@@ -22,7 +22,8 @@ const newSecret = (prefix: 'kc' | 'inv' | 'setup'): string => `${prefix}_${rando
 const digest = (secret: string): Buffer => createHash('sha256').update(secret).digest();
 const hashOf = (secret: string): string => digest(secret).toString('hex');
 
-export const newId = (prefix: 'r' | 'm' | 'e' | 'l' | 'a'): Id => `${prefix}_${random(16)}`;
+export const newId = (prefix: 'r' | 'm' | 'e' | 'l' | 'a' | 'd' | 't' | 'h' | 'n'): Id =>
+  `${prefix}_${random(16)}`;
 /** The key of every `SaltedHash` in a room. */
 export const newSalt = (): string => random(32);
 

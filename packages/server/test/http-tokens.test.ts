@@ -21,7 +21,7 @@ import {
 } from './http-helpers.ts';
 
 const withHeader = (room: Parameters<typeof probe>[0], Authorization: string | undefined) =>
-  call(room, 'GET /v1/goal', { headers: { Authorization } });
+  call(room, 'GET /v1/brief', { headers: { Authorization } });
 
 /** Everything about an answer except the time it was sent. */
 function whole({ status, headers, text }: Answer): string {

@@ -308,6 +308,7 @@ export async function raw(
  */
 export function atOnce(
   requests: {
+    method?: string;
     room: Pick<Running, 'port' | 'answers'>;
     path: string;
     token?: string;
@@ -507,7 +508,7 @@ export const revoke = (room: Room, id: Id, token = room.owner.token) =>
 
 /** Passes every check for a member's token, and changes nothing. */
 export const probe = (room: Running, token: string, headers: HeaderValues = {}) =>
-  call(room, 'GET /v1/goal', { token, headers });
+  call(room, 'GET /v1/brief', { token, headers });
 
 /** The token works, as far as an endpoint of a later task can show it. */
 export const works = async (room: Running, token: string) =>

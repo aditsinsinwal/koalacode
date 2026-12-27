@@ -17,6 +17,7 @@ const SHIPPED: Record<number, string> = {
   2: 'b80cb4054fa80429095ccb6ee715e97744121e33c4a1d2e23c301f92f0ee04b0',
   3: '490dc09f21759eb77eb35630e9e6e63a616367f241e4f64ff59baec8c35406ba',
   4: '2bb66a018065af65965fc7eedeb68a77adb362f5f12fc56828941db4ecc6f35b',
+  5: 'cebb2882192b5a2066b25c360f9242b145e01c1d9de540fd122af12d717b606a',
 };
 
 test('migrations are numbered from 1 without gaps', () => {

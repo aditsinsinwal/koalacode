@@ -1,5 +1,6 @@
 /**
- * KC-110. KC-111. KC-112. KC-113. The tables of the store and the rules the database itself enforces (D-110 to D-113).
+ * KC-110. KC-111. KC-112. KC-113. KC-119. The tables of the store and the rules the database itself enforces
+ * (D-110 to D-113, D-115).
  *
  * Reads and writes: nothing. `store.ts` runs the SQL and registers `eventFits` as `event_fits`.
  *
@@ -262,10 +263,106 @@ when new.body ->> '$.kind' = 'tool.decided' begin
 end;
 `;
 
+/** Who wrote an item, and when. */
+const AUTHORSHIP = `
+  created_by text not null,
+  on_behalf_of text not null,
+  -- Null, and so refused, for anyone but a person.
+  member_id text not null references members (id) generated always as (
+    iif(on_behalf_of glob 'human:*', substr(on_behalf_of, 7), null)
+  ) virtual,
+  created_at text not null`;
+
+/** `seq` is the order they were added in. */
+const FIFTH = `
+create table goal (
+  only_row integer primary key check (only_row = 1),${AUTHORSHIP},
+  text text not null
+) strict;
+
+create table decisions (
+  seq integer primary key,
+  id text not null unique,${AUTHORSHIP},
+  title text not null,
+  text text not null,
+  supersedes text references decisions (id)
+) strict;
+
+create trigger decisions_update before update on decisions begin
+  select raise(abort, 'decisions never change');
+end;
+
+create table tasks (
+  seq integer primary key,
+  id text not null unique,${AUTHORSHIP},
+  title text not null,
+  text text not null,
+  state text not null check (state in ('open', 'in-progress', 'done', 'dropped')),
+  assignee_id text references members (id),
+  globs text not null check (json_valid(globs)),
+  branch text,
+  updated_at text not null
+) strict;
+
+create table handoffs (
+  seq integer primary key,
+  id text not null unique,${AUTHORSHIP},
+  to_member_id text not null references members (id),
+  to_client text check (to_client in ('claude-code', 'codex')),
+  channel text not null check (channel in ('shared', 'private')),
+  state text not null check (state in ('open', 'accepted')),
+  drafted_by text not null check (drafted_by in ('member', 'agent')),
+  done text not null,
+  remaining text not null,
+  open_questions text not null,
+  task_id text references tasks (id),
+  branch text,
+  commit_hash text,
+  worktree text,
+  -- What was handed over. A lease ends long before the handoff, so nothing refers to it.
+  lease_ids text not null check (json_valid(lease_ids)),
+  accepted_at text,
+  check ((state = 'accepted') = (accepted_at is not null))
+) strict;
+
+create trigger handoffs_update before update of
+  seq, id, created_by, on_behalf_of, created_at, to_member_id, to_client, channel, drafted_by, done,
+  remaining, open_questions, task_id, branch, commit_hash, worktree, lease_ids
+on handoffs begin
+  select raise(abort, 'a handoff keeps what it says');
+end;
+
+create trigger handoffs_accept before update of state, accepted_at on handoffs
+when old.state <> 'open' or new.state <> 'accepted' begin
+  select raise(abort, 'a handoff is accepted once');
+end;
+
+create table nudges (
+  seq integer primary key,
+  id text not null unique,${AUTHORSHIP},
+  to_member_id text not null references members (id),
+  channel text not null check (channel in ('shared', 'private')),
+  text text not null,
+  read_at text
+) strict;
+
+create trigger nudges_update before update of
+  seq, id, created_by, on_behalf_of, created_at, to_member_id, channel, text
+on nudges begin
+  select raise(abort, 'a nudge keeps what it says');
+end;
+
+create trigger nudges_read before update of read_at on nudges
+when old.read_at is not null or new.read_at is null begin
+  select raise(abort, 'a nudge is read once');
+end;
+`;
+
 /** Each runs in a transaction of its own, which also sets `user_version` to its number. */
 export const MIGRATIONS: readonly { number: number; sql: string }[] = [
   { number: 1, sql: FIRST },
   { number: 2, sql: SECOND },
   { number: 3, sql: THIRD },
   { number: 4, sql: FOURTH },
+  { number: 5, sql: FIFTH },
 ];

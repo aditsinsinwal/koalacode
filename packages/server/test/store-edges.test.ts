@@ -10,10 +10,14 @@ import {
   AGENT_CLIENTS,
   CHANNELS,
   EVENT_CLIENTS,
+  HANDOFF_STATES,
+  type Handoff,
   LEASE_STATES,
   type Lease,
   MEMBER_STATES,
   ROLES,
+  TASK_STATES,
+  type Task,
 } from '@koalacode/core';
 
 import { openStore } from '../src/store/store.ts';
@@ -329,6 +333,33 @@ test('the database knows every role, state, client and channel that core knows',
   const lastFence = leases.length;
   store.write((tx) => tx.applyLeases({ changed: leases, ended: [], lastFence }));
   assert.deepEqual(byFence(contents(store).leases), leases);
+});
+
+test('the database knows every task and handoff state that core knows', (t) => {
+  const { store } = newRoom(t);
+  const by = { createdBy: 'human:m_ana', onBehalfOf: 'human:m_ana', createdAt: at(0) } as const;
+  const tasks = TASK_STATES.map((state): Task => {
+    const none = { text: '', assigneeId: null, globs: [], branch: null };
+    return { ...by, ...none, id: `t_${state}`, title: 'x', state, updatedAt: at(0) };
+  });
+  const handoffs = HANDOFF_STATES.flatMap((state) =>
+    [...AGENT_CLIENTS, null].flatMap((client) =>
+      CHANNELS.map((channel): Handoff => {
+        const none = { done: '', remaining: '', openQuestions: '', leaseIds: [] };
+        const about = { taskId: null, branch: null, commit: null, worktree: null };
+        const acceptedAt = state === 'accepted' ? at(0) : null;
+        const to = { memberId: 'm_ana', client };
+        const id = `h_${state}_${client}_${channel}`;
+        return { ...by, ...none, ...about, id, to, channel, state, draftedBy: 'agent', acceptedAt };
+      }),
+    ),
+  );
+  store.write((tx) => {
+    for (const task of tasks) tx.memory.addTask(task);
+    for (const handoff of handoffs) tx.memory.addHandoff(handoff);
+  });
+  assert.deepEqual(store.read((tx) => tx.memory.tasks()).reverse(), tasks);
+  assert.deepEqual(store.read((tx) => tx.memory.handoffs()).reverse(), handoffs);
 });
 
 for (const ts of [
