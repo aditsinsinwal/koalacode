@@ -67,6 +67,8 @@ export const LIMITS = {
   path: 1_024,
   paths: 200,
   leaseGlobs: 50,
+  /** All globs of one claim together (D-113). */
+  claimGlobs: 4_096,
   eventsPerBatch: 100,
   pageSize: 100,
   leaseMinutes: { default: 60, max: 480 },

@@ -28,6 +28,8 @@ import {
   moveTo,
   newTeam,
   noApproval,
+  report,
+  send,
   setRule,
   settle,
   type Team,
@@ -157,12 +159,8 @@ test('pages neither repeat nor leave out an approval', async (t) => {
     seen.push(...ids(page.items));
   }
   assert.deepEqual(seen, expected);
-  // The specification doesn't say how a cursor nobody gave out is refused.
-  const { status } = await call(room, 'GET /v1/approvals', {
-    token: kim.token,
-    query: '?cursor=wombat',
-  });
-  assert.ok([400, 404].includes(status), `an unknown cursor: ${status}`);
+  const unknown = { token: kim.token, query: '?cursor=wombat' };
+  refused(await call(room, 'GET /v1/approvals', unknown), noItem, 'an unknown cursor');
 });
 
 test('a page has 100 approvals unless it is asked for fewer', async (t) => {
@@ -322,6 +320,38 @@ test('the cap counts new requests of a person on this UTC day', async (t) => {
   refused(await asks('4'), reached(1, at(MIDNIGHT + DAY)));
   capApprovals(room, ana, 0);
   ok(await asks('3'));
+});
+
+test("what others asked for doesn't count toward a person's cap", async (t) => {
+  const room = await newTeam(t);
+  const { ana, ben } = room;
+  capApprovals(room, ana, 1);
+  addApprovals(room, approval('p_ben', ben, deletion(), { state: 'pending' }));
+  await tried(room, ana, 'c_1', DELETE);
+  ok(await ask(room, ana, { callId: 'c_1' }));
+});
+
+test('an approval that another call with the same id used is not enough', async (t) => {
+  const room = await newTeam(t);
+  const { ana } = room;
+  addApprovals(room, approval('p_1', ana, edit(CI)));
+  const execute: Partial<DecideRequest> = { action: 'execute', paths: [CI] };
+  allowed(await decide(room, ana, { callId: 'c_1', ...execute }), 'p_1');
+  refused(await ask(room, ana, { callId: 'c_1' }), noItem, 'this call used it');
+  await tried(room, ana, 'c_1', { ...execute, callHash: hash('b') });
+  assert.deepEqual(ok(await ask(room, ana, { callId: 'c_1' })).subject, edit(CI));
+});
+
+test('what a client reports about a call does not hide its decision', async (t) => {
+  const room = await newTeam(t);
+  const { ana } = room;
+  await tried(room, ana, 'c_1', DELETE, 's_ana');
+  const data = {
+    ...{ callId: 'c_1', toolName: 'Tool', paths: null, durationMs: 1 },
+    ...{ offline: false, occurredAt: at(0) },
+  };
+  ok(await send(room, ana, 's_ana', report('r_1', { kind: 'tool.failed', data })));
+  assert.deepEqual(ok(await ask(room, ana, { callId: 'c_1' })).subject, deletion());
 });
 
 // Deciding.

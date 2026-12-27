@@ -7,7 +7,8 @@ import { type Id, type Member, type ResponseOf, releaseLease } from '@koalacode/
 
 import { issueInvite, newId } from '../access.ts';
 import { record } from '../record.ts';
-import { refuse, refuseInput } from '../refusal.ts';
+import { refuseInput, refuseItem } from '../refusal.ts';
+import { leaseFacts } from '../rules.ts';
 import type { ReadTx, WriteTx } from '../store/store.ts';
 import type { Call } from './route.ts';
 
@@ -15,7 +16,7 @@ import type { Call } from './route.ts';
 function findMember(tx: ReadTx, id: Id): Member {
   const member = tx.member(id);
   if (member !== null && member.state !== 'forgotten') return member;
-  return refuse({ code: 'notFound', params: { what: 'item' } });
+  return refuseItem();
 }
 
 export function addMember(
@@ -68,10 +69,10 @@ const hasOtherOwner = (tx: ReadTx, id: Id): boolean =>
 /** Ends the leases a member holds and those kept for them. Expired ones have ended already. */
 function releaseLeases(call: Call<'POST /v1/members/{id}/revoke'>, tx: WriteTx, memberId: Id) {
   const table = tx.leaseTable();
-  for (const { id: leaseId, globs, fence, expiresAt } of table.leases) {
-    const released = releaseLease(table, memberId, leaseId);
+  for (const lease of table.leases) {
+    const released = releaseLease(table, memberId, lease.id);
     if (!released.ok) continue;
     tx.applyLeases(released.value);
-    record(tx, call, 'lease.released', { leaseId, globs, fence, expiresAt });
+    record(tx, call, 'lease.released', leaseFacts(lease));
   }
 }

@@ -54,6 +54,14 @@ export const coreMutants = [
     'Drop the text length limit.',
   ),
   change(
+    'validate.claim',
+    validation,
+    'validate',
+    "isLonger(globs.join(''), LIMITS.claimGlobs) ? refuse('globs', 'too-long') : accept(globs)",
+    'accept(globs)',
+    'Drop the limit on the globs of one claim.',
+  ),
+  change(
     'validate.path',
     validation,
     'validate',

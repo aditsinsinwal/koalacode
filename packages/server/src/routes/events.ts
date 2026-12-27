@@ -6,7 +6,7 @@
 import { LIMITS, type ResponseOf, type RoomEvent, resolveActor } from '@koalacode/core';
 
 import { findVisible, isVisible, record } from '../record.ts';
-import { need, refuse, refuseInput } from '../refusal.ts';
+import { need, refuseInput, refuseItem } from '../refusal.ts';
 import type { ReadTx, WriteTx } from '../store/store.ts';
 import type { Call } from './route.ts';
 
@@ -47,7 +47,7 @@ export function readEvents(
 ): ResponseOf<'GET /v1/events'> {
   const { after = null, limit = LIMITS.pageSize } = query;
   if (after !== null && findVisible(tx, member, after) === null) {
-    refuse({ code: 'notFound', params: { what: 'item' } });
+    refuseItem();
   }
   // One more than asked for tells whether there is more.
   const found: RoomEvent[] = [];

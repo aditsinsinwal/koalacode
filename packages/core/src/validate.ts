@@ -289,6 +289,10 @@ const reportedEvent = tagged<'kind', ReportedEvent>('kind', {
   'subagent.ended': reported('subagent.ended', object({ sessionId: id, subagentId: id })),
 });
 
+const claimGlobs = withRule(list(glob, LIMITS.leaseGlobs, 1), (globs) =>
+  isLonger(globs.join(''), LIMITS.claimGlobs) ? refuse('globs', 'too-long') : accept(globs),
+);
+
 type ApprovalRequest = RequestOf<'POST /v1/approvals'>;
 type RequestedSubject = Extract<ApprovalRequest, { subject: unknown }>['subject'];
 
@@ -340,7 +344,7 @@ const REQUESTS: {
 
   'GET /v1/leases': null,
   'POST /v1/leases': object<RequestOf<'POST /v1/leases'>>({
-    globs: list(glob, LIMITS.leaseGlobs, 1),
+    globs: claimGlobs,
     minutes: { optional: wholeNumber(1, LIMITS.leaseMinutes.max) },
     taskId: { optional: id },
   }),

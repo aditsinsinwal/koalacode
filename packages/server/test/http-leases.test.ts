@@ -204,7 +204,7 @@ test('a claim is all or nothing, and conflicts with everyone but its own session
 });
 
 /**
- * PROPOSED, because D-113 does not say it: a lease that ends because of a claim gets `lease.released`,
+ * D-113, 7: a lease that ends because of a claim gets `lease.released`,
  * and one that keeps some globs gets `lease.renewed` with those. They come before the claim's own event.
  */
 test('the leases that a claim takes globs from have events too', async (t) => {
@@ -277,6 +277,48 @@ test('the leases of one member have at most 16,384 characters', async (t) => {
   moveTo(room, 2 * HOUR);
   for (const name of ['f', 'g', 'h']) ok(await claim(room, ana, as('s_ana'), wide(name)));
   refused(await claim(room, ana, as('s_ana'), ['x']), tooLong, 'full once more');
+});
+
+test('a conflict is reported before the limit of the member', async (t) => {
+  const room = await newTeam(t);
+  const { ana, ben } = room;
+  for (const name of ['a', 'b', 'c', 'd']) ok(await claim(room, ana, as('s_ana'), wide(name)));
+  ok(await claim(room, ben, as('s_ben'), ['src/**']));
+  const params = { ...{ globs: ['src/**'], holderName: 'ben' }, holderClient: 'codex' as const };
+  await allRefused(room, [
+    [
+      'taken',
+      () => claim(room, ana, as('s_ana'), ['src/a.ts']),
+      conflict({ params: { ...params, expiresAt: at(HOUR) } }),
+    ],
+    ['free', () => claim(room, ana, as('s_ana'), ['lib/a.ts']), tooLong],
+  ]);
+});
+
+test('what is kept for a member counts for them, and not for who held it', async (t) => {
+  const room = await newTeam(t);
+  const { ana, ben } = room;
+  const kept = { state: 'pending', reservedFor: ben.id } as const;
+  for (const [index, name] of ['a', 'b', 'c', 'd', 'e'].entries()) {
+    addLease(room, ana, 's_ana', [`l_${name}`, index + 1, ...wide(name)], kept);
+  }
+  refused(await claim(room, ben, as('s_ben'), ['x']), tooLong);
+  // More than the limit can be handed over, and he may still take it.
+  assert.equal(ok(await claim(room, ben, as('s_ben'), wide('e'))).id, 'l_e');
+  ok(await claim(room, ana, as('s_ana'), ['x']));
+});
+
+test('a person renews their own pending lease', async (t) => {
+  const room = await newTeam(t);
+  const { ana } = room;
+  const first = ok(await claim(room, ana, as(), ['lib/**']));
+  moveTo(room, MINUTE);
+  const log = await added(room, async () => {
+    const renewed = ok(await claim(room, ana, as(), ['lib/**']));
+    assert.deepEqual(renewed, { ...first, expiresAt: at(31 * MINUTE) });
+  });
+  const data = facts({ ...first, expiresAt: at(31 * MINUTE) });
+  assert.deepEqual(deeds(log), [[...byPerson(ana), 'lease.renewed', data]]);
 });
 
 // Giving back.
@@ -417,6 +459,24 @@ test('a break uses up the approval for exactly this lease', async (t) => {
   // The owner needs none.
   ok(await breakLease(room, owner, 'l_2', 'p_sam'));
   assert.deepEqual(fate(room, 'p_sam'), ['approved', null]);
+});
+
+test('a break that names no approval uses the approved one', async (t) => {
+  const room = await newTeam(t);
+  const { ana } = room;
+  const olga = await joined(room, 'olga', 'operator');
+  setRule(room, 'lease-break', { requiredFor: ['operator'] });
+  addLease(room, ana, 's_ana', ['l_1', 1, 'a/**']);
+  addApprovals(room, approval('p_1', olga, { actionClass: 'lease-break', leaseId: 'l_1' }));
+  const log = await added(room, async () => ok(await breakLease(room, olga, 'l_1')));
+  assert.deepEqual(
+    log.map(({ kind, data }) => [kind, 'approvalId' in data && data.approvalId]),
+    [
+      ['approval.used', 'p_1'],
+      ['lease.broken', 'p_1'],
+    ],
+  );
+  assert.deepEqual(fate(room, 'p_1'), ['used', 'l_1']);
 });
 
 // Everyone sees them, and one wins.
