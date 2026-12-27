@@ -49,6 +49,34 @@ const BAD_TIMES = [
   '2027-03-04T23:59:60.000Z',
 ];
 
+/** Not text at all, as a caller without types could pass it. The last two can't be turned into text. */
+const NOT_TEXT: [name: string, value: unknown][] = [
+  ['undefined', undefined],
+  ['null', null],
+  ['a number', Date.UTC(2027, 2, 4, 12)],
+  ['an object', {}],
+  ['a date', new Date(NOW)],
+  ['an array', [NOW]],
+  ['an object without a prototype', Object.create(null)],
+  ['an object with a broken toString', { toString: null, valueOf: null }],
+];
+
+/** Neither a count nor a limit. */
+const NOT_COUNTS: [name: string, value: unknown][] = [
+  ['undefined', undefined],
+  ['NaN', Number.NaN],
+  ['-1', -1],
+  ['1.5', 1.5],
+  ['Infinity', Number.POSITIVE_INFINITY],
+  ['past the safe integers', Number.MAX_SAFE_INTEGER + 1],
+  ["'3'", '3'],
+  ["''", ''],
+  ['true', true],
+  ['a bigint', 3n],
+  ['an array', [3]],
+  ['an object', {}],
+];
+
 /** The last day of a period, and the day after it. */
 const DAY_ENDS = [
   ['2027-03-04', '2027-03-05'],
@@ -211,7 +239,87 @@ test('a time that is not an exact, real UTC timestamp is refused before anything
   }
 });
 
+test('a time that is not text is refused without throwing', () => {
+  const expected = refused('now', 'bad-format');
+  for (const [name, value] of NOT_TEXT) {
+    const now = value as string;
+    assert.deepEqual(capsResetAt(now), expected, name);
+    assert.deepEqual(usageToday([asked('call_1')], SAM, now), expected, name);
+    for (const counted of [true, false]) {
+      const check = checkCap(NO_CAPS, 'toolCallsPerDay', { used: 1, counted }, now);
+      assert.deepEqual(check, expected, `${name} ${counted}`);
+    }
+  }
+});
+
 // Checking a cap
+
+test('a count that is not a whole number of at least 0 is refused', () => {
+  for (const [name, value] of [...NOT_COUNTS, ['null', null] as const]) {
+    for (const cap of CAP_NAMES) {
+      for (const limit of [null, 0, 5]) {
+        for (const counted of [true, false]) {
+          const check = checkCap(capped(cap, limit), cap, { used: value as number, counted }, NOW);
+          const label = `${name} ${cap} ${limit} ${counted}`;
+          assert.deepEqual(check, refused('used', 'not-allowed'), label);
+          assertDescribed(check);
+        }
+      }
+    }
+  }
+});
+
+test('a limit that is not null or a whole number of at least 0 lets no call through', () => {
+  for (const [name, value] of NOT_COUNTS) {
+    for (const cap of CAP_NAMES) {
+      for (const used of [0, 5]) {
+        for (const counted of [true, false]) {
+          const check = checkCap(capped(cap, value as number), cap, { used, counted }, NOW);
+          const label = `${name} ${cap} ${used} ${counted}`;
+          assert.deepEqual(check, refused('caps', 'not-allowed'), label);
+          assertDescribed(check);
+        }
+      }
+    }
+  }
+});
+
+test('a cap that does not exist lets no call through', () => {
+  for (const cap of ['callsPerDay', '', '__proto__', 'constructor', 'toString']) {
+    const check = checkCap(NO_CAPS, cap as CapName, { used: 0, counted: false }, NOW);
+    assert.deepEqual(check, refused('caps', 'not-allowed'), cap);
+  }
+});
+
+test('missing caps let no call through', () => {
+  for (const caps of [undefined, null] as unknown as UsageCaps[]) {
+    for (const cap of CAP_NAMES) {
+      for (const counted of [true, false]) {
+        const check = checkCap(caps, cap, { used: 0, counted }, NOW);
+        assert.deepEqual(check, refused('caps', 'not-allowed'), `${caps} ${cap} ${counted}`);
+      }
+    }
+  }
+});
+
+test('a missing request is refused without throwing', () => {
+  for (const request of [undefined, null] as unknown as { used: number; counted: boolean }[]) {
+    const check = checkCap(NO_CAPS, 'toolCallsPerDay', request, NOW);
+    assert.deepEqual(check, refused('used', 'not-allowed'));
+  }
+});
+
+test('only `true` skips the cap', () => {
+  for (const value of ['false', 'true', '', 1, 0, {}, [], null, undefined]) {
+    const counted = value as boolean;
+    for (const cap of CAP_NAMES) {
+      const check = (used: number) => checkCap(capped(cap, 3), cap, { used, counted }, NOW);
+      const label = `${JSON.stringify(value)} ${cap}`;
+      assert.deepEqual(check(3), reached(cap, 3), label);
+      assert.deepEqual(check(2), { ok: true, value: { used: 3 } }, label);
+    }
+  }
+});
 
 test('a new call is allowed below the cap, and refused at it and above it', () => {
   assert.equal(LIMITS.capPerDay, 1_000_000);
@@ -623,5 +731,18 @@ test('an approval request logged on two days counts on the first one only', () =
 test('an event with a malformed time counts for nothing', () => {
   for (const ts of ['2027-03-04', '2027-03-04T25:00:00.000Z', '2027-03-04T10:00:00Z', '']) {
     assert.deepEqual(counts([asked('call_1', ts), requested('a_1', ts)]), [0, 0], ts);
+  }
+});
+
+test('an event whose time is not text counts for nothing, and the others still count', () => {
+  for (const [name, value] of NOT_TEXT) {
+    const ts = value as string;
+    const log: RoomEvent[] = [
+      { ...asked('call_1'), ts },
+      { ...requested('a_1'), ts },
+      asked('call_2'),
+      requested('a_2'),
+    ];
+    assert.deepEqual(counts(log), [1, 1], name);
   }
 });
