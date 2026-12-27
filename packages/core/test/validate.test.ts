@@ -329,7 +329,13 @@ const REFUSED: Partial<Record<InputProblem, Row[]>> = {
       ['POST /v1/join', 'inviteCode', LIMITS.opaque],
       ['POST /v1/room', 'setupCode', LIMITS.opaque],
     ] as const
-  ).map(([endpoint, path, limit]): Row => [endpoint, path, 'a'.repeat(limit + 1)]),
+  )
+    .map(([endpoint, path, limit]): Row => [endpoint, path, 'a'.repeat(limit + 1)])
+    // The globs of one claim together (D-113, 1).
+    .concat([
+      ['POST /v1/leases', 'globs', [...repeat(4, 'a'.repeat(LIMITS.path)), 'b']],
+      ['POST /v1/leases', 'globs', repeat(LIMITS.leaseGlobs, 'a'.repeat(82))],
+    ]),
   'too-many': [
     ['POST /v1/decide', 'paths', repeat(LIMITS.paths + 1, 'a')],
     ['POST /v1/decide', 'leases', repeat(LIMITS.leaseRefs + 1, { leaseId: 'l_1', fence: 1 })],
@@ -365,6 +371,10 @@ const ACCEPTED: Row[] = [
   ['POST /v1/decide', 'leases', []],
   ['POST /v1/decide', 'paths', repeat(LIMITS.paths, 'a')],
   ['POST /v1/leases', 'globs', repeat(LIMITS.leaseGlobs, 'a')],
+  // 4,096 characters together are the most, and 50 globs of 80 still fit (D-113, 1).
+  ['POST /v1/leases', 'globs', repeat(4, 'a'.repeat(LIMITS.path))],
+  ['POST /v1/leases', 'globs', repeat(4, '🐨'.repeat(LIMITS.path))],
+  ['POST /v1/leases', 'globs', repeat(LIMITS.leaseGlobs, 'a'.repeat(80))],
   ['POST /v1/tasks', 'globs', []],
   ['POST /v1/nudges/read', 'nudgeIds', []],
   ['POST /v1/nudges/read', 'nudgeIds', repeat(LIMITS.nudgeIds, 'n_1')],

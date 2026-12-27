@@ -2278,6 +2278,8 @@ characters.
 | One path or glob                                  | 1,024                                |
 | Paths in one tool call                            | 200                                  |
 | Globs in one lease or task                        | 50                                   |
+| Globs of one claim together                       | 4,096                                |
+| Globs of all leases a member holds, together      | 16,384                               |
 | Events in one batch                               | 100                                  |
 | Items on one page                                 | 100                                  |
 | Lease                                             | 60 minutes unless asked, at most 480 |
