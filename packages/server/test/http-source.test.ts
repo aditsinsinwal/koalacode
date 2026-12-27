@@ -1,9 +1,13 @@
 /** KC-111. What the source of the server may use: node:http, node:crypto, core and its own modules. */
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { join, sep } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+
+import { SetupCode } from '../src/access.ts';
 
 const src = fileURLToPath(new URL('../src/', import.meta.url));
 const modules = readdirSync(src, { recursive: true, encoding: 'utf8' })
@@ -39,8 +43,19 @@ test('it never prints, and never calls anyone', () => {
   }
 });
 
-test('the setup code is compared in constant time', () => {
-  assert.ok(modules.some(({ text }) => /\btimingSafeEqual\(/.test(text)));
+test('the setup code is compared in constant time', (t) => {
+  const compare = t.mock.method(crypto, 'timingSafeEqual');
+  // Gives the replacement to modules that import the function by name.
+  syncBuiltinESMExports();
+  t.after(() => {
+    compare.mock.restore();
+    syncBuiltinESMExports();
+  });
+  const setup = new SetupCode();
+  assert.equal(setup.matches('setup_wrong'), false);
+  assert.equal(compare.mock.callCount(), 1);
+  assert.equal(setup.matches(setup.code ?? ''), true);
+  assert.equal(compare.mock.callCount(), 2);
 });
 
 test('every module says its task and what it reads or writes', () => {

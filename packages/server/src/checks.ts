@@ -60,8 +60,8 @@ export class Checks {
     const isHealth = endpoint === 'GET /v1/health';
     const context = isHealth ? null : parseHeaders(headers);
 
-    if (context?.ok === false && context.code === 'versionMismatch') refuse(context);
     if (!isExpected(this.#names, headers)) refuseInput(null, 'not-allowed');
+    if (context?.ok === false && context.code === 'versionMismatch') refuse(context);
     const body = await readJson(request);
     const isOpen = ENDPOINTS[endpoint].roles === null;
     if (isOpen && !isHealth) this.#count(this.#byAddress, addressKey(address));

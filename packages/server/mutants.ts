@@ -177,4 +177,13 @@ export const serverMutants = [
     'Let the last owner revoke themselves.',
     'http-revoke',
   ),
+  change(
+    'access.tx',
+    'one transaction',
+    'checks',
+    'this.#store.write((tx) => route.write(callFor(tx), tx))',
+    '((call) => this.#store.write((tx) => route.write(call, tx)))(this.#store.read(callFor))',
+    'Check in one transaction and write in another.',
+    'http-checks',
+  ),
 ];
