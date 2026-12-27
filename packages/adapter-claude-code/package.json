@@ -15,8 +15,6 @@
     "test:fixtures": "node --import ../../scripts/test-setup/no-network.mjs --test \"test/**/*.test.ts\""
   },
   "dependencies": {
-    "@koalacode/core": "0.0.0",
-    "@koalacode/mcp": "0.0.0",
-    "koalacode": "0.0.0"
+    "@koalacode/adapter-shared": "0.0.0"
   }
 }
