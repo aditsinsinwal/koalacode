@@ -480,3 +480,87 @@ test('finding who acts does not read every session and sub-agent of the room', a
   assert.ok(most > 0, 'the reads are counted');
   assert.ok(most < 60, `${most} rows at once`);
 });
+
+test('a request of the person about a private session is recorded as the session, and private', async (t) => {
+  const room = await newTeam(t);
+  const { ana } = room;
+  addLease(room, ana, 's_quiet', ['l_1', 1, 'a/**']);
+  const person = { ...as(), 'Koala-Client': 'cli' };
+  const log = await added(room, async () => {
+    ok(await spawn(room, ana, 's_quiet', 'a_x', null, person));
+    ok(await end(room, ana, 's_quiet', 'pending', person));
+    ok(await start(room, ana, 's_quiet', {}, person));
+    ok(await claim(room, ana, as('s_quiet'), ['b/**']));
+    ok(await end(room, ana, 's_quiet', 'release', person));
+  });
+  const recorded = ['subagent.started', 'lease.pending', 'session.ended', 'session.started'];
+  recorded.push('lease.granted', 'lease.released', 'session.ended');
+  assert.deepEqual(
+    log.map(({ actor_id, on_behalf_of, channel, client, kind }) => [
+      ...[actor_id, on_behalf_of, channel],
+      ...[client, kind],
+    ]),
+    recorded.map((kind) => [...by('s_quiet', ana, 'private'), 'codex', kind]),
+  );
+});
+
+test('the start that changes the channel is already on the new one', async (t) => {
+  const room = await newTeam(t);
+  for (const channel of ['private', 'shared'] as const) {
+    const log = await added(room, async () =>
+      ok(await start(room, room.ana, 's_ana', { channel })),
+    );
+    assert.deepEqual(
+      log.map((event) => [event.kind, event.channel]),
+      [['session.started', channel]],
+    );
+  }
+});
+
+test('a sub-agent id belongs to one session, and is refused once that has ended', async (t) => {
+  const room = await newTeam(t);
+  const { ana, ben } = room;
+  const taken = unresolved('unknown-subagent');
+  ok(await end(room, ana, 's_ana'));
+  await allRefused(room, [
+    ['of their other session', () => spawn(room, ana, 's_ana2', 'a_1'), taken],
+    ['with a parent there', () => spawn(room, ana, 's_ana2', 'a_2', 'b_1'), taken],
+    ['of another member', () => spawn(room, ben, 's_ben', 'a_1'), taken],
+    ['ended', () => spawn(room, ana, 's_ana', 'a_1', null, as()), unresolved('session-ended')],
+  ]);
+});
+
+test('naming another session in the header is an error of that header', async (t) => {
+  const room = await newTeam(t);
+  const { ana, ben } = room;
+  const failure = invalid('Koala-Session', 'not-allowed');
+  const unknown = unresolved('unknown-session');
+  await allRefused(room, [
+    ['end', () => end(room, ana, 's_ana', 'release', as('s_ana2')), failure],
+    ['end, ended', () => end(room, ana, 's_over', 'release', as('s_ana2')), failure],
+    ['spawn', () => spawn(room, ana, 's_ana', 'a_x', null, as('s_ana2')), failure],
+    // The header must not tell that the session exists.
+    ["another member's", () => end(room, ben, 's_ana', 'release', as('s_ben')), unknown],
+  ]);
+});
+
+test('a revoke records the client of each session that it ends', async (t) => {
+  const room = await newTeam(t);
+  const { ana, owner } = room;
+  ok(await start(room, ana, 's_claude', { client: 'claude-code' }));
+  const log = await added(room, async () => {
+    const headers = { ...as(), 'Koala-Client': 'cli', 'Koala-Correlation': 'c_1' };
+    const { token } = owner;
+    ok(await call(room, 'POST /v1/members/{id}/revoke', { token, id: ana.id, headers, body: {} }));
+  });
+  assert.deepEqual(
+    log.map(({ kind, client, correlation_id }) => [kind, client, correlation_id]),
+    [
+      ['session.ended', 'codex', 'c_1'],
+      ['session.ended', 'codex', 'c_1'],
+      ['session.ended', 'claude-code', 'c_1'],
+      ['session.ended', 'codex', 'c_1'],
+      ['member.revoked', 'cli', 'c_1'],
+    ],
+  );
+});

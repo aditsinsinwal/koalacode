@@ -1,11 +1,10 @@
 /**
- * KC-110. KC-111. KC-112. KC-113. What can be read and written inside a transaction.
+ * KC-110. KC-111. KC-112. KC-113. KC-114. What can be read and written inside a transaction.
  *
  * Reads and writes: the store's file, through a `Connection`. The rules are in the database, so there
  * are few checks here (`migrations.ts`).
  */
 import {
-  type AgentClient,
   type Approval,
   type ApprovalRecord,
   type Channel,
@@ -20,6 +19,7 @@ import {
   type RoomEvent,
   type RoomSettings,
   type SaltedHash,
+  SUBAGENT_HOP_LIMIT,
   sealEvent,
   type Timestamp,
   type UnsealedEvent,
@@ -62,6 +62,11 @@ export interface ReadTx {
   members(): Member[];
   sessions(): ReadonlyMap<Id, KnownSession>;
   subagents(): ReadonlyMap<Id, KnownSubagent>;
+  session(id: Id): KnownSession | null;
+  /** Those of one member that have not ended, by id. */
+  openSessions(memberId: Id): KnownSession[];
+  /** This sub-agent and those above it, as far up as core looks. Empty when it is unknown. */
+  subagentChain(id: Id): KnownSubagent[];
   /** An unknown session counts as private. */
   channelOf(sessionId: Id): Channel;
   event(id: Id): RoomEvent | null;
@@ -85,6 +90,8 @@ export interface ReadTx {
   token(hash: string): KnownToken | null;
   /** How many of a member's tokens can still be used. */
   usableTokens(memberId: Id): number;
+  /** A secret. `null` before the room is made. */
+  key(name: 'hash_salt'): string | null;
 }
 
 export interface WriteTx extends ReadTx {
@@ -97,6 +104,8 @@ export interface WriteTx extends ReadTx {
   /** The channel is `shared` unless it says otherwise. */
   addSession(session: KnownSession, channel?: Channel): void;
   endSession(id: Id): void;
+  /** Opens it again. Its channel stays when `channel` is `null`. */
+  resumeSession(id: Id, channel: Channel | null): void;
   addSubagent(subagent: KnownSubagent): void;
   /** Sets `ts` to `now`, redacts, seals and stores the event. Returns what was stored. */
   append(event: Omit<UnsealedEvent, 'ts'>): RoomEvent;
@@ -125,6 +134,29 @@ export interface WriteTx extends ReadTx {
   /** Works once for each name. */
   addKey(name: 'hash_salt', value: string): void;
 }
+
+interface SessionRow extends Omit<KnownSession, 'ended'> {
+  ended: 0 | 1;
+}
+const SESSIONS = 'select id as sessionId, client, member_id as memberId, ended from sessions';
+
+const sessionFrom = ({ sessionId, client, memberId, ended }: SessionRow): KnownSession => ({
+  sessionId,
+  client,
+  memberId,
+  ended: ended === 1,
+});
+
+interface SubagentRow {
+  id: Id;
+  sessionId: Id;
+  parentId: Id | null;
+}
+const subagentFrom = ({ id, sessionId, parentId }: SubagentRow): KnownSubagent => ({
+  subagentId: id,
+  sessionId,
+  parentSubagentId: parentId,
+});
 
 interface MemberRow extends Omit<Member, 'caps'> {
   toolCallsPerDay: number | null;
@@ -222,27 +254,43 @@ export class Reads implements ReadTx {
   }
 
   sessions(): ReadonlyMap<Id, KnownSession> {
-    const rows = this.db.all<{ id: Id; client: AgentClient; memberId: Id; ended: 0 | 1 }>(
-      'select id, client, member_id as memberId, ended from sessions',
-    );
-    return new Map(
-      rows.map(({ id, client, memberId, ended }) => [
-        id,
-        { sessionId: id, client, memberId, ended: ended === 1 },
-      ]),
-    );
+    const sessions = this.db.all<SessionRow>(SESSIONS).map(sessionFrom);
+    return new Map(sessions.map((session) => [session.sessionId, session]));
   }
 
   subagents(): ReadonlyMap<Id, KnownSubagent> {
-    const rows = this.db.all<{ id: Id; sessionId: Id; parentId: Id | null }>(
-      'select id, session_id as sessionId, parent_id as parentId from subagents',
-    );
-    return new Map(
-      rows.map(({ id, sessionId, parentId }) => [
+    const subagents = this.db
+      .all<SubagentRow>('select id, session_id as sessionId, parent_id as parentId from subagents')
+      .map(subagentFrom);
+    return new Map(subagents.map((subagent) => [subagent.subagentId, subagent]));
+  }
+
+  session(id: Id): KnownSession | null {
+    const row = this.db.get<SessionRow>(`${SESSIONS} where id = ?`, id);
+    return row === undefined ? null : sessionFrom(row);
+  }
+
+  openSessions(memberId: Id): KnownSession[] {
+    return this.db
+      .all<SessionRow>(`${SESSIONS} where member_id = ? and ended = 0 order by id`, memberId)
+      .map(sessionFrom);
+  }
+
+  subagentChain(id: Id): KnownSubagent[] {
+    return this.db
+      .all<SubagentRow>(
+        `with recursive chain (id, sessionId, parentId) as (
+           select id, session_id, parent_id from subagents where id = ?
+           union
+           select above.id, above.session_id, above.parent_id
+           from chain join subagents as above on above.id = chain.parentId
+           limit ?
+         )
+         select id, sessionId, parentId from chain`,
         id,
-        { subagentId: id, sessionId, parentSubagentId: parentId },
-      ]),
-    );
+        SUBAGENT_HOP_LIMIT,
+      )
+      .map(subagentFrom);
   }
 
   channelOf(sessionId: Id): Channel {
@@ -355,6 +403,11 @@ export class Reads implements ReadTx {
     return row?.count ?? 0;
   }
 
+  key(name: string): string | null {
+    const row = this.db.get<{ value: string }>('select value from keys where name = ?', name);
+    return row?.value ?? null;
+  }
+
   protected lastFence(): number {
     return this.db.get<{ fence: number }>('select last_fence as fence from head')?.fence ?? 0;
   }
@@ -403,6 +456,14 @@ export class Writes extends Reads implements WriteTx {
 
   endSession(id: Id): void {
     this.db.runOne('update sessions set ended = 1 where id = ?', id);
+  }
+
+  resumeSession(id: Id, channel: Channel | null): void {
+    this.db.runOne(
+      'update sessions set ended = 0, channel = ifnull(?, channel) where id = ?',
+      channel,
+      id,
+    );
   }
 
   addSubagent({ subagentId, sessionId, parentSubagentId }: KnownSubagent): void {

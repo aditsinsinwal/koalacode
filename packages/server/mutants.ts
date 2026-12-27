@@ -1,5 +1,5 @@
 /**
- * KC-110. KC-111. KC-112. KC-113. Pure data. Reads only the literal changes below, one per fresh copy.
+ * KC-110. KC-111. KC-112. KC-113. KC-114. Pure data. Reads only the literal changes below, one per fresh copy.
  */
 import type { Mutant } from '../../scripts/kit/mutants.ts';
 
@@ -324,7 +324,7 @@ export const serverMutants = [
   change(
     'approval.shown',
     'what ran out ends',
-    'routes/approvals',
+    'rules',
     'expired.get(approval.id) ?? approval',
     '(void expired, approval)',
     'Show an approval that ran out as pending.',
@@ -338,5 +338,59 @@ export const serverMutants = [
     'on conflict (member_id, call_id) do nothing;',
     'Ask for an approval of the oldest call with that id.',
     'http-approvals',
+  ),
+  change(
+    'session.header',
+    'who is acting',
+    'checks',
+    'ignoreSession ? withoutSession(sent) : sent',
+    'withoutSession(sent)',
+    'Take every agent session for its person.',
+    'http-sessions',
+  ),
+  change(
+    'session.owner',
+    'who is acting',
+    'routes/sessions',
+    '  actorOf(tx, { memberId: actor.memberId, sessionId: id, subagentId: null }, { allowEnded: true });',
+    '',
+    'End a session of another member.',
+    'http-sessions',
+  ),
+  change(
+    'session.client',
+    'a session keeps its client',
+    'routes/sessions',
+    "if (known.client !== client) refuseInput('client', 'not-allowed');",
+    '',
+    'Resume a session as another client.',
+    'http-sessions',
+  ),
+  change(
+    'session.ended',
+    'an ended session does nothing',
+    'routes/sessions',
+    'actorOf(tx, { memberId, sessionId, subagentId });',
+    'actorOf(tx, { memberId, sessionId, subagentId }, { allowEnded: true });',
+    'Register a sub-agent of an ended session.',
+    'http-sessions',
+  ),
+  change(
+    'session.revoke',
+    'revoke ends everything',
+    'routes/members',
+    'tx.openSessions(id)',
+    'tx.openSessions(id).slice(1)',
+    'Leave a session of a revoked member open.',
+    'http-sessions',
+  ),
+  change(
+    'status.approvals',
+    'what a member sees',
+    'routes/status',
+    '      .filter(concernsMember)',
+    '      .filter((each) => concernsMember(each) || true)',
+    "Show approvals that are not the member's to decide.",
+    'http-status',
   ),
 ];

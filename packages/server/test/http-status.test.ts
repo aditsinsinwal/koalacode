@@ -24,7 +24,16 @@ import {
   unresolved,
 } from './decide-helpers.ts';
 import { at, dump, SETTINGS } from './helpers.ts';
-import { call, HOUR, newRoom, ok, type Person, type Room, refused } from './http-helpers.ts';
+import {
+  call,
+  HOUR,
+  invited,
+  newRoom,
+  ok,
+  type Person,
+  type Room,
+  refused,
+} from './http-helpers.ts';
 
 const status = async (room: Room, { token }: Person, headers = as()): Promise<StatusResponse> =>
   ok(await call(room, 'GET /v1/status', { token, headers }));
@@ -95,6 +104,16 @@ test('every role sees the members and every lease that is not over', async (t) =
   const { token } = ana;
   const over = await call(room, 'GET /v1/status', { token, headers: as('s_over') });
   refused(over, unresolved('session-ended'));
+});
+
+test('a member who has not joined yet is not listed', async (t) => {
+  const room = await newRoom(t);
+  await invited(room, 'zoe');
+  const { members } = await status(room, room.owner);
+  assert.deepEqual(
+    members.map(({ name }) => name),
+    ['sam'],
+  );
 });
 
 test('the approvals are the pending ones that a member asked for or may decide', async (t) => {

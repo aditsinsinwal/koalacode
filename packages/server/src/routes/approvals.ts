@@ -4,24 +4,15 @@
  * Reads and writes: the store, through the transaction it is given.
  */
 
-import type { Approval, ApprovalSubject, ResponseOf, SaltedHash } from '@koalacode/core';
+import type { ApprovalSubject, ResponseOf, SaltedHash } from '@koalacode/core';
 import * as core from '@koalacode/core';
 
 import { newId } from '../access.ts';
 import { record } from '../record.ts';
 import { need, refuseItem } from '../refusal.ts';
-import { approvalsFor, guardsOf, settingsOf } from '../rules.ts';
+import { approvalsFor, currentApprovals, guardsOf, settingsOf } from '../rules.ts';
 import type { ReadTx, WriteTx } from '../store/store.ts';
 import type { Call } from './route.ts';
-
-/** Oldest first. One that ran out says so, even when no change has ended it yet. */
-function currentApprovals(tx: ReadTx): Approval[] {
-  const stored = tx.approvals().map(({ approval }) => approval);
-  const expired = new Map(
-    need(core.expireApprovals(stored, tx.now)).map((each) => [each.id, each]),
-  );
-  return stored.map((approval) => expired.get(approval.id) ?? approval);
-}
 
 /** The cursor is the id of the last approval on the page before. */
 export function readApprovals(
