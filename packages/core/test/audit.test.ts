@@ -793,6 +793,48 @@ test('an offline change sees the holder and fence of that moment', () => {
   }
 });
 
+// Details settled later
+
+test('a lease first named when it expires was held by the member it names', () => {
+  const expired = (expiresAt: Timestamp) =>
+    leased('lease.expired', at(14), { who: 'm_bea', fence: 4, expiresAt });
+  assert.deepEqual(leasesOf(expired(at(12))), [held('m_bea', 4)]);
+  assert.deepEqual(leasesOf(expired(at(8))), []);
+});
+
+test('an unknown holder counts as another member', () => {
+  const unknown = [{ leaseId: 'l_1', fence: 1, holder: 'unknown' }];
+  assert.deepEqual(othersLeasesOf(leased('lease.released', at(15))), unknown);
+  assert.deepEqual(othersLeasesOf(broken(at(15))), unknown);
+});
+
+test('both holders count at the moment of a takeover', () => {
+  const taken = (ts: Timestamp) => [
+    leased('lease.granted', at(2), { who: 'm_bea' }),
+    takenOver(ts, 'm_bea', { who: 'm_cal', fence: 2 }),
+  ];
+  const [bea, cal] = [held('m_bea', 1), held('m_cal', 2)];
+  assert.deepEqual(othersLeasesOf(...taken(at(15))), [bea, cal]);
+  assert.deepEqual(othersLeasesOf(...taken(at(15, -1))), [cal]);
+  assert.deepEqual(othersLeasesOf(...taken(at(15, 1))), [bea]);
+  assert.deepEqual(leasesOf(...taken(at(10, -SLACK))), [bea, cal]);
+  assert.deepEqual(leasesOf(...taken(at(20, SLACK))), [bea, cal]);
+});
+
+test('two spellings of a path in one commit are two findings', () => {
+  const paths = ['src/A.ts', 'src/a.ts', 'src/A.ts'];
+  const commits = [commit('c_new', at(20), { paths, parents: ['c_old'] }), OLD];
+  const { findings } = report(commits, log(decided(at(12), { id: 'e_write' })));
+  assert.deepEqual(
+    findings.slice(0, -1).map((one) => [one.path, one.status]),
+    [
+      ['src/A.ts', 'attributed'],
+      ['src/a.ts', 'attributed'],
+    ],
+  );
+  assert.equal(verdict(log(decided(at(5))), commits, 'c_old'), 'attributed e_other');
+});
+
 // Refusals
 
 test('a commit with a bad time is refused', () => {
