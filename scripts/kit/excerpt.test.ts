@@ -4,7 +4,7 @@
  */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { failureExcerpt, testSummary, topLevelPasses } from './excerpt.ts';
+import { failureExcerpt, tapDigest, testSummary, topLevelPasses } from './excerpt.ts';
 
 const TAP = `TAP version 13
 # Subtest: adds
@@ -158,8 +158,7 @@ test('a long line is cut and says how much is missing', () => {
   );
 });
 
-test('a test file that fails outside a test shows what it printed', () => {
-  const output = `TAP version 13
+const FILE_FAILURE = `TAP version 13
 # Subtest: fine
 ok 1 - fine
   ---
@@ -190,8 +189,10 @@ not ok 3 - b
   error: 'boom'
   ...
 `;
+
+test('a test file that fails outside a test shows what it printed', () => {
   assert.equal(
-    failureExcerpt(output, { maxLines: 80 }),
+    failureExcerpt(FILE_FAILURE, { maxLines: 80 }),
     `not ok 2 - a.test.ts
   location: '/work/a.test.ts:1:1'
   failureType: 'testCodeFailure'
@@ -251,4 +252,148 @@ ok 5 - later.test.ts # TODO write it
 1..5
 `;
   assert.deepEqual(topLevelPasses(output), ['area/none.test.ts', 'group']);
+});
+
+test('a digest of a test run reads as the whole run does', () => {
+  for (const output of [TAP, FILE_FAILURE]) {
+    const digest = tapDigest(output.split('\n'), { budget: 100_000 });
+    const text = digest.lines.join('\n');
+    assert.ok(digest.lines.length < output.split('\n').length, text);
+    assert.equal(failureExcerpt(text, { maxLines: 80 }), failureExcerpt(output, { maxLines: 80 }));
+    assert.deepEqual(topLevelPasses(text), topLevelPasses(output));
+    assert.equal(digest.unnamed, 0);
+  }
+});
+
+test('a digest keeps the failing tests, the passes at the top level and a count of the rest', () => {
+  const run = [
+    'TAP version 13',
+    '# Subtest: adds',
+    'ok 1 - adds',
+    '  ---',
+    '  duration_ms: 1.5',
+    '  ...',
+    '# Subtest: group',
+    '    # Subtest: inner',
+    '    ok 1 - inner',
+    '    # Subtest: other',
+    '    not ok 2 - other',
+    '      ---',
+    "      error: 'boom'",
+    '      ...',
+    '    1..2',
+    'not ok 2 - group',
+    '  ---',
+    "  failureType: 'subtestsFailed'",
+    '  ...',
+    'not ok 3 - later # TODO',
+    '  ---',
+    "  error: 'not written'",
+    '  ...',
+    '1..3',
+  ];
+  assert.deepEqual(tapDigest(run, { budget: 100_000 }), {
+    lines: [
+      '(2 lines left out)',
+      'ok 1 - adds',
+      '(6 lines left out)',
+      '    # Subtest: other',
+      '    not ok 2 - other',
+      '      ---',
+      "      error: 'boom'",
+      '      ...',
+      '(1 line left out)',
+      'not ok 2 - group',
+      '  ---',
+      "  failureType: 'subtestsFailed'",
+      '  ...',
+      '(5 lines left out)',
+    ],
+    unnamed: 0,
+  });
+});
+
+test('a digest stops keeping at its budget, closes the test it was in and counts the rest', () => {
+  const failing = (n: number) => [
+    `# Subtest: t${n}`,
+    `not ok ${n} - t${n}`,
+    '  ---',
+    "  error: 'boom'",
+    "  code: 'ERR'",
+    '  ...',
+  ];
+  const suite = ['not ok 4 - suite', '  ---', "  failureType: 'subtestsFailed'", '  ...'];
+  const run = [...failing(1), ...failing(2), ...failing(3), ...suite, 'ok 5 - fine'];
+  const digest = tapDigest(run, { budget: 40 });
+  // The suite is not a failing test of its own, so two tests are left unnamed.
+  assert.deepEqual(digest, {
+    lines: [
+      '# Subtest: t1',
+      'not ok 1 - t1',
+      '  ---',
+      "  error: 'boom'",
+      '  (1 line left out)',
+      '  ...',
+      '(17 lines left out)',
+    ],
+    unnamed: 2,
+  });
+  assert.equal(
+    failureExcerpt(digest.lines.join('\n'), { maxLines: 80 }),
+    "not ok 1 - t1\n  error: 'boom'\n  (1 line left out)",
+  );
+});
+
+test('lines the caller already holds are read and not kept again', () => {
+  const block = ['  ---', "  error: 'boom'", '  ...'];
+  const lines = (run: string[], skip: number) => tapDigest(run, { budget: 100_000, skip }).lines;
+  // A failing test that starts in the lines held: its detail follows them with nothing between.
+  const split = ['# Subtest: a', 'not ok 1 - a', ...block, 'noise'];
+  assert.deepEqual(lines(split, 2), [...block, '(1 line left out)']);
+  assert.deepEqual(lines(split, 3), ["  error: 'boom'", '  ...', '(1 line left out)']);
+  // What a file printed right above its failure, partly in the lines held: not repeated.
+  const file = ['# Subtest: f', 'not ok 1 - f', '  ---', '  exitCode: 1', '  ...'];
+  assert.deepEqual(lines(['# printed', '# more', ...file], 1), ['# more', ...file]);
+  // Printed lines that something else follows belong to no later failure.
+  assert.deepEqual(lines(['# printed', 'noise', ...file], 1), ['(1 line left out)', ...file]);
+  // A failure marked TODO in the lines held: its detail is not kept.
+  assert.deepEqual(lines(['not ok 1 - a # TODO', ...block], 1), ['(3 lines left out)']);
+});
+
+test('a digest keeps the last comment lines above a failing test, and those at its end', () => {
+  const printed = Array.from({ length: 45 }, (_, n) => `# out ${n + 1}`);
+  const file = ['# Subtest: f', 'not ok 1 - f', '  ---', '  exitCode: 1', '  ...'];
+  const digest = tapDigest(['noise', ...printed, ...file, 'noise', '# end a', '# end b'], {
+    budget: 100_000,
+  });
+  assert.deepEqual(digest.lines, [
+    '(1 line left out)',
+    '# (6 lines left out)',
+    ...printed.slice(6),
+    ...file,
+    '(1 line left out)',
+    '# end a',
+    '# end b',
+  ]);
+  assert.match(
+    failureExcerpt(digest.lines.join('\n'), { maxLines: 80 }),
+    /^not ok 1 - f\n {2}exitCode: 1\n {2}printed: \|-\n {4}\(6 lines left out\)\n {4}out 7\n/,
+  );
+});
+
+test('a digest reads a coloured line with a carriage return and keeps it as it is', () => {
+  const esc = String.fromCharCode(27);
+  const run = [
+    'noise\r',
+    `${esc}[31mnot ok 1 - red${esc}[39m\r`,
+    '  ---\r',
+    "  error: 'boom'\r",
+    '  ...\r',
+  ];
+  const digest = tapDigest(run, { budget: 100_000 });
+  assert.deepEqual(digest.lines, ['(1 line left out)', ...run.slice(1)]);
+  assert.equal(
+    failureExcerpt(`${digest.lines.join('\n')}\n`, { maxLines: 80 }),
+    "not ok 1 - red\n  error: 'boom'",
+  );
 });

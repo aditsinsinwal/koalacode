@@ -22,7 +22,7 @@ import {
   statSync,
 } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { failureExcerpt } from './excerpt.ts';
+import { failureExcerpt, tapDigest } from './excerpt.ts';
 import { git } from './git.ts';
 import {
   type Finding,
@@ -60,26 +60,108 @@ export interface RunOptions {
 const EXCERPT_LINES = 80;
 
 /**
- * How much of a log is read to find what failed. A larger log may not fit in one string, and
+ * How much of a log is read whole to find what failed. A larger log may not fit in one string, and
  * reading it would throw before the results are printed.
  */
 const LOG_BYTES = 32 * 1024 * 1024;
 
+/** The part of a large log that is not read whole is read this many bytes at a time. */
+const CHUNK_BYTES = 1024 * 1024;
+
+/** A longer line of that part is cut, to this many characters: one line can be a whole file. */
+const LINE_BYTES = 4096;
+const LINE_CHARS = 400;
+
 /**
- * The text of a log. Of a log larger than `limit` bytes, the first quarter of the limit and the
- * rest from the end, with a line between them that says how much is missing.
+ * The lines of a file from `from` to `to`, read `chunk.length` bytes at a time. A line that has
+ * not ended at `to` is not among them.
  */
-export function readLog(path: string, limit = LOG_BYTES): { text: string; leftOut: number } {
+function* linesBetween(fd: number, from: number, to: number, chunk: Buffer): Generator<string> {
+  /** The start of a line that began in an earlier chunk, up to `LINE_BYTES`, and its length. */
+  let parts: Buffer[] = [];
+  let held = 0;
+  let length = 0;
+  const add = (piece: Buffer) => {
+    // A copy: the chunk is written again by the next read.
+    const part = Buffer.from(piece.subarray(0, LINE_BYTES - held));
+    parts.push(part);
+    held += part.length;
+    length += piece.length;
+  };
+  let at = from;
+  while (at < to) {
+    const read = readSync(fd, chunk, 0, Math.min(chunk.length, to - at), at);
+    if (read === 0) break;
+    at += read;
+    const data = chunk.subarray(0, read);
+    let start = 0;
+    let end = data.indexOf(10);
+    while (end !== -1) {
+      if (length === 0 && end - start <= LINE_BYTES) {
+        yield data.toString('utf8', start, end);
+      } else {
+        add(data.subarray(start, end));
+        const text = Buffer.concat(parts).toString('utf8');
+        yield length <= LINE_BYTES
+          ? text
+          : `${text.slice(0, LINE_CHARS)} (cut from ${length} bytes)`;
+        parts = [];
+        held = 0;
+        length = 0;
+      }
+      start = end + 1;
+      end = data.indexOf(10, start);
+    }
+    add(data.subarray(start));
+  }
+}
+
+export interface LogText {
+  text: string;
+  /** Bytes that are not in the text. */
+  leftOut: number;
+  /** Failing tests in those bytes that are not in the text either. */
+  unnamed: number;
+}
+
+/**
+ * The text of a log. Of a log larger than `limit` bytes: the first quarter of the limit and the
+ * rest from the end, both in whole lines, and between them what `tapDigest` keeps of the middle.
+ * So a failing test is named wherever its report lies, and the middle is never held as a whole.
+ */
+export function readLog(path: string, limit = LOG_BYTES, chunkBytes = CHUNK_BYTES): LogText {
   const size = statSync(path).size;
-  if (size <= limit) return { text: readFileSync(path, 'utf8'), leftOut: 0 };
+  if (size <= limit) return { text: readFileSync(path, 'utf8'), leftOut: 0, unnamed: 0 };
   const start = Buffer.alloc(Math.floor(limit / 4));
-  const end = Buffer.alloc(limit - start.length);
+  // One byte more than is kept: a line starts here if that byte ends the line before.
+  const end = Buffer.alloc(limit - start.length + 1);
   const fd = openSync(path, 'r');
   try {
     const first = start.subarray(0, readSync(fd, start, 0, start.length, 0));
-    const last = end.subarray(0, readSync(fd, end, 0, end.length, size - end.length));
-    const leftOut = size - first.length - last.length;
-    return { text: `${first}\n(${leftOut} bytes of the log left out)\n${last}`, leftOut };
+    // The start ends with its last whole line. With no line break, it is the start of one line.
+    const headBytes = first.lastIndexOf(10) + 1 || first.length;
+    const head = first.toString('utf8', 0, headBytes);
+    const endsAt = size - end.length;
+    const last = end.subarray(0, readSync(fd, end, 0, end.length, endsAt));
+    // The end starts after the first line break read. With none, it is the end of one long line.
+    const lineStart = last.indexOf(10) + 1 || 1;
+    const tail = last.subarray(lineStart);
+    const headLines = head.split('\n');
+    const whole = head.endsWith('\n');
+    if (whole) headLines.pop();
+    const lines = function* () {
+      yield* headLines;
+      const middle = linesBetween(fd, headBytes, endsAt + lineStart, Buffer.alloc(chunkBytes));
+      // The rest of a line that the start did not hold to its end is not a line.
+      if (!whole) middle.next();
+      yield* middle;
+    };
+    const kept = tapDigest(lines(), { budget: start.length, skip: headLines.length });
+    return {
+      text: `${head}${whole ? '' : '\n'}${kept.lines.map((line) => `${line}\n`).join('')}${tail}`,
+      leftOut: size - headBytes - tail.length,
+      unnamed: kept.unnamed,
+    };
   } finally {
     closeSync(fd);
   }
@@ -88,10 +170,17 @@ export function readLog(path: string, limit = LOG_BYTES): { text: string; leftOu
 /** What to print about a failed command: the lines worth reading, and where the rest is. */
 function failureReport(log: string, drop: RegExp | undefined): string {
   try {
-    const { text, leftOut } = readLog(log);
+    const { text, leftOut, unnamed } = readLog(log);
     const excerpt = failureExcerpt(text, { maxLines: EXCERPT_LINES, drop });
-    const note = leftOut > 0 ? `${leftOut} bytes in the middle of the log were not read.\n` : '';
-    return `${excerpt}\n${note}Full output: ${log}\n`;
+    const note =
+      leftOut > 0
+        ? `${leftOut} bytes in the middle of the log were read only for the tests that failed.\n`
+        : '';
+    const more =
+      unnamed > 0
+        ? `${unnamed} more ${unnamed === 1 ? 'test that failed there is' : 'tests that failed there are'} not shown.\n`
+        : '';
+    return `${excerpt}\n${note}${more}Full output: ${log}\n`;
   } catch (error) {
     return `Could not read the output (${error instanceof Error ? error.message : error}).\nFull output: ${log}\n`;
   }

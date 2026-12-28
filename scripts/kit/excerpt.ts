@@ -155,3 +155,138 @@ export function testSummary(output: string): TestSummary | undefined {
   }
   return { tests, pass, fail, skipped };
 }
+
+export interface DigestOptions {
+  /** How many characters of lines to keep. The line that goes past it is the last one kept. */
+  budget: number;
+  /** How many of the first lines the caller already holds. They are read and not kept again. */
+  skip?: number;
+}
+
+export interface Digest {
+  lines: string[];
+  /** Failing tests that are not among the lines, because the budget was spent. */
+  unnamed: number;
+}
+
+const FAILED = /^( *)not ok \d+ - /;
+const NOT_RUN = / # (?:TODO|SKIP)\b/;
+const COMMENT = /^ *#/;
+const TOP_PASS = /^ok \d+ - /;
+
+/** What a failing test file printed is cut to `DETAIL_LINES` lines, so more is never read. */
+const COMMENT_LINES = 40;
+
+const count = (lines: number) => (lines === 1 ? '1 line' : `${lines} lines`);
+
+/**
+ * The lines of a test run that `failureExcerpt` and `topLevelPasses` read: each failing test with
+ * its detail and the comment lines right above it, and the tests that passed at the top level.
+ * Every run of other lines becomes one line that says how many were left out. That line is not a
+ * comment, so comment lines from before it are never read as what a later test file printed.
+ *
+ * The lines are read one at a time, so the caller need not hold them all.
+ */
+export function tapDigest(lines: Iterable<string>, options: DigestOptions): Digest {
+  const out: string[] = [];
+  const skip = options.skip ?? 0;
+  let left = options.budget;
+  let unnamed = 0;
+  let index = 0;
+  /** Lines left out since the last line kept. */
+  let dropped = 0;
+  /** The comment lines just read, which a failing test may follow, and how many came before. */
+  let comments: { line: string; own: boolean }[] = [];
+  let earlier = 0;
+  /** After the title of a failing test: the line that opens its detail, if it has any. */
+  let opener: { line: string; indent: string; keep: boolean; counted: boolean } | undefined;
+  /** Inside the detail of a failing test. */
+  let block: { closer: string; indent: string; keep: boolean; counted: boolean } | undefined;
+
+  const gap = (indent = '') => {
+    if (dropped > 0) out.push(`${indent}(${count(dropped)} left out)`);
+    dropped = 0;
+  };
+  const keep = (line: string) => {
+    out.push(line);
+    left -= line.length + 1;
+  };
+  const forget = () => {
+    dropped += earlier + comments.filter((comment) => comment.own).length;
+    comments = [];
+    earlier = 0;
+  };
+  const keepComments = (indent: string) => {
+    if (earlier > 0) out.push(`${indent}# (${count(earlier)} left out)`);
+    for (const comment of comments) if (comment.own) keep(comment.line);
+    comments = [];
+    earlier = 0;
+  };
+
+  for (const raw of lines) {
+    const own = index++ >= skip;
+    const line = (raw.includes(ESC) ? raw.replace(ANSI, '') : raw).replace(/\r$/, '');
+    if (block !== undefined) {
+      const closes = line === block.closer;
+      if (block.counted && PARENT.test(line)) {
+        // A test that failed because one inside it did is not a failing test of its own.
+        unnamed--;
+        block.counted = false;
+      }
+      if (own && block.keep && (closes || left > 0)) {
+        gap(`${block.indent}  `);
+        if (closes) out.push(raw);
+        else keep(raw);
+      } else if (own) {
+        dropped++;
+      }
+      if (closes) block = undefined;
+      continue;
+    }
+    if (opener !== undefined) {
+      const { line: opens, indent, keep: kept, counted } = opener;
+      opener = undefined;
+      if (line === opens) {
+        block = { closer: `${indent}  ...`, indent, keep: kept, counted };
+        if (own && kept) keep(raw);
+        else if (own) dropped++;
+        continue;
+      }
+    }
+    const indent = FAILED.exec(line)?.[1];
+    if (indent !== undefined) {
+      const failed = !NOT_RUN.test(line);
+      const kept = failed && (!own || left > 0);
+      if (own && kept) {
+        gap();
+        keepComments(indent);
+        keep(raw);
+      } else {
+        forget();
+        if (own) dropped++;
+      }
+      const counted = failed && !kept;
+      if (counted) unnamed++;
+      opener = { line: `${indent}  ---`, indent, keep: kept, counted };
+    } else if (COMMENT.test(line)) {
+      comments.push({ line: raw, own });
+      if (comments.length > COMMENT_LINES && comments.shift()?.own) earlier++;
+    } else {
+      forget();
+      if (own && left > 0 && TOP_PASS.test(line)) {
+        gap();
+        keep(raw);
+      } else if (own) {
+        dropped++;
+      }
+    }
+  }
+  if (block !== undefined) {
+    gap(block.keep ? `${block.indent}  ` : '');
+  } else {
+    // A failing test may follow in what the caller reads next.
+    gap();
+    keepComments(/^ */.exec(comments[0]?.line ?? '')?.[0] ?? '');
+  }
+  return { lines: out, unnamed };
+}
