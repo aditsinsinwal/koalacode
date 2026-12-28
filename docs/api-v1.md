@@ -1,6 +1,6 @@
 # Server API v1
 
-Contract version: **1.6**. The exact shapes are the types in `packages/core/src/api.ts`. This page
+Contract version: **1.7**. The exact shapes are the types in `packages/core/src/api.ts`. This page
 explains how they behave. A test keeps the examples here equal to the type-checked ones.
 
 All example data is made up.
@@ -733,6 +733,9 @@ Claims paths. The default is 60 minutes, and the most is 480.
 - When a claim changes your other leases, each has an event of its own.
 - A claim that brings all your leases over their limit together is `invalidInput` for `globs`, `too-long`. Renewing is
   never refused for this. A conflict is reported before this limit, and a handoff may go over it.
+- A claim that adds a lease when you already hold 200 is `invalidInput` for `globs`, `too-many`. Leases kept for
+  you count. Give some back, or claim several globs in one lease. Splitting a lease adds one. A handoff may go over
+  this limit too.
 - An unknown `taskId` is `notFound`.
 
 Errors: `leaseConflict`, `notFound`.
@@ -2366,6 +2369,7 @@ characters, as it was sent. If redaction makes a text longer than its limit, the
 | Globs in one lease or task                        | 50                                   |
 | Globs of one claim together                       | 2,048                                |
 | Globs of all leases a member holds, together      | 8,192                                |
+| Leases a member holds                             | 200                                  |
 | Events in one batch                               | 100                                  |
 | Items on one page                                 | 100                                  |
 | Lease                                             | 60 minutes unless asked, at most 480 |
