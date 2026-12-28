@@ -239,6 +239,70 @@ export function destructiveIn(command: string, powershell: boolean): Destructive
   return SEVERITY.find((operation) => found.has(operation)) ?? null;
 }
 
+/**
+ * Issue #131. The `koala` commands the CLI marks `peopleOnly`. An agent never runs them, so a
+ * person decides as themselves. A test in this package checks the list against the CLI.
+ */
+export const PEOPLE_ONLY: readonly string[] = [
+  'approve',
+  'dashboard',
+  'deny',
+  'init',
+  'join',
+  'revoke',
+  'task',
+  'uninstall',
+  'watch',
+];
+
+/** The `koala` executable, its Windows forms, or the CLI's own entry file. */
+const KOALA = /^(koala|koalacode)(\.(exe|cmd|ps1))?$/i;
+const KOALA_ENTRY = /(^|[/\\])(koalacode|cli)[/\\]src[/\\]main\.[cm]?[jt]s$/i;
+
+/**
+ * Issue #131. The people-only `koala` command a shell line runs: its name, `''` when part of the line
+ * was not read and it mentions koala, or `null`. Any word may be the executable, so a wrapper such
+ * as `env`, `command`, `exec`, `sudo`, `npx` or `xargs` hides nothing, and the quoted line of a
+ * runner such as `sh -c` is read as a command of its own. Like the rest of this file, it reads
+ * command text and is not a security boundary.
+ */
+export function peopleOnlyIn(command: string, powershell: boolean): string | null {
+  const mentions = /koala/i.test(command);
+  if (command.length > MAX_COMMAND_CHARS) return mentions ? '' : null;
+  let found: string | null = null;
+  let unread = false;
+  const tooDeep = () => {
+    unread = true;
+  };
+  const inspect = (words: readonly string[]) => {
+    for (const [index, word] of words.entries()) {
+      const name = word.slice(Math.max(word.lastIndexOf('/'), word.lastIndexOf('\\')) + 1);
+      const args = words.slice(index + 1);
+      if (KOALA.test(name) || KOALA_ENTRY.test(word)) {
+        // As the CLI reads it: the first word that is not a flag names the command.
+        const sub = args.find((arg) => !arg.startsWith('-'));
+        if (sub !== undefined && PEOPLE_ONLY.includes(sub)) found ??= sub;
+      } else if (RUNNERS.includes(name.toLowerCase())) {
+        for (const line of args.filter((arg) => /\s/.test(arg))) {
+          quoted(line, powershell, tooDeep).forEach(inspect);
+        }
+      }
+    }
+  };
+  quoted(command, powershell, tooDeep).forEach(inspect);
+  return found ?? (unread && mentions ? '' : null);
+}
+
+/** Issue #131. The people-only `koala` command a shell tool call runs, as `peopleOnlyIn` says. */
+export function peopleOnlyCall(
+  toolName: string,
+  input: Readonly<Record<string, unknown>>,
+): string | null {
+  const command = input['command'];
+  if (!SHELL_TOOLS.includes(toolName) || typeof command !== 'string') return null;
+  return peopleOnlyIn(command, toolName === 'PowerShell');
+}
+
 /** The files of a command that is one plain `rm` or `rmdir`, with nothing for a shell to expand. */
 function removed(command: string): string[] | undefined {
   if (!/^[A-Za-z0-9_.,@%+=:/ -]+$/.test(command)) return undefined;

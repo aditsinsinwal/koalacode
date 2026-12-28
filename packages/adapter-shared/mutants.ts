@@ -1,4 +1,4 @@
-/** Issue #51. Issue #81. Pure data. Reads only the literal path checks below. */
+/** Issue #51. Issue #81. Issue #131. Pure data. Reads only the literal path checks below. */
 import type { Mutant } from '../../scripts/kit/mutants.ts';
 
 export const depthMutants: Mutant[] = [
@@ -186,3 +186,72 @@ export const rootWriteMutants: Mutant[] = (['claude-code', 'codex'] as const).ma
   description:
     'Check a write on the repository folder only after registering, so an outage in an open room lets it through.',
 }));
+
+/** Issue #131. The hooks refuse the people-only `koala` commands, behind wrappers too. */
+function peopleCheck(id: string, search: string, replacement: string, description: string): Mutant {
+  return {
+    id: `shared.people-only.${id}`,
+    gate: 'hooks refuse people-only koala commands',
+    file: 'packages/adapter-shared/src/classify.ts',
+    test: 'packages/adapter-shared/test/people-only.test.ts',
+    search,
+    replacement,
+    description,
+  };
+}
+export const peopleOnlyMutants: Mutant[] = [
+  ...(['claude-code', 'codex'] as const).map((adapter) => ({
+    id: `shared.people-only.hook.${adapter}`,
+    gate: 'hooks refuse people-only koala commands',
+    file: 'packages/adapter-shared/src/hook.ts',
+    test:
+      adapter === 'codex'
+        ? 'packages/adapter-codex/test/hooks.test.ts'
+        : 'packages/adapter-claude-code/test/gates.test.ts',
+    search: 'if (people !== null) return deny(peopleOnlyReason(people));',
+    replacement: 'if (people === undefined) return deny(peopleOnlyReason(people));',
+    description: `Let a ${adapter} agent run koala approve.`,
+  })),
+  peopleCheck(
+    'wrappers',
+    'if (KOALA.test(name) || KOALA_ENTRY.test(word)) {',
+    'if (index === 0 && (KOALA.test(name) || KOALA_ENTRY.test(word))) {',
+    'Miss koala behind env, command, exec or another wrapper.',
+  ),
+  peopleCheck(
+    'runners',
+    'quoted(line, powershell, tooDeep).forEach(inspect);',
+    '',
+    'Miss koala inside sh -c or bash -c.',
+  ),
+  peopleCheck(
+    'flags',
+    "args.find((arg) => !arg.startsWith('-'))",
+    'args[0]',
+    'Miss koala --json approve.',
+  ),
+  peopleCheck(
+    'list',
+    "  'approve',\n  'dashboard',",
+    "  'dashboard',",
+    'Leave approve off the people-only list.',
+  ),
+  peopleCheck(
+    'unread',
+    "return found ?? (unread && mentions ? '' : null);",
+    'return found;',
+    'Let a line nested too deep to read run koala.',
+  ),
+  peopleCheck(
+    'long',
+    "if (command.length > MAX_COMMAND_CHARS) return mentions ? '' : null;",
+    '',
+    'Let a line too long to read run koala.',
+  ),
+  peopleCheck(
+    'tools',
+    'if (!SHELL_TOOLS.includes(toolName) || typeof command',
+    'if (typeof command',
+    'Read the command field of a tool that runs no shell.',
+  ),
+];

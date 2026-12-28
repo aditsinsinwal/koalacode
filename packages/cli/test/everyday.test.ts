@@ -14,7 +14,7 @@ import { startStub } from './stub-server.ts';
 const MAIN = fileURLToPath(new URL('../src/main.ts', import.meta.url));
 
 test('people decide requests, inspect status and release claims', async (t) => {
-  const { call, fail, execute, secondClient, env } = await room(t);
+  const { call, fail, execute, atTerminal, secondClient, env } = await room(t);
   for (const name of ['approve', 'deny']) {
     const lease = await call<{ id: string; state: string }>('claim', `src/${name}/**`);
     assert.equal(lease.state, 'pending');
@@ -32,7 +32,10 @@ test('people decide requests, inspect status and release claims', async (t) => {
       assert.deepEqual(refusal['params'], { reason: 'person-only' });
       delete env[key];
     }
-    assert.equal((await call(name, id))['state'], name === 'approve' ? 'approved' : 'denied');
+    const decided = await atTerminal('y', name, id, '--json');
+    assert.equal(decided.exit, 0, decided.stderr);
+    const state = JSON.parse(decided.stdout)['state'];
+    assert.equal(state, name === 'approve' ? 'approved' : 'denied');
     await call('release', lease.id);
     assert.deepEqual((await call('status'))['leases'], []);
   }
