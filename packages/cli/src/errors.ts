@@ -7,6 +7,9 @@
 import { describeFailure, ERROR_CODES, type Failure, type Message } from '@koalacode/core';
 import type { ConfigCode } from './config/index.ts';
 
+/** Removes control, bidirectional and zero-width characters, which can rewrite a terminal. */
+export const printable = (text: string) => text.replace(/[\p{C}\p{Zl}\p{Zp}]/gu, '');
+
 export const EXIT = {
   ok: 0,
   refused: 1,

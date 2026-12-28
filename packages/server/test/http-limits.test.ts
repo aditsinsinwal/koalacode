@@ -16,7 +16,6 @@ import {
   NOT_JSON,
   newRoom,
   newServer,
-  notYet,
   ok,
   probe,
   type Running,
@@ -54,7 +53,7 @@ test('a token may send 100 at once and 20 a second after that', async (t) => {
   refused(await send(), slowDown(1));
   // What was refused did not count.
   room.ticks.now += 1;
-  refused(await send(), notYet);
+  ok(await send());
   refused(await send(), slowDown(1));
   room.ticks.now += 1000;
   assert.equal(await burst(send, 21), 20);
@@ -78,8 +77,8 @@ test('each token has its own count, also for one member', async (t) => {
   const second = ok(await join_(room, await invite(room, ana.id))).token;
   freeze(room);
   await burst(() => probe(room, ana.token), 101);
-  refused(await probe(room, second), notYet);
-  refused(await probe(room, room.owner.token), notYet);
+  ok(await probe(room, second));
+  ok(await probe(room, room.owner.token));
   // The address does not matter for a token.
   refused(await probe(room, ana.token, { [FROM]: '192.0.2.1' }), slowDown(1));
 });
@@ -124,7 +123,7 @@ test('failed and open requests of an address count together', async (t) => {
 
   refused(await probe(room, secret('kc')), slowDown(3), 'unknown token');
   refused(await join_(room, code), slowDown(3), 'join');
-  refused(await probe(room, ana.token), notYet, 'a valid token from the same address');
+  assert.equal((await probe(room, ana.token)).status, 200, 'a valid token, same address');
   refused(await anonymous(room, '192.0.2.1'), badToken('missing'), 'another address');
   room.ticks.now += 3000;
   ok(await join_(room, code));
@@ -224,5 +223,5 @@ test('the counts of many addresses do not fill the memory', async (t) => {
   assert.ok(largest <= MOST_COUNTED, `${largest} counts are kept`);
   for (const status of statuses) assert.ok(status === 401 || status === 429, String(status));
   // Someone with a token never notices.
-  refused(await probe(room, room.owner.token), notYet);
+  ok(await probe(room, room.owner.token));
 });

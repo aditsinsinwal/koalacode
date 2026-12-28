@@ -1,15 +1,17 @@
 /**
- * KC-111. KC-112. Records what happened, with who did it.
+ * KC-111. KC-112. KC-119. KC-125. Records what happened, with who did it.
  *
  * Reads and writes: the store, through the transaction it is given.
  */
 import {
   type Actor,
+  type Channel,
   canSeeEvent,
   type EventData,
   type EventKind,
   type HumanPrincipal,
   type Id,
+  LIMITS,
   type Member,
   type RequestContext,
   type RoomEvent,
@@ -37,13 +39,34 @@ export function findVisible(tx: ReadTx, member: Member, id: Id): RoomEvent | nul
   return event !== null && isVisible(event, member) ? event : null;
 }
 
-/** Returns the id of the new event. */
+/** The event log, newest first. Reads only as far back as it is asked for. */
+export function* newestEvents(tx: ReadTx): Generator<RoomEvent, void> {
+  let before: Id | null = null;
+  do {
+    const batch: RoomEvent[] = tx.eventsBefore({ before, limit: LIMITS.pageSize }) ?? [];
+    yield* batch;
+    before = batch.at(-1)?.event_id ?? null;
+  } while (before !== null);
+}
+
+/** About items that everyone sees anyway, so these are shared from a private session too (D-116, 8). */
+const ALWAYS_SHARED: ReadonlySet<EventKind> = new Set<EventKind>([
+  'goal.set',
+  'decision.recorded',
+  'task.created',
+  'task.changed',
+]);
+
+/** Private when the session is, or the item it is about (D-115, 2; D-116, 8). Returns the id of the new event. */
 export function record<K extends EventKind>(
   tx: WriteTx,
   { actor, context }: { actor: Actor; context: RequestContext },
   kind: K,
   data: EventData[K],
+  itemChannel: Channel = 'shared',
 ): Id {
+  const sessionChannel =
+    actor.sessionId === null || ALWAYS_SHARED.has(kind) ? 'shared' : tx.channelOf(actor.sessionId);
   return append(tx, kind, data, {
     actor_id: actor.principal,
     on_behalf_of: actor.onBehalfOf,
@@ -51,7 +74,7 @@ export function record<K extends EventKind>(
     correlation_id: context.correlationId,
     client: context.client,
     model: actor.sessionId === null ? 'unknown' : context.model,
-    channel: actor.sessionId === null ? 'shared' : tx.channelOf(actor.sessionId),
+    channel: itemChannel === 'shared' ? sessionChannel : 'private',
   });
 }
 

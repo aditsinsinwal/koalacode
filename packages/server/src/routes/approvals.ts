@@ -10,25 +10,22 @@ import * as core from '@koalacode/core';
 import { newId } from '../access.ts';
 import { record } from '../record.ts';
 import { need, refuseItem } from '../refusal.ts';
-import { approvalsFor, currentApprovals, guardsOf, settingsOf } from '../rules.ts';
+import { approvalsFor, currentApprovals, guardsOf, pageOf, settingsOf } from '../rules.ts';
 import type { ReadTx, WriteTx } from '../store/store.ts';
 import type { Call } from './route.ts';
 
-/** The cursor is the id of the last approval on the page before. */
 export function readApprovals(
   { query }: Call<'GET /v1/approvals'>,
   tx: ReadTx,
 ): ResponseOf<'GET /v1/approvals'> {
-  const { state, actionClass, cursor, limit = core.LIMITS.pageSize } = query;
-  const all = currentApprovals(tx).reverse();
-  const last = all.findIndex(({ id }) => id === cursor);
-  if (cursor !== undefined && last === -1) refuseItem();
-  const found = all
-    .slice(last + 1)
-    .filter((each) => state === undefined || each.state === state)
-    .filter(({ subject }) => actionClass === undefined || subject.actionClass === actionClass);
-  const items = found.slice(0, limit);
-  return { items, nextCursor: found.length > limit ? (items.at(-1)?.id ?? null) : null };
+  const { state, actionClass } = query;
+  return pageOf(
+    currentApprovals(tx).reverse(),
+    query,
+    (each) =>
+      (state === undefined || each.state === state) &&
+      (actionClass === undefined || each.subject.actionClass === actionClass),
+  );
 }
 
 export const readApproval = (

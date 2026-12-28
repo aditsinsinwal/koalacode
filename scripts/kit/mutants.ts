@@ -29,7 +29,7 @@ export interface Mutant {
   test: string;
 }
 
-const pending = [['channel filter on handoffs and nudges', 'KC-119']].map(([gate, task]) => ({
+const pending = [['tokens end when a member is forgotten', 'KC-126']].map(([gate, task]) => ({
   gate,
   task,
   result: 'pending',
@@ -221,7 +221,12 @@ export async function mutants(root: string, args: string[]): Promise<number> {
   try {
     const { coreMutants } = await import('../../packages/core/mutants.ts');
     const { serverMutants } = await import('../../packages/server/mutants.ts');
-    const report = await runMutants(root, [...coreMutants, ...serverMutants], args);
+    const { claudeCodeMutants } = await import('../../packages/adapter-claude-code/mutants.ts');
+    const report = await runMutants(
+      root,
+      [...coreMutants, ...serverMutants, ...claudeCodeMutants],
+      args,
+    );
     if (json) console.log(JSON.stringify(report));
     else {
       if ('catalogue' in report) {

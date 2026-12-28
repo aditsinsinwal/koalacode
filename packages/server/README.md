@@ -51,7 +51,7 @@ To add an endpoint of the contract:
    ([D-114](../../docs/decisions/D-114-sessions.md)).
 
 `record` in `src/record.ts` writes an event for the one who is acting, on the channel of their session.
-A handler that reads the log uses `isVisible` or `findVisible` from the same file. `src/rules.ts` has what
+A handler that reads the log uses `isVisible`, `findVisible` or `newestVisible` from the same file. `src/rules.ts` has what
 handlers share ([D-113](../../docs/decisions/D-113-leases-and-approvals.md)). `actorOf` finds who acts,
 and `asSession` records as a session, whoever sent the request.
 

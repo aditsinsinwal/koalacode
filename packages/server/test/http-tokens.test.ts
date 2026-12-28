@@ -10,7 +10,6 @@ import {
   joined,
   newRoom,
   newServer,
-  notYet,
   ok,
   probe,
   raw,
@@ -67,7 +66,7 @@ test('a missing or malformed header is a missing token', async (t) => {
 test('the case of the scheme does not matter', async (t) => {
   const room = await newRoom(t);
   for (const scheme of ['bearer', 'BEARER']) {
-    refused(await withHeader(room, `${scheme} ${room.owner.token}`), notYet, scheme);
+    assert.equal((await withHeader(room, `${scheme} ${room.owner.token}`)).status, 200, scheme);
   }
 });
 

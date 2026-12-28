@@ -45,7 +45,7 @@ function fixture(t: TestContext, catalogue: Mutant[] = [killed, survivor]) {
   const root = join(base, 'repo');
   const temp = join(base, 'tmp');
   mkdirSync(temp);
-  for (const name of ['core', 'server'])
+  for (const name of ['core', 'server', 'adapter-claude-code'])
     mkdirSync(join(root, 'packages', name), { recursive: true });
   cpSync(join(import.meta.dirname, '..'), join(root, 'scripts'), { recursive: true });
   const write = (name: string, data: string) => writeFileSync(join(root, name), data);
@@ -55,6 +55,7 @@ function fixture(t: TestContext, catalogue: Mutant[] = [killed, survivor]) {
   );
   write('packages/core/mutants.ts', `export const coreMutants = ${JSON.stringify(catalogue)};`);
   write('packages/server/mutants.ts', 'export const serverMutants = [];');
+  write('packages/adapter-claude-code/mutants.ts', 'export const claudeCodeMutants = [];');
   write('value.ts', original);
   write(
     'value.test.ts',

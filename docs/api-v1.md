@@ -100,6 +100,8 @@ agent session. This guards against mistakes. It is not a security boundary.
 - Leases and approvals are always visible to every member, even from a private session, because
   others have to work around them. They hold paths and ids, never text. The same goes for their
   events.
+- The goal, decisions and tasks have no channel, so every member sees them. The events `goal.set`,
+  `decision.recorded`, `task.created` and `task.changed` are `shared` even from a private session.
 - An event is shown whole or not at all, so that its hash can be checked. Its `causation_id` or
   `prev_hash` may therefore name an event you can't see.
 
@@ -922,7 +924,7 @@ Response:
 
 The brief as text for an agent's context. Without `since` it is the full brief, for session start.
 With `since`, a `cursor` from an earlier brief, it is only what changed, and `text` is empty when
-nothing did. `budget` can lower the room's token budget, not raise it.
+nothing did. If the server can't tell what changed since then, the answer is the full brief, with `kind: "full"`. `budget` can lower the room's token budget, not raise it.
 
 - Over the budget, the activity digest is dropped first, then the oldest items. The goal, your role and
   your own leases always stay. In a delta, so do the results of your own approval requests.
@@ -1130,7 +1132,7 @@ Response:
 Changes only the fields you send. To take or pass on a task, send `assigneeId` with
 `expectedAssigneeId`, who you think has it now. If that is out of date, the answer is
 `alreadyClaimed`, so two people racing for a task get one winner. When the task has become
-unassigned instead, the change goes through.
+unassigned instead, the change goes through. Any member who isn't forgotten can be the assignee, also a viewer.
 
 Errors: `notFound`, `alreadyClaimed`.
 
@@ -1270,6 +1272,7 @@ Response:
 
 Takes the work over. Only the recipient can. Leases that are still pending move to the calling
 session with new fences. Leases that expired are left out, so claim them again.
+Without a session, the leases stay pending for the person, who gets them with their next claim.
 
 Errors: `notFound`, `alreadyDecided`.
 
@@ -2272,7 +2275,7 @@ Example:
 ## Limits
 
 Anything over a limit is refused with `invalidInput`, never cut short. Text is counted in
-characters.
+characters, as it was sent. If redaction makes a text longer than its limit, the stored text is cut there.
 
 | What                                              | Limit                                |
 | ------------------------------------------------- | ------------------------------------ |

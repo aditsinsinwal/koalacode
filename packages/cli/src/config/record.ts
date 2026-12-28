@@ -39,18 +39,16 @@ function object(value: unknown, keys: readonly string[]): value is Record<string
   );
 }
 
+export const validName = (name: unknown) =>
+  typeof name === 'string' && /^[^\p{C}\p{Zl}\p{Zp}]{1,120}$/u.test(name);
+
 function named(value: unknown): value is { id: string; name: string } {
   if (!object(value, ['id', 'name'])) return false;
   const { id, name } = value;
-  return (
-    typeof id === 'string' &&
-    /^[A-Za-z0-9_-]{1,64}$/.test(id) &&
-    typeof name === 'string' &&
-    /^[^\p{C}\p{Zl}\p{Zp}]{1,120}$/u.test(name)
-  );
+  return typeof id === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(id) && validName(name);
 }
 
-function serverUrl(value: unknown): boolean {
+export function validServerUrl(value: unknown): boolean {
   if (typeof value !== 'string' || !/^https?:\/\/[^\s?#]+$/.test(value) || !URL.canParse(value)) {
     return false;
   }
@@ -58,7 +56,7 @@ function serverUrl(value: unknown): boolean {
   return url.username === '' && url.password === '';
 }
 
-const timestamp = (value: unknown) =>
+export const timestamp = (value: unknown) =>
   typeof value === 'string' &&
   /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value) &&
   !Number.isNaN(Date.parse(value));
@@ -68,7 +66,7 @@ export function isRoomRecord(value: unknown): value is RoomRecord {
     object(value, KEYS) &&
     value['version'] === 1 &&
     typeof value['gitCommonDir'] === 'string' &&
-    serverUrl(value['serverUrl']) &&
+    validServerUrl(value['serverUrl']) &&
     named(value['room']) &&
     named(value['member']) &&
     (value['expiresAt'] === null || timestamp(value['expiresAt'])) &&

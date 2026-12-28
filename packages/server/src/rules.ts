@@ -1,5 +1,6 @@
 /**
- * KC-113. KC-114. What handlers share: who acts and claims, how a session ends, what is not over, and approvals.
+ * KC-113. KC-114. KC-119. KC-125. What handlers share: who acts and claims, how a session ends, what is not over,
+ * approvals, lists, and what an item says and names.
  *
  * Reads and writes: the store, through the transaction it is given.
  */
@@ -9,24 +10,34 @@ import {
   type AgentPrincipal,
   type Approval,
   type ApprovalSubject,
+  type Authorship,
   type Claimant,
+  checkDecider,
   type EventData,
   expireApprovals,
   type GuardedAction,
+  type Handoff,
   type Id,
   type KnownSession,
   type Lease,
+  type LeaseChange,
   type LeaseEventData,
+  LIMITS,
+  type Member,
+  type MemberSummary,
+  type Nudge,
+  type Page,
   protectedPaths,
   type RepoGlob,
   type RequestContext,
   type RoomSettings,
+  redact,
   resolveActor,
   type SaltedHash,
 } from '@koalacode/core';
 
 import { record } from './record.ts';
-import { need } from './refusal.ts';
+import { need, refuseItem } from './refusal.ts';
 import type { ReadTx, WriteTx } from './store/store.ts';
 
 export function settingsOf(tx: ReadTx): RoomSettings {
@@ -91,6 +102,19 @@ export function currentApprovals(tx: ReadTx): Approval[] {
   return stored.map((approval) => expired.get(approval.id) ?? approval);
 }
 
+/**
+ * Whether the member asked for an approval or can decide it. An agent session sees what its person can
+ * decide.
+ */
+export function concernsMember(tx: ReadTx, { id, role }: Member): (approval: Approval) => boolean {
+  const { approvalPolicy } = settingsOf(tx);
+  const members = tx.members();
+  const decider = { principal: `human:${id}`, role } as const;
+  return (approval) =>
+    approval.onBehalfOf === decider.principal ||
+    checkDecider(approvalPolicy, approval, decider, 'approved', members).ok;
+}
+
 /** What every event about a lease says. */
 export const leaseFacts = ({ id: leaseId, globs, fence, expiresAt }: Lease): LeaseEventData => ({
   leaseId,
@@ -98,6 +122,69 @@ export const leaseFacts = ({ id: leaseId, globs, fence, expiresAt }: Lease): Lea
   fence,
   expiresAt,
 });
+
+/**
+ * Records what a change did to the leases it took globs from, and to those it ended (D-113, 7). The ids in
+ * `takers` have an event of their own.
+ */
+export function recordGivers(
+  tx: WriteTx,
+  by: { actor: Actor; context: RequestContext },
+  leases: readonly Lease[],
+  { changed, ended }: LeaseChange,
+  takers: ReadonlySet<Id>,
+): void {
+  const left = new Map(changed.map((lease) => [lease.id, lease]));
+  for (const before of leases) {
+    if (takers.has(before.id)) continue;
+    const after = left.get(before.id);
+    if (after !== undefined) record(tx, by, 'lease.renewed', leaseFacts(after));
+    if (ended.includes(before.id)) record(tx, by, 'lease.released', leaseFacts(before));
+  }
+}
+
+/** Those for this member that nobody has accepted, newest first. */
+export const openHandoffs = (tx: ReadTx, memberId: Id): Handoff[] =>
+  tx.memory.handoffs().filter(({ state, to }) => state === 'open' && to.memberId === memberId);
+
+/** Those to this member, newest first. */
+export const unreadNudges = (tx: ReadTx, memberId: Id): Nudge[] =>
+  tx.memory.nudges().filter(({ toMemberId, readAt }) => toMemberId === memberId && readAt === null);
+
+export const summaryOf = ({ id, name, role }: Member): MemberSummary => ({ id, name, role });
+
+/** Refuses one that is unknown or forgotten. */
+export function memberOf(tx: ReadTx, id: Id): Member {
+  const member = tx.member(id);
+  return member === null || member.state === 'forgotten' ? refuseItem() : member;
+}
+
+export const authorship = ({ actor }: { actor: Actor }, tx: ReadTx): Authorship => ({
+  createdBy: actor.principal,
+  onBehalfOf: actor.onBehalfOf,
+  createdAt: tx.now,
+});
+
+/** What is stored of a text: redacted, and cut when that made it longer than its limit (D-115, 11). */
+export const storedText = (text: string, limit: number): string =>
+  Array.from(redact(text)).slice(0, limit).join('');
+
+/**
+ * One page of a list. `visible` has only what the member can see, so a cursor that names anything else is
+ * unknown. The cursor is the id of the last item on the page before. That item may have changed since,
+ * so it is looked up before `keep` filters.
+ */
+export function pageOf<T extends { id: Id }>(
+  visible: readonly T[],
+  { cursor, limit = LIMITS.pageSize }: { cursor?: Id; limit?: number },
+  keep: (item: T) => boolean = () => true,
+): Page<T> {
+  const last = visible.findIndex(({ id }) => id === cursor);
+  if (cursor !== undefined && last === -1) refuseItem();
+  const found = visible.slice(last + 1).filter(keep);
+  const items = found.slice(0, limit);
+  return { items, nextCursor: found.length > limit ? (items.at(-1)?.id ?? null) : null };
+}
 
 type DecidedCall = Pick<
   EventData['tool.decided'],

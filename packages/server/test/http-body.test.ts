@@ -16,7 +16,6 @@ import {
   NOT_JSON,
   newRoom,
   newServer,
-  notYet,
   ok,
   probe,
   type RawOptions,
@@ -68,7 +67,7 @@ test('a body that is too large is refused before it has ended', async (t) => {
     const headers = length === undefined ? {} : { 'Content-Length': length };
     refused(await join(room, body, { headers, unfinished: true }), tooLarge, name);
   }
-  refused(await probe(room, room.owner.token), notYet, 'the server goes on');
+  assert.equal((await probe(room, room.owner.token)).status, 200, 'the server goes on');
 });
 
 test('a client that sends far too much gets its answer, and can go on', async (t) => {
@@ -217,7 +216,7 @@ test('a client that breaks off changes nothing, and the server goes on', async (
       });
     }
   }
-  refused(await probe(room, token), notYet);
+  ok(await probe(room, token));
   assert.deepEqual(dump(room.raw()), before);
   // Nobody got an answer, so the log shows none, and no failure of the server.
   assert.equal(room.log.length, room.answers.length);
