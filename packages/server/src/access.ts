@@ -1,9 +1,9 @@
 /**
- * KC-111. KC-130. Tokens, invite codes, the setup code and the dashboard's secrets: making, storing and checking them (D-111).
+ * KC-111. KC-130. KC-147. Tokens, invite codes, the setup code and the dashboard's secrets: making, storing and checking them (D-111).
  *
  * Reads and writes: random bytes, and the store through the transaction it is given.
  */
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 
 import {
   type Id,
@@ -25,8 +25,18 @@ export const hashOf = (secret: string): string => digest(secret).toString('hex')
 
 export const newId = (prefix: 'r' | 'm' | 'e' | 'l' | 'a' | 'd' | 't' | 'h' | 'n' | 'k'): Id =>
   `${prefix}_${random(16)}`;
-/** The key of every `SaltedHash` in a room. */
-export const newSalt = (): string => random(32);
+/**
+ * The key of a member's `SaltedHash`es (D-126). It comes from a salt that never leaves the server, made for the
+ * room's first session. So nobody can work out another member's key.
+ */
+export function memberKey(tx: WriteTx, memberId: Id): string {
+  let salt = tx.key('member_salt');
+  if (salt === null) {
+    salt = random(32);
+    tx.addKey('member_salt', salt);
+  }
+  return createHmac('sha256', salt).update(memberId).digest('base64url');
+}
 
 /** The code that makes the room. It is only ever in memory. */
 export class SetupCode {

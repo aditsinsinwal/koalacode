@@ -97,8 +97,8 @@ export interface ReadTx {
   token(hash: string): KnownToken | null;
   /** How many of a member's tokens can still be used. */
   usableTokens(memberId: Id): number;
-  /** A secret. `null` before the room is made. */
-  key(name: 'hash_salt'): string | null;
+  /** A secret. `null` until it is made. */
+  key(name: 'member_salt'): string | null;
   /** Oldest first. */
   checkpoints(): Checkpoint[];
   /** The public key for their signatures, base64url. `null` before the first checkpoint. */
@@ -146,7 +146,7 @@ export interface WriteTx extends ReadTx {
   /** Cancels a member's tokens and unused invites. Returns how many tokens could still be used. */
   revokeAccess(memberId: Id): number;
   /** Works once for each name. */
-  addKey(name: 'hash_salt', value: string): void;
+  addKey(name: 'member_salt', value: string): void;
 }
 
 interface SessionRow extends Omit<KnownSession, 'ended'> {

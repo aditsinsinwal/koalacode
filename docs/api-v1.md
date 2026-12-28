@@ -379,8 +379,8 @@ Starts or resumes an agent session. Call it at `SessionStart`.
 - `sessionId` is the client's own id. Sending a known one again resumes it, even after it ended. An id
   that belongs to another member gives `principalUnresolved`.
 - The body names the session, so `Koala-Session` and `Koala-Subagent` are not looked at here.
-- `hashSalt` is the key for every `SaltedHash`. Every member's client gets it, so hashes hide text
-  from people who only have the log, not from members.
+- `hashSalt` is the key for every `SaltedHash` that this member's clients send. It is the same in all their
+  sessions, and each member has another one. So hashes hide text from the other members, but not from whoever runs the server.
 - `handoffs` lists the open handoffs addressed to this member and client. To take one over, call its
   `accept` endpoint.
 - `channel` sets the channel of the session's events. The default is `shared`.

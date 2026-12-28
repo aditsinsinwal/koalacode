@@ -1,5 +1,5 @@
 /**
- * KC-110. KC-111. KC-112. KC-113. KC-114. KC-119. KC-120. KC-125. KC-126. KC-127. KC-128. KC-130. KC-132. KC-133. KC-136. KC-137. Pure data. Reads only the literal changes below, one per fresh copy.
+ * KC-110. KC-111. KC-112. KC-113. KC-114. KC-119. KC-120. KC-125. KC-126. KC-127. KC-128. KC-130. KC-131. KC-132. KC-133. KC-136. KC-137. KC-147. Pure data. Reads only the literal changes below, one per fresh copy.
  */
 import type { Mutant } from '../../scripts/kit/mutants.ts';
 
@@ -1104,6 +1104,31 @@ export const serverMutants = [
     'dashboard-requests',
   ),
   change(
+    'session.room-salt',
+    'prompt hash',
+    'access',
+    "createHmac('sha256', salt).update(memberId).digest('base64url')",
+    'salt',
+    "Give every member the key to check guesses about the others' prompts.",
+    'http-sessions',
+  ),
+  change(
+    'session.old-salt',
+    'prompt hash',
+    'access',
+    "let salt = tx.key('member_salt');",
+    "let salt = tx.key('hash_salt' as 'member_salt') ?? tx.key('member_salt');",
+    "Make the members' keys from a salt that every member of an older room has.",
+    'http-sessions',
+  ),
+  change(
+    'session.one-key',
+    'prompt hash',
+    'access',
+    '.update(memberId)',
+    ".update('')",
+    'Give every member the same key.',
+    'http-sessions',
     'events.newest-hidden',
     'channel filter on each read path',
     'record',
@@ -1156,5 +1181,32 @@ export const serverMutants = [
     '[',
     'Show the whole list for a query that the API refuses.',
     'dashboard-lists',
+  ),
+  change(
+    'dashboard.leak-handoff',
+    'channel filter on each read path',
+    'routes/handoffs',
+    '.filter((handoff) => canSeeHandoff(handoff, viewer))',
+    '',
+    'Show private handoffs to everyone who opens the dashboard.',
+    'dashboard-private',
+  ),
+  change(
+    'dashboard.leak-event',
+    'channel filter on each read path',
+    'record',
+    'if (isVisible(event, member)) yield event;',
+    'yield event;',
+    'Show private events to everyone who opens the dashboard.',
+    'dashboard-private',
+  ),
+  change(
+    'dashboard.leak-cursor',
+    'channel filter on each read path',
+    'record',
+    'return event !== null && isVisible(event, member) ? event : null;',
+    'return event;',
+    'Let an address tell that a hidden event exists.',
+    'dashboard-private',
   ),
 ];
