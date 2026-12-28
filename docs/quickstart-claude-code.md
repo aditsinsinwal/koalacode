@@ -37,8 +37,8 @@ Skip this if someone sent you an invite link.
    Members on other computers need an HTTPS address: add `--host`, `--tls-cert`, `--tls-key` and
    `--name`, as in [the two-person check](manual-checks/kc-900.md) and
    [D-118](decisions/D-118-starting-the-server.md). Use the computer's address on a private network
-   your team shares for `--host`, not a public address: the room would then be open to anyone on
-   the internet, and a token lasts until an owner revokes it with `koala revoke`
+   your team shares for `--host`, not a public address: anyone on the internet could then reach the
+   server, and a token works until an owner revokes it with `koala revoke`
    ([troubleshooting](troubleshooting.md#a-lost-or-exposed-token)).
 2. In another terminal, in a disposable admin repository (a new folder with `git init`, not your
    project), run `koala init` and answer:
