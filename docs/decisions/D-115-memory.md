@@ -11,8 +11,9 @@ log says about private ones.
 
 1. **Every text is redacted before it is stored**, with core's `redact`, as brief §10 asks. The answer shows the stored text.
    So does a branch or worktree name. Ids are kept as they are, and a glob with a secret is refused (D-113, 10).
-2. **The event of a handoff or nudge is private when the item or the session is.** A private nudge from a shared session
-   never shows in the shared log. Accepting and reading use the item's channel in the same way.
+2. **The event of a private handoff or nudge is private.** A private nudge from a shared session never shows in the shared log.
+   Accepting and reading use the item's channel in the same way. The event of a shared nudge is private when the session is,
+   and that of a shared handoff is shared (D-116, 8).
 3. **What an item names must exist**, or the answer is `notFound`: the replaced decision, a task, leases, and a member who is
    not forgotten. A private handoff that the caller can't see doesn't exist for them.
 4. **Any session of the recipient may accept a handoff**, whatever `to.client` says. The client is a hint for who is
