@@ -103,8 +103,7 @@ No koala room token was found (only tracked files were checked).
 lines above end in a next step and are still fine. They are checks that were not run: the two Codex
 lines (`koala doctor` does not test Codex yet) and hook registration, a Claude Code line you can ignore if
 you use only Codex. With a keychain, the token file line reads "This room uses the keychain instead of a token
-file." and the fail mode line says it was not checked; both are fine too. If the exit code is not 0,
-`koala doctor --json` marks the line to act on with `"result": "failed"`. Look its sentence up in
+file." and the fail mode line says it was not checked; both are fine too. If the exit code is not 0, act on the lines that `koala doctor --json` marks with `"result": "failed"` or with an `"exit"`. A repository that has not joined has no failed line: "You are not signed in to this room." is `not_run` with `"exit": 4`. Look each sentence up in
 [troubleshooting](troubleshooting.md#koala-doctor-lines).
 
 ## Set up Codex for this project

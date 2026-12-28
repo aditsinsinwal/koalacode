@@ -262,6 +262,9 @@ computer with no keychain tool uses a private file instead.
 
 > Run the command again. If it keeps happening, report it.
 
+**Cause:** a bug. The cause is not printed, because it could contain a token. **Fix:** open an issue
+with the command (no links or tokens) and the exit code, which is 5.
+
 ### A lost or exposed token
 
 Cancelling (revoking) a member's token is not built into the `koala` command yet, and there is no
@@ -279,11 +282,6 @@ What does work: the owner invites you again under a **new member name**, with
 `koala init --resume --members <new-name>:<role>`. You run `koala uninstall`, then
 `koala join '<new-invite-link>'`. The old member and its token stay in the room. Each "join again
 with a new link" on this page means this.
-
-### When nothing else fits
-
-**Cause:** a bug. The cause is not printed, because it could contain a token. **Fix:** open an issue
-with the command (no links or tokens) and the exit code, which is 5.
 
 ## Typing a command
 
@@ -650,19 +648,23 @@ them, not you, so ask it what it was told.
 
 **Cause:** the hook started, found a room for the folder, and then could not finish its check.
 Causes: a payload it could not read, or whose session or agent id koalacode cannot use (for
-example after an update of Claude Code or Codex); its state folder `~/.koalacode/hooks` could not
-be written; or an unexpected error inside the hook. The cause is not shown, because it could hold
+example after an update of Claude Code or Codex); its state folder could not be written or is
+missing; or an unexpected error inside the hook. The state folder is the one Claude Code names in
+`CLAUDE_PLUGIN_DATA`, which must be an absolute path, and `~/.koalacode/hooks` for Codex. The cause is not shown, because it could hold
 tool input or a token. Claude Code still lets reads through; Codex blocks every checked call.
-**Fix:** run `koala doctor`, check that `~/.koalacode` is yours and writable, and update koalacode
+**Fix:** run `koala doctor`, check that the state folder is yours and writable, and update koalacode
 and the client to supported versions. Don't switch the hooks off to get past it.
 
 **A hook that fails to start** cannot print that sentence. If Node is not on the `PATH` the client
 uses, the hook command is not found, `npm ci` was not run, or the checkout moved, you see the
 shell's "command not found" or a Node error such as `ERR_MODULE_NOT_FOUND` instead, and nothing is
-checked. Claude Code treats that as a hook error that does not block, so **the call goes ahead**.
-What Codex does is not documented; assume the call goes ahead there too. **Fix:** run `koala doctor`
+checked. In Claude Code, the plugin marks its `PreToolUse` hooks for every tool except Read, Glob
+and Grep with `onFailure: "block"`, so a hook that cannot start **blocks every change**, and only
+reads go ahead (see [the Claude Code notes](platform/claude-code.md)). What Codex does is not
+documented; assume the call goes ahead there. **Fix:** run `koala doctor`
 in a terminal with the same `PATH` as the client, run `npm ci` in the checkout, and restart the
-client. Until then, koalacode is not checking that client's calls.
+client. Until then, koalacode checks nothing in that client: Claude Code refuses changes and
+Codex may let them through.
 
 > Path {n} exceeds the limit of {limit} parts. Shorten that path or retry the other files separately.
 
@@ -678,10 +680,13 @@ The MCP tools put the sentence, its code and the next step in one answer:
 
 `koala doctor` prints one line per check, with its next step in the same line. It exits with the
 most serious exit code among them, so **the exit code is what tells you whether to act**: 0 means
-nothing failed. A good setup still prints three lines with a next step: "koalacode has no Codex
+nothing needs you. A good setup still prints three lines with a next step: "koalacode has no Codex
 adapter yet" twice, and "Claude Code hook registration was not checked". Those are checks that were
 not run, not failures. `koala doctor --json` gives each check's `result`: `passed`, `failed`,
-`not_run` or `not_applicable`. Act on the `failed` ones.
+`not_run` or `not_applicable`, and an `exit` on each check that needs you. Act on any line whose
+`result` is `failed`, and on any line with an `exit`, whenever the exit code is not 0. A repository
+that has not joined is the example: "You are not signed in to this room." is `not_run` with
+`"exit": 4`, no line is `failed`, and `koala doctor` exits with 4.
 
 > The koala command on PATH is missing or does not point to this installation ({version}).
 
