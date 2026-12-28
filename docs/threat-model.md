@@ -49,8 +49,8 @@ defend against a determined, malicious member.
   rule: only the sender and the person a nudge is for can read it. Asking for a hidden item gives
   the same answer as asking for one that doesn't exist.
 - **Test:** `packages/server/test/http-private.test.ts` on the API,
-  `packages/server/test/http-brief.test.ts` on the brief. Private content on every page of the
-  dashboard: not_run
+  `packages/server/test/http-brief.test.ts` on the brief,
+  `packages/server/test/dashboard-private.test.ts` on every page of the dashboard
 
 ## Stolen room token
 

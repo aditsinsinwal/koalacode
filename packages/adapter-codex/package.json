@@ -11,7 +11,7 @@
     ".": "./src/index.ts"
   },
   "bin": {
-    "koalacode-codex-hook": "./src/main.ts"
+    "koalacode-codex-hook": "./bin/koalacode-codex-hook.mjs"
   },
   "scripts": {
     "test:fixtures": "node --import ../../scripts/test-setup/no-network.mjs --test \"test/**/*.test.ts\""

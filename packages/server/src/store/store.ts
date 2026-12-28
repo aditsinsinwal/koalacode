@@ -1,5 +1,5 @@
 /**
- * KC-110. The room's store: one SQLite file that holds one room (D-110).
+ * KC-110. KC-120. The room's store: one SQLite file that holds one room (D-110, D-121).
  *
  * Reads and writes: the file it is given, with its `-wal` and `-shm` files, and the clock it is given.
  */
@@ -23,6 +23,11 @@ export interface Store {
    * asynchronous, and it can't start another transaction.
    */
   write<T>(work: (tx: WriteTx) => T): T;
+  /**
+   * Moves the write-ahead log into the file and empties it. While something else reads the store, some or
+   * all of it stays, and that is no error.
+   */
+  emptyLog(): void;
   /** Safe to call twice. */
   close(): void;
 }
@@ -31,7 +36,7 @@ export interface OpenFailure {
   ok: false;
   /**
    * - `storeNewer`: a newer version of koalacode made the file.
-   * - `storeDamaged`: it is not a store, or its log does not end where it should.
+   * - `storeDamaged`: it is not a store, or its log does not start or end where it should.
    * - `storeBusy`: another process has it locked.
    * - `storeUnavailable`: it can't be opened or made.
    */
@@ -57,6 +62,8 @@ export function openStore(options: {
     db = new DatabaseSync(file, { timeout: BUSY_TIMEOUT_MS, enableForeignKeyConstraints: true });
     // Without `fullfsync`, a power cut on macOS could undo a commit, and a fence could be given out twice.
     db.exec('pragma journal_mode = wal; pragma synchronous = full; pragma fullfsync = on');
+    // Before the migrations, because they move text too.
+    db.exec('pragma secure_delete = on');
     db.function('event_fits', { deterministic: true }, (body, prev) =>
       eventFits(String(body), prev === null ? null : String(prev)),
     );
@@ -94,6 +101,9 @@ function findProblem(file: string): OpenFailure['code'] | null {
     db.exec('begin');
     const version = versionOf(db);
     if (version > LATEST) return 'storeNewer';
+    // The first event follows the newest checkpoint. Version 7 brought those.
+    const start =
+      version < 7 ? 'null' : '(select cut_hash from checkpoints order by seq desc limit 1)';
     // A new file is empty. One with tables but no version belongs to another program.
     const sound =
       version === 0
@@ -101,7 +111,8 @@ function findProblem(file: string): OpenFailure['code'] | null {
         : `select count(*) as yes
            from head left join (select seq, hash, ts from events order by seq desc limit 1) as last
            where head.events = ifnull(last.seq, 0)
-             and head.last_hash is last.hash and head.last_ts is last.ts`;
+             and head.last_hash is last.hash and head.last_ts is last.ts
+             and (select prev_hash from events order by seq limit 1) is ${start}`;
     return db.prepare(sound).get()?.['yes'] === 1 ? null : 'storeDamaged';
   } finally {
     db.close();
@@ -150,6 +161,12 @@ class SqliteStore implements Store {
 
   write<T>(work: (tx: WriteTx) => T): T {
     return this.#transaction('begin immediate', (db, now) => work(new Writes(db, now)));
+  }
+
+  emptyLog(): void {
+    if (!this.#db.isOpen) throw new StoreError('closed');
+    if (this.#busy) throw new StoreError('invariant');
+    new Connection(this.#db, this.#statements).get('pragma wal_checkpoint(truncate)');
   }
 
   close(): void {
