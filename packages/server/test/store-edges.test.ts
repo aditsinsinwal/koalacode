@@ -237,6 +237,19 @@ test('a page has a limit that is a whole number of at least 1', (t) => {
   }
 });
 
+test('an event that does not exist is no place in the log, in either direction', (t) => {
+  const { store } = newRoom(t);
+  store.write((tx) => tx.append(event('e_1')));
+  assert.equal(
+    store.read((tx) => tx.events({ after: 'e_none', limit: 1 })),
+    null,
+  );
+  assert.equal(
+    store.read((tx) => tx.eventsBefore({ before: 'e_none', limit: 1 })),
+    null,
+  );
+});
+
 test('a transaction inside read is refused, and so is a promise', (t) => {
   const { store } = newRoom(t);
   for (const nested of ['read', 'write'] as const) {
