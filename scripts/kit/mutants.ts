@@ -33,11 +33,8 @@ export interface Mutant {
   test: string;
 }
 
-const pending = [['tokens end when a member is forgotten', 'KC-121']].map(([gate, task]) => ({
-  gate,
-  task,
-  result: 'pending',
-}));
+/** Gates whose code a later task brings. */
+const pending: { gate: string; task: string; result: 'pending' }[] = [];
 
 type Result = 'killed' | 'survived' | 'timeout' | 'error';
 type Outcome = { result: Result; reason?: string };

@@ -79,6 +79,8 @@ const ANSWERED: Endpoint[] = [
   'PATCH /v1/members/{id}',
   'POST /v1/members/{id}/invites',
   'POST /v1/members/{id}/revoke',
+  'POST /v1/members/{id}/forget',
+  'GET /v1/export',
   'GET /v1/settings',
   'PATCH /v1/settings',
   'POST /v1/dashboard/links',
