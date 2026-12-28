@@ -44,7 +44,7 @@ function validate(event: string, run: Run) {
     if (agentId !== undefined) throw new Error('root');
     return;
   }
-  if (!isId(raw['turn_id'])) throw new Error('turn');
+  if (typeof raw['turn_id'] !== 'string' || !raw['turn_id']) throw new Error('turn');
   if ((event === 'Stop' || event === 'Interrupt') && agentId) throw new Error('root');
   if (event.startsWith('Subagent') && !agentId) throw new Error('child');
   if (event === 'UserPromptSubmit' && typeof raw['prompt'] !== 'string') throw new Error('prompt');
@@ -52,7 +52,11 @@ function validate(event: string, run: Run) {
     const { tool_name: name, tool_input: input } = raw;
     if (typeof name !== 'string' || !name.trim() || /[\p{C}/\\]/u.test(name) || !isObject(input))
       throw new Error('tool');
-    if (event !== 'PermissionRequest' && !isId(raw['tool_use_id'])) throw new Error('id');
+    if (
+      event !== 'PermissionRequest' &&
+      (typeof raw['tool_use_id'] !== 'string' || !raw['tool_use_id'])
+    )
+      throw new Error('id');
     if (event !== 'PermissionRequest' && name === 'Bash' && typeof input['command'] !== 'string')
       throw new Error('command');
   }

@@ -220,6 +220,18 @@ test('a task that someone has is only passed on by who knows that', async (t) =>
   assert.equal(ok(await give(ben.id, ana.id)).assigneeId, ben.id, 'free in the meantime');
 });
 
+test('a viewer can have a task, and it can be taken from them', async (t) => {
+  const room = await newTeam(t);
+  const { ana, kim } = room;
+  const { id, assigneeId } = await newTask(room, ana, { assigneeId: kim.id });
+  assert.equal(assigneeId, kim.id);
+  const give = (to: Id, from: Id) =>
+    patch(room, ana, id, { assigneeId: to, expectedAssigneeId: from });
+  assert.equal(ok(await give(ana.id, kim.id)).assigneeId, ana.id);
+  assert.equal(ok(await give(kim.id, ana.id)).assigneeId, kim.id);
+  assert.equal((await taskOf(room, id)).assigneeId, kim.id);
+});
+
 test('two people race for a task, and one of them gets it', async (t) => {
   const room = await newTeam(t);
   const { ana, ben } = room;

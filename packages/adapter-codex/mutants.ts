@@ -1,4 +1,4 @@
-/** Issue #60. Pure data. Reads only literal lookup checks. */
+/** Issue #60. Issue #61. Pure data. Reads only literal lookup and id checks. */
 import type { Mutant } from '../../scripts/kit/mutants.ts';
 
 export const codexMutants: Mutant[] = (
@@ -42,3 +42,15 @@ export const codexMutants: Mutant[] = (
   replacement,
   description,
 }));
+
+export const fallbackMutants: Mutant[] = [
+  {
+    id: 'codex.fallback',
+    gate: 'redacted tool id',
+    file: 'packages/adapter-codex/src/index.ts',
+    test: 'packages/adapter-codex/test/hooks.test.ts',
+    search: "typeof raw['tool_use_id'] !== 'string' || !raw['tool_use_id']",
+    replacement: "!isId(raw['tool_use_id'])",
+    description: 'Block a refused tool id before the shared fallback.',
+  },
+];

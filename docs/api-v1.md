@@ -101,7 +101,8 @@ agent session. This guards against mistakes. It is not a security boundary.
   others have to work around them. They hold paths and ids, never text. The same goes for their
   events.
 - The goal, decisions and tasks have no channel, so every member sees them. The events `goal.set`,
-  `decision.recorded`, `task.created` and `task.changed` are `shared` even from a private session.
+  `decision.recorded`, `task.created` and `task.changed` are `shared` even from a private session. So
+  are `handoff.posted` and `handoff.accepted` for a `shared` handoff.
 - An event is shown whole or not at all, so that its hash can be checked. Its `causation_id` or
   `prev_hash` may therefore name an event you can't see.
 
@@ -1477,7 +1478,8 @@ Response:
 
 Changes a name, role or caps. The last owner can't give up the role. Send `approvalId` when the policy
 asks for an approval of a role change. An `approvalId` that isn't an approval for exactly this member and
-role gets `approvalRequired`, or `approvalPending` while the right one is still waiting.
+role gets `approvalRequired`, or `approvalPending` while the right one is still waiting. Becoming a viewer
+frees the member's leases.
 
 Errors: `notFound`, `approvalRequired`, `approvalPending`.
 

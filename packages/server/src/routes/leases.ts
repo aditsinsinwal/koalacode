@@ -1,5 +1,5 @@
 /**
- * KC-113. KC-119. Leases: reading, claiming, giving back and breaking them (D-113).
+ * KC-113. KC-119. KC-126. Leases: reading, claiming, giving back and breaking them (D-113).
  *
  * Reads and writes: the store, through the transaction it is given.
  */
@@ -10,14 +10,7 @@ import * as core from '@koalacode/core';
 import { newId } from '../access.ts';
 import { record } from '../record.ts';
 import { need, refuseInput, refuseItem } from '../refusal.ts';
-import {
-  claimantOf,
-  currentLeases,
-  leaseFacts,
-  recordGivers,
-  settingsOf,
-  useApproval,
-} from '../rules.ts';
+import { claimantOf, currentLeases, leaseFacts, recordGivers, useApprovalFor } from '../rules.ts';
 import type { ReadTx, WriteTx } from '../store/store.ts';
 import type { Call } from './route.ts';
 
@@ -79,22 +72,8 @@ export function breakLease(
   tx: WriteTx,
 ): ResponseOf<'POST /v1/leases/{id}/break'> {
   const lease = findLease(tx, call.id);
-  const { approvalId: named } = call.body;
-  // Of the approved ones, only the one that was sent counts.
-  const records = tx
-    .approvals()
-    .filter(({ approval: { id, state } }) => (named ?? id) === id || state !== 'approved');
-  const { approvalId } = need(
-    core.checkApproval(
-      settingsOf(tx).approvalPolicy,
-      { actionClass: 'lease-break', leaseId: lease.id },
-      { person: call.actor.onBehalfOf, role: call.member.role },
-      records,
-      tx.now,
-    ),
-  );
-  const found = records.find(({ approval }) => approval.id === approvalId);
-  if (found !== undefined) useApproval(tx, call, found.approval, lease.id);
+  const action = { actionClass: 'lease-break', leaseId: lease.id } as const;
+  const approvalId = useApprovalFor(tx, call, action, call.body.approvalId);
   tx.applyLeases(need(core.breakLease(tx.leaseTable(), lease.id)));
   record(tx, call, 'lease.broken', { ...leaseFacts(lease), approvalId });
   return {};
