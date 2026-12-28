@@ -55,5 +55,9 @@ A handler that reads the log uses `isVisible`, `findVisible` or `newestVisible` 
 handlers share ([D-113](../../docs/decisions/D-113-leases-and-approvals.md)). `actorOf` finds who acts,
 and `asSession` records as a session, whoever sent the request.
 
+`src/prune.ts` deletes what is older than the owner wants, when the server starts and then once on each UTC day
+([D-121](../../docs/decisions/D-121-retention.md)). A new table with something that a member wrote needs a
+line in `src/store/old-data.ts`.
+
 **Owned by the Room lane.** The other lane does not edit files here. To ask for a change, open an
 issue labelled `lane:room`.

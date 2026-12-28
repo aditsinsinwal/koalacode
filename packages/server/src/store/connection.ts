@@ -71,9 +71,9 @@ export class Connection {
   }
 
   /** For a change in several steps: whatever it throws ends the transaction, as an error here does. */
-  whole(work: () => void): void {
+  whole<T>(work: () => T): T {
     try {
-      work();
+      return work();
     } catch (error) {
       this.fail(error instanceof StoreError ? error : new StoreError('invariant'));
     }

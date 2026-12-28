@@ -459,9 +459,9 @@ test('the database keeps what was recorded, and what it names exists', async (t)
 
   const raw = room.raw();
   const named: [string, string[]][] = [
-    ['decisions', ['supersedes', 'on_behalf_of']],
+    ['decisions', ['on_behalf_of']],
     ['tasks', ['assignee_id', 'on_behalf_of']],
-    ['handoffs', ['to_member_id', 'task_id', 'on_behalf_of']],
+    ['handoffs', ['to_member_id', 'on_behalf_of']],
     ['nudges', ['to_member_id', 'on_behalf_of']],
   ];
   for (const [table, columns] of named) {

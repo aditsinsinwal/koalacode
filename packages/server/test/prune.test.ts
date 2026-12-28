@@ -481,6 +481,20 @@ test('approvals that are over and old go with the events, and those that can be 
   });
 });
 
+test('a prune first ends an approval that ran out, and then deletes it', (t) => {
+  const room = newRoom(t);
+  const { store } = room;
+  keep(store, { events: days(7), content: FOREVER });
+  const times = { requestedAt: at(0), expiresAt: at(60) };
+  store.write((tx) =>
+    tx.addApproval(approval('p_1', ANA, deletion(), { ...times, state: 'pending' })),
+  );
+  moveTo(room, 20 * DAY);
+  pruneAll(store);
+  assert.deepEqual(stateOf(store), {});
+  assert.deepEqual(kindsOf(store), ['approval.expired']);
+});
+
 const decided = (event_id: string, callId: string) =>
   ({
     ...event(event_id),

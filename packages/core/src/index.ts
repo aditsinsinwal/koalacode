@@ -10,6 +10,7 @@ export * from './arbiter.ts';
 export * from './brief.ts';
 export * from './canonical.ts';
 export * from './caps.ts';
+export * from './checkpoint.ts';
 export * from './errors.ts';
 export * from './event-log.ts';
 export * from './events.ts';
