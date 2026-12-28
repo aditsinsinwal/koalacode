@@ -15,6 +15,7 @@ Your agent sees both on one line. A test checks that every quote here is still i
 - [Setting up a room: `koala init`](#setting-up-a-room-koala-init)
 - [Joining: `koala join`](#joining-koala-join)
 - [This computer and this folder](#this-computer-and-this-folder)
+  - [A lost or exposed token](#a-lost-or-exposed-token)
 - [Typing a command](#typing-a-command)
 - [Agent shells and people-only commands](#agent-shells-and-people-only-commands)
 - [Reaching the room](#reaching-the-room)
@@ -166,7 +167,8 @@ whole link and put it in single quotes: `koala join '<invite-link>'`.
 
 **Cause:** each link works once and lasts 72 hours. **Fix:** if it expired before anyone joined,
 the owner runs `koala init --resume --members <name>:<role>` to renew it. If it was used, someone
-joined with it: tell the owner at once.
+joined with it: tell the owner at once, and read
+[A lost or exposed token](#a-lost-or-exposed-token).
 
 > The server's answer was not in the expected format.
 
@@ -193,7 +195,8 @@ after it was moved, needs its own `koala join`.
 
 **Cause:** this repository has no saved room. You may be in another clone, a moved clone, or a
 different `XDG_CONFIG_HOME`. **Fix:** run the command in the repository you joined from, or join
-with a new link.
+with a new link. A link works once, so the owner invites this clone under a new member name (see
+[A lost or exposed token](#a-lost-or-exposed-token)).
 
 > Your sign-in for this room is no longer stored on this computer.
 
@@ -217,8 +220,9 @@ searched. **Fix:** `cd` into the project, or install git.
 
 > Check the permissions of ~/.config/koalacode, or of XDG_CONFIG_HOME if you set it.
 
-**Cause:** the folder cannot be created or written, belongs to another user, or is a link.
-**Fix:** make it a folder of yours, readable only by you.
+**Cause:** the folder cannot be created or written, belongs to another user, or is a link that
+leads nowhere. A link to a folder of yours works. **Fix:** make it a folder of yours, readable only
+by you.
 
 > The koalacode config folder is inside a git repository, where a token could be committed.
 
@@ -239,9 +243,9 @@ step says, in the shell profile that starts your agent too.
 
 > Ask the room owner for a new invite link, then run `koala join <invite-link>`.
 
-**Cause:** the token file is readable by other users, is not yours, or is a link. **Fix:** run
-`koala doctor --fix` to make it private again, then ask the owner to revoke the old token and send you
-a new link, since someone may have read it.
+**Cause:** the token file is readable by other users or is a link. **Fix:** run
+`koala doctor --fix` to make it private again. Someone may have read the token, so tell the owner,
+and read [A lost or exposed token](#a-lost-or-exposed-token): it cannot be cancelled yet.
 
 > Your keychain did not give koalacode its room token.
 
@@ -257,6 +261,26 @@ computer with no keychain tool uses a private file instead.
 > koalacode hit an unexpected problem.
 
 > Run the command again. If it keeps happening, report it.
+
+### A lost or exposed token
+
+Cancelling (revoking) a member's token is not built into the `koala` command yet, and there is no
+dashboard yet. Tokens issued today do not expire. So a token that was lost, copied or committed
+**keeps working** for anyone who has it, until the room itself is replaced. Treat it as you would
+a leaked password: tell the owner, and keep the room's server on a network only your team can
+reach.
+
+A member who has joined cannot be sent a new link under the same name. For them,
+`koala init --resume --members <name>:<role>` answers:
+
+> Check the role and membership of {name} before retrying.
+
+What does work: the owner invites you again under a **new member name**, with
+`koala init --resume --members <new-name>:<role>`. You run `koala uninstall`, then
+`koala join '<new-invite-link>'`. The old member and its token stay in the room. Each "join again
+with a new link" on this page means this.
+
+### When nothing else fits
 
 **Cause:** a bug. The cause is not printed, because it could contain a token. **Fix:** open an issue
 with the command (no links or tokens) and the exit code, which is 5.
@@ -315,14 +339,19 @@ started by Claude Code or Codex.
 
 > Start a new session in this folder, then try again.
 
-**Cause:** the shell has Codex variables (a Codex shell is always refused) or a Claude Code session
-id the room cannot use. **Fix:** in an agent, use the koalacode MCP tools such as `room_status`. As a
+**Cause:** the shell has a Claude Code session id the room cannot use, or has Codex's
+`CODEX_THREAD_ID` or `CODEX_SESSION_ID`. koala never uses the Codex ones as a session id, so it
+refuses room commands wherever they are set. That Codex sets them in its shells is read from its
+source, not its documentation. Where they are missing, koala cannot tell a Codex shell from your
+own terminal. **Fix:** in an agent, use the koalacode MCP tools such as `room_status`. As a
 person, use your own terminal.
 
 > The koala command cannot identify this agent. Use room_status or the corresponding koalacode MCP tool.
 
-**Cause:** a Codex agent tried to run `koala` or `koalacode` in its shell. **Fix:** the agent uses the
-MCP tools. You run `koala` in your own terminal.
+**Cause:** the Codex hook found `koala` or `koalacode` in a shell command the agent was about to run,
+and denied it. Matching the command text is a guardrail, not a security boundary: an alias, a
+script or a wrapper such as `time koala status` gets past it. **Fix:** the agent uses the MCP tools.
+You run `koala` in your own terminal.
 
 ## Reaching the room
 
@@ -496,7 +525,8 @@ In Claude Code check `/hooks` first.
 > Ask the room owner for a new invite link, then run `koala join <invite-link>`.
 
 **Cause:** the token is unknown, expired or revoked, or the server's room file was replaced.
-**Fix:** join again with a new link.
+**Fix:** join again with a new link, under a new member name if you had joined before (see
+[A lost or exposed token](#a-lost-or-exposed-token)).
 
 > Your koalacode is too old for this room.
 
@@ -619,9 +649,21 @@ them, not you, so ask it what it was told.
 
 > koalacode could not check this tool call, so it was blocked. Run `koala doctor`.
 
-**Cause:** the hook itself failed: a broken install (such as a missing `npm ci`), a payload it
-could not read, or Node not on `PATH`. Claude Code still lets reads through. **Fix:** run
-`koala doctor`. Don't switch the hooks off to get past it.
+**Cause:** the hook started, found a room for the folder, and then could not finish its check.
+Causes: a payload it could not read, or whose session or agent id koalacode cannot use (for
+example after an update of Claude Code or Codex); its state folder `~/.koalacode/hooks` could not
+be written; or an unexpected error inside the hook. The cause is not shown, because it could hold
+tool input or a token. Claude Code still lets reads through; Codex blocks every checked call.
+**Fix:** run `koala doctor`, check that `~/.koalacode` is yours and writable, and update koalacode
+and the client to supported versions. Don't switch the hooks off to get past it.
+
+**A hook that fails to start** cannot print that sentence. If Node is not on the `PATH` the client
+uses, the hook command is not found, `npm ci` was not run, or the checkout moved, you see the
+shell's "command not found" or a Node error such as `ERR_MODULE_NOT_FOUND` instead, and nothing is
+checked. Claude Code treats that as a hook error that does not block, so **the call goes ahead**.
+What Codex does is not documented; assume the call goes ahead there too. **Fix:** run `koala doctor`
+in a terminal with the same `PATH` as the client, run `npm ci` in the checkout, and restart the
+client. Until then, koalacode is not checking that client's calls.
 
 > Path {n} exceeds the limit of {limit} parts. Shorten that path or retry the other files separately.
 
@@ -635,7 +677,12 @@ The MCP tools put the sentence, its code and the next step in one answer:
 
 ## `koala doctor` lines
 
-`koala doctor` prints one line per check. It exits with the most serious exit code among them.
+`koala doctor` prints one line per check, with its next step in the same line. It exits with the
+most serious exit code among them, so **the exit code is what tells you whether to act**: 0 means
+nothing failed. A good setup still prints three lines with a next step: "koalacode has no Codex
+adapter yet" twice, and "Claude Code hook registration was not checked". Those are checks that were
+not run, not failures. `koala doctor --json` gives each check's `result`: `passed`, `failed`,
+`not_run` or `not_applicable`. Act on the `failed` ones.
 
 > The koala command on PATH is missing or does not point to this installation ({version}).
 
@@ -655,12 +702,14 @@ The MCP tools put the sentence, its code and the next step in one answer:
 > Reinstall the Claude Code adapter and run `koala doctor` again.
 
 **Fix:** run `npm ci` in the checkout. `koala doctor --fix` offers to restore a missing workspace
-link and asks first.
+link and asks first. The dry run has 2 seconds: on a very busy computer it can fail although the
+install is fine, so run `koala doctor` again before reinstalling.
 
 > koalacode has no Codex adapter yet. Check the release notes for Codex support.
 
-**Cause:** `koala doctor` does not test the Codex hooks yet. This is `not_run`, not a failure.
-**Fix:** check `/hooks` in Codex instead.
+**Cause:** `koala doctor` does not test the Codex hooks yet, so it prints this twice, for the
+adapter and for its hooks, even when Codex is set up. This is `not_run`, not a failure.
+**Fix:** none needed. If you use Codex, check `/hooks` in Codex instead.
 
 > Claude Code hook registration was not checked because the dry run only tests the package handler. Use /hooks in Claude Code to confirm koalacode is registered before relying on it.
 
@@ -676,8 +725,9 @@ link and asks first.
 
 > Join again using a private config folder.
 
-**Fix:** `koala doctor --fix` repairs the file's permissions. Rotating means the owner revokes the
-old token and you join again with a new link.
+**Fix:** `koala doctor --fix` repairs the file's permissions. Revoking and rotating are not built
+into `koala` yet, so an exposed token keeps working: see
+[A lost or exposed token](#a-lost-or-exposed-token). "Join again" means under a new member name.
 
 > The room server did not return a valid health response within 800 ms. Check the server address and network connection.
 
@@ -694,15 +744,19 @@ old token and you join again with a new link.
 
 > Room failMode: Not checked, because doctor does not open the keychain.
 
+> This room uses the keychain instead of a token file.
+
 **Cause:** with a keychain, `koala doctor` does not read your token, so it cannot ask the room. This
-is `not_run`. **Fix:** run `koala status`, which shows `fail mode`.
+is `not_run`, and the token file permission check is `not_applicable`. Neither is a problem.
+**Fix:** run `koala status`, which shows `fail mode`.
 
 > A tracked file appears to contain a koala room token.
 
 > Revoke the token and remove it from the file and git history.
 
-**Cause:** a file git tracks holds something shaped like a room token. **Fix:** ask the owner to
-revoke it, then remove it from the file and from history before you push.
+**Cause:** a file git tracks holds something shaped like a room token. **Fix:** remove it from the
+file and from history before you push, and tell the owner. The token cannot be revoked from `koala`
+yet and keeps working: see [A lost or exposed token](#a-lost-or-exposed-token).
 
 > koala could not check all tracked files.
 

@@ -18,7 +18,9 @@ part, once per room, is first. If a step prints an error, look it up by its sent
   ```
 
   Put the `export` line, with the checkout's full path, in your shell profile, so every terminal
-  and Claude Code finds `koala`. Check with `koala help` from another folder.
+  and Claude Code finds `koala`. Check with `koala help` from another folder. The line also puts the checkout's other tools, such as
+  `tsc` and `biome`, ahead of your own. If that matters, add the folder at the end instead:
+  `export PATH="$PATH:<checkout>/node_modules/.bin"`.
 
 ## Create a room as the owner
 
@@ -34,7 +36,9 @@ Skip this if someone sent you an invite link.
    server prints its local address and a **setup code**. Only you use the code, on this computer.
    Members on other computers need an HTTPS address: add `--host`, `--tls-cert`, `--tls-key` and
    `--name`, as in [the two-person check](manual-checks/kc-900.md) and
-   [D-118](decisions/D-118-starting-the-server.md).
+   [D-118](decisions/D-118-starting-the-server.md). Use the computer's address on a private network
+   your team shares for `--host`, not a public address, since a room token cannot be cancelled
+   yet ([troubleshooting](troubleshooting.md#a-lost-or-exposed-token)).
 2. In another terminal, in a disposable admin repository (a new folder with `git init`, not your
    project), run `koala init` and answer:
    - **Local server URL:** the address printed after "For koala init and other tools on this
@@ -98,12 +102,14 @@ The sign-in belongs to this repository and its worktrees. Another clone needs it
 koala doctor
 ```
 
-A working setup prints lines like these and exits with 0:
+A working setup with a token file printed this and exited with 0:
 
 ```text
 koala 0.0.0 is installed.
 The Claude Code adapter package is present (version 0.0.0).
+koalacode has no Codex adapter yet. Check the release notes for Codex support.
 The Claude Code package handler answered a dry-run event.
+koalacode has no Codex adapter yet. Check the release notes for Codex support.
 Claude Code hook registration was not checked because the dry run only tests the package handler. Use /hooks in Claude Code to confirm koalacode is registered before relying on it.
 Only the owner can access the token file.
 The room server is reachable on API 1.1.
@@ -111,8 +117,13 @@ The room's failMode is open-reads.
 No koala room token was found (only tracked files were checked).
 ```
 
-With a keychain, the permissions and fail mode lines say they were not checked. That is expected.
-Any line with a next step after it needs your attention.
+`echo $?` prints `0` after a good run. That exit code is the answer: 0 means nothing failed. Three
+lines above end in a next step and are still fine. They are checks that were not run: the two Codex
+lines (`koala doctor` does not test Codex yet) and hook registration, which you check in the client
+below. With a keychain, the token file line reads "This room uses the keychain instead of a token
+file." and the fail mode line says it was not checked; both are fine too. If the exit code is not 0,
+`koala doctor --json` marks the line to act on with `"result": "failed"`. Look its sentence up in
+[troubleshooting](troubleshooting.md#koala-doctor-lines).
 
 ## Start Claude Code with koalacode
 
@@ -129,9 +140,10 @@ time you start Claude Code in this project. Keep the checkout where it is: the p
 
 1. Ask Claude to read a file in the project, for example "Read README.md and summarise it in one
    line."
-2. Ask it: "Call the koala `list_events` tool and show me the newest `tool.decided` event." The
-   event names you as the human and `claude-code` as the client. That is your first attributed
-   call.
+2. Ask it: "Call the koala `list_events` tool and show me the last `tool.decided` event." The
+   tool returns the oldest events first, 100 at a time, so in a busy room the agent pages on with
+   `after`. The event names you as the human and `claude-code` as the client. That is your first
+   attributed call.
 3. To edit a file, the agent first claims it with `claim_paths`. If someone else holds it, the
    refusal names them and suggests a `koala nudge` command.
 

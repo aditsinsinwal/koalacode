@@ -19,7 +19,9 @@ part, once per room, is first. If a step prints an error, look it up by its sent
 
   Put the `export` line, with the checkout's full path, in your shell profile, so every terminal
   and Codex finds `koala`, `koalacode-codex-hook` and `koalacode-mcp`. Check with `koala help` from
-  another folder.
+  another folder. The line also puts the checkout's other tools, such as
+  `tsc` and `biome`, ahead of your own. If that matters, add the folder at the end instead:
+  `export PATH="$PATH:<checkout>/node_modules/.bin"`.
 
 ## Create a room as the owner
 
@@ -35,7 +37,9 @@ Skip this if someone sent you an invite link. It is the same for both clients.
    **setup code**. Only you use the code, on this computer. Members on other computers need an
    HTTPS address: add `--host`, `--tls-cert`, `--tls-key` and `--name`, as in
    [the two-person check](manual-checks/kc-900.md) and
-   [D-118](decisions/D-118-starting-the-server.md).
+   [D-118](decisions/D-118-starting-the-server.md). Use the computer's address on a private network
+   your team shares for `--host`, not a public address, since a room token cannot be cancelled
+   yet ([troubleshooting](troubleshooting.md#a-lost-or-exposed-token)).
 2. In another terminal, in a disposable admin repository (a new folder with `git init`, not your
    project), run `koala init` and answer:
    - **Local server URL:** the address printed after "For koala init and other tools on this
@@ -79,17 +83,29 @@ The sign-in belongs to this repository and its worktrees. `koala uninstall` remo
 koala doctor
 ```
 
-Look for these lines:
+A working setup with a token file printed this and exited with 0. The Claude Code lines appear even if
+you use only Codex:
 
 ```text
 koala 0.0.0 is installed.
+The Claude Code adapter package is present (version 0.0.0).
 koalacode has no Codex adapter yet. Check the release notes for Codex support.
+The Claude Code package handler answered a dry-run event.
+koalacode has no Codex adapter yet. Check the release notes for Codex support.
+Claude Code hook registration was not checked because the dry run only tests the package handler. Use /hooks in Claude Code to confirm koalacode is registered before relying on it.
+Only the owner can access the token file.
 The room server is reachable on API 1.1.
+The room's failMode is open-reads.
 No koala room token was found (only tracked files were checked).
 ```
 
-`koala doctor` does not test the Codex hooks yet, so its Codex lines are `not_run`. You check them in
-Codex, below. Any other line with a next step after it needs your attention.
+`echo $?` prints `0` after a good run. That exit code is the answer: 0 means nothing failed. Three
+lines above end in a next step and are still fine. They are checks that were not run: the two Codex
+lines (`koala doctor` does not test Codex yet) and hook registration, a Claude Code line you can ignore if
+you use only Codex. With a keychain, the token file line reads "This room uses the keychain instead of a token
+file." and the fail mode line says it was not checked; both are fine too. If the exit code is not 0,
+`koala doctor --json` marks the line to act on with `"result": "failed"`. Look its sentence up in
+[troubleshooting](troubleshooting.md#koala-doctor-lines).
 
 ## Set up Codex for this project
 
@@ -99,8 +115,10 @@ Codex, below. Any other line with a next step after it needs your attention.
    `.codex/hooks.json`, and [the MCP template](../packages/adapter-codex/templates/config.toml)
    into `.codex/config.toml`. Keep the server name `koalacode`.
 2. Use interactive approvals, with `approvals_reviewer = "user"`.
-3. Start Codex in the project, trust the project if asked, and run `/hooks` to check that the ten
-   `koalacode-codex-hook` commands are listed.
+3. Start Codex in the project, trust the project if asked, and run `/hooks`. Codex **skips** new or
+   changed hooks until you review them there, so review and accept the ten `koalacode-codex-hook`
+   commands. Do this again after any koalacode update that changes them. If `/hooks` does not list
+   them, or `[features] hooks = false` is set, nothing is checked.
 
 More detail is in [the Codex notes](platform/codex.md#installing-kc-221-and-differences-from-claude-code).
 
@@ -108,12 +126,16 @@ More detail is in [the Codex notes](platform/codex.md#installing-kc-221-and-diff
 
 1. Ask Codex to read a file in the project, for example "Read README.md and summarise it in one
    line."
-2. Ask it: "Call the koalacode `list_events` tool and show me the newest `tool.decided` event." The
-   event names you as the human and `codex` as the client. That is your first attributed call.
+2. Ask it: "Call the koalacode `list_events` tool and show me the last `tool.decided` event." The
+   tool returns the oldest events first, 100 at a time, so in a busy room the agent pages on with
+   `after`. The event names you as the human and `codex` as the client. That is your first
+   attributed call.
 3. To edit a file, the agent first claims it with `claim_paths`.
 
-A Codex agent cannot run `koala` in its shell, and cannot post a handoff. Use the koalacode MCP tools
-in Codex, and your own terminal for the commands below.
+In Codex, the hook denies shell commands that run `koala`, and the MCP server does not let an agent
+post a handoff. Matching the command text is a guardrail that an alias or script can get around,
+not a security boundary. Have the agent use the koalacode MCP tools, and use your own terminal for
+the commands below.
 
 ## Everyday commands
 

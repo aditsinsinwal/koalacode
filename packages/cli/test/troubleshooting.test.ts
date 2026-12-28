@@ -85,6 +85,14 @@ test('every local error the koala command prints is on the page', () => {
     'sessionUnusable',
     'internal',
   ];
+  // A code added to errors.ts and not to this list fails here, so the list cannot fall behind.
+  const errors = readFileSync(join(root, 'packages/cli/src/errors.ts'), 'utf8');
+  const table = errors.slice(
+    errors.indexOf('const LOCAL'),
+    errors.indexOf('\n};', errors.indexOf('const LOCAL')),
+  );
+  const declared = [...table.matchAll(/^ {2}(\w+): /gm)].map((match) => match[1]);
+  assert.deepEqual([...declared].sort(), [...codes].sort());
   const quoted = quotedLines(page);
   for (const code of codes) {
     const { message, next } = localError(code);
