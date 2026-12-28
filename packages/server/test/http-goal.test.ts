@@ -55,7 +55,7 @@ test('two people and their agents work in one repository without overwriting eac
   const ana: Person = { id: forAna.id, token: ok(await join_(room, forAna.code)).token };
   const kim: Person = { id: forKim.id, token: ok(await join_(room, forKim.code)).token };
 
-  // Each starts an agent. Their clients get one key for the hashes.
+  // Each starts an agent. Each member gets their own key for the hashes.
   const begin = async ({ token }: Person, client: AgentClient, sessionId: Id) => {
     const body = { sessionId, client, model: 'unknown', worktree: null, branch: null };
     const headers = { 'Koala-Client': client };
@@ -67,7 +67,7 @@ test('two people and their agents work in one repository without overwriting eac
   const claude = await begin(ana, 'claude-code', 's_claude');
   const codex = await begin(sam, 'codex', 's_codex');
   const viewer = await begin(kim, 'codex', 's_viewer');
-  assert.deepEqual([codex.salt, viewer.salt], [claude.salt, claude.salt]);
+  assert.equal(new Set([claude.salt, codex.salt, viewer.salt]).size, 3);
   assert.ok(claude.salt.length >= 32);
 
   type Agent = typeof claude;
@@ -209,7 +209,7 @@ test('two people and their agents work in one repository without overwriting eac
   for (const secret of secrets) {
     assert.equal(text.includes(secret.replace(/^(?:kc|inv|setup)_/, '')), false);
   }
-  // Only the answers to a start hold the salt.
+  // Only the answers to ana's starts hold their key.
   const holding = room.answers.filter(({ text }) => text.includes(claude.salt));
-  assert.equal(holding.length, 4);
+  assert.equal(holding.length, 2);
 });
