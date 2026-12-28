@@ -1,5 +1,5 @@
 /**
- * KC-122. KC-123. KC-127. Pure data. Reads only the literal changes below, one per fresh copy.
+ * KC-120. KC-122. KC-123. KC-127. Pure data. Reads only the literal changes below, one per fresh copy.
  */
 import type { Mutant } from '../../scripts/kit/mutants.ts';
 
@@ -742,6 +742,30 @@ export const coreMutants = [
     'day < known',
     'day > known',
     'Charge a repeated id on its latest day.',
+  ),
+  change(
+    'checkpoint.signature',
+    'retention',
+    'checkpoint',
+    'return verify(null,',
+    'return true || verify(null,',
+    'Accept any signature.',
+  ),
+  change(
+    'checkpoint.format',
+    'retention',
+    'checkpoint',
+    "const FORMAT = 'koalacode-checkpoint-1\\n';",
+    "const FORMAT = '';",
+    'Sign without the name of the format.',
+  ),
+  change(
+    'checkpoint.newest',
+    'retention',
+    'checkpoint',
+    'last?.cutHash ?? null',
+    'events[0]?.prev_hash ?? null',
+    'Let the events start anywhere after a prune.',
   ),
   change(
     'decide.order',
