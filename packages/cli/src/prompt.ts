@@ -1,5 +1,5 @@
 /**
- * KC-211. Questions that a flag can also answer (brief §7).
+ * KC-211. KC-240. Questions that a flag can also answer (brief §7).
  *
  * Purity: I/O through the `ask` function it is given.
  * Reads: only the flags and the answer typed.
@@ -15,6 +15,8 @@ export interface Prompt {
   answer: (flag: string, question: string, suggestion?: string) => Promise<Answer<string>>;
   /** Yes or no. The flag means yes. */
   confirm: (flag: string, question: string) => Promise<Answer<boolean>>;
+  /** True when someone is at a terminal to answer, or to use an editor (KC-240). */
+  interactive: boolean;
 }
 
 /** With `ask` set to `null` nothing is ever asked, so a script cannot hang. */
@@ -31,6 +33,7 @@ export function createPrompt(flags: Record<string, unknown>, ask: Ask | null): P
     return value === null ? missing(flag) : { ok: true, value };
   };
   return {
+    interactive: ask !== null,
     answer: async (flag, question, suggestion) => {
       const value = flags[flag];
       if (typeof value === 'string') return { ok: true, value };

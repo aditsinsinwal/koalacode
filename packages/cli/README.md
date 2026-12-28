@@ -101,3 +101,30 @@ boundary.
 
 **Owned by the Clients lane.** The other lane does not edit files here. To ask for a change, open an
 issue labelled `lane:clients`.
+
+## Working on a task in its own worktree
+
+`koala task start <task>` takes a task in its own branch and git worktree, so parallel work does
+not collide.
+
+- It reads the task from the room. A task that is done, dropped, assigned to another member, or in
+  a state this koala does not know is refused.
+- It claims the task's paths. Only when the task names none does it use `--path <glob>`, given once
+  for each path. A person's claim stays pending for them until one of their sessions claims the
+  same paths.
+- The branch is the task's own branch, or `--branch <name>` when it has none, or `koala/<task>`. It
+  is recorded on the task, and the task becomes yours and `in-progress`.
+- The worktree goes next to the repository as `<repository>-<task>`, or where `--worktree <path>`
+  says. An existing branch is reused, and a branch that is already checked out is used where it is.
+  A folder that is in the way is never written into.
+
+`koala task finish`, run in the task's worktree, finds the task from the branch, or takes
+`koala task finish <task>`. You write the handoff: in `$VISUAL` or `$EDITOR` on a prepared draft
+when you are at a terminal, by answering questions, or with `--done`, `--remaining` and
+`--questions`. It shows the handoff and asks before storing it, and `--yes` answers. It is for
+yourself unless `--to <member>` says otherwise, and `--client` picks claude-code or codex. It names
+the branch, the commit checked out and the worktree's folder name. Then it releases your claims for
+the task. `--release-only` releases them without a handoff.
+
+Neither command ever commits, pushes or merges. Both change what other members see, so an agent
+session is refused. Agents claim paths and post handoffs through their MCP tools instead.
