@@ -64,6 +64,18 @@ describe('API client', () => {
     assert.equal(stub.seen.length, 0);
   });
 
+  test('refuses an id that redaction would change, as core does (#81)', async () => {
+    // The shape of an id, but also of a token, so the room would never see it as it is.
+    const unsafe = ['k', 'c', '_', 'x'.repeat(43)].join('');
+    const path = await client().call('GET /v1/approvals/{id}', { id: unsafe });
+    assert.equal(!path.ok && path.error.code, 'invalidInput');
+    for (const field of ['sessionId', 'subagentId', 'correlationId'] as const) {
+      const header = await client({ [field]: unsafe }).call('GET /v1/status');
+      assert.equal(!header.ok && header.error.code, 'invalidInput', field);
+    }
+    assert.equal(stub.seen.length, 0);
+  });
+
   test('keeps a denial, including one with a code it does not know', async () => {
     const error = { code: 'somethingNew', params: { a: 1 }, message: 'No.', next: 'Wait.' };
     stub.replies.set('GET /v1/status', { status: 418, body: { error: { ...error, extra: 1 } } });

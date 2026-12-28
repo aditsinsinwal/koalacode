@@ -10,4 +10,13 @@ export const codexMutants: Mutant[] = [
     replacement: "!isId(raw['tool_use_id'])",
     description: 'Block a refused tool id before the shared fallback.',
   },
+  {
+    id: 'codex.root-write',
+    gate: 'write on the repository folder',
+    file: 'packages/adapter-shared/src/hook.ts',
+    test: 'packages/adapter-codex/test/hooks.test.ts',
+    search: "if (what.action === 'write' && unnamed)",
+    replacement: 'if (false)',
+    description: 'Ask the room about a patch on the repository folder itself.',
+  },
 ];

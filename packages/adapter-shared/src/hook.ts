@@ -1,5 +1,5 @@
 /**
- * KC-220, KC-221, KC-224. Shared room hook handling.
+ * KC-220, KC-221, KC-224, issue #88. Shared room hook handling.
  *
  * Purity: I/O. Calls the room server through `koalacode/client`, and reads and writes `stateDir`.
  * Reads: the payload it is given, the repository of its room (the one `locate` gives, else the one
@@ -588,6 +588,13 @@ export async function gate(
   if (deep >= 0)
     return deny(
       `Path ${deep + 1} exceeds the limit of ${LIMITS.pathParts} parts. Shorten that path or retry the other files separately.`,
+    );
+  // A write names its files, or is all outside the repository (D-120, 3). One on the repository's
+  // own folder names neither, and the room would refuse it as bad input. Say why here instead.
+  const unnamed = what.paths === null || (what.paths.length === 0 && !what.outsideRepo);
+  if (what.action === 'write' && unnamed)
+    return deny(
+      'This would change the repository folder itself, not a file in it, so koalacode blocked it. Name the files to change instead.',
     );
   const read = what.action === 'read';
   const stopped = (error: ClientError) => {

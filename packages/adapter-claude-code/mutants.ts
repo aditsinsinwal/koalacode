@@ -1,5 +1,5 @@
 /**
- * KC-223. Pure data. Reads only the literal hook changes below.
+ * KC-223. Issue #88. Pure data. Reads only the literal hook changes below.
  */
 import type { Mutant } from '../../scripts/kit/mutants.ts';
 
@@ -73,5 +73,12 @@ export const claudeCodeMutants = [
     'client({ sessionId, subagentId: agentId })',
     'client({ subagentId: agentId })',
     'Omit the session id on room requests.',
+  ),
+  change(
+    'root-write',
+    'write on the repository folder',
+    "if (what.action === 'write' && unnamed)",
+    'if (false)',
+    'Ask the room about a write on the repository folder itself.',
   ),
 ];

@@ -351,6 +351,19 @@ for (const [label, folder, target, expected, remote] of [
   });
 }
 
+test('a patch on the repository folder itself is refused in words (#88)', async (t) => {
+  const s = setup(t);
+  for (const file of ['.', s.cwd, `${s.cwd}/`]) {
+    const result = output(await s.run(pre, patchCall(`*** Update File: ${file}\n@@\n-a\n+b`)));
+    assert.equal(result?.permissionDecision, 'deny', file);
+    assert.match(
+      String(result?.permissionDecisionReason),
+      /repository folder itself.*Name the files/,
+    );
+  }
+  assert.equal(s.sent(decide).length, 0);
+});
+
 for (const [label, header] of [
   ['leading spaces', '  *** Delete File: src/secret.ts'],
   ['leading tab', '\t*** Delete File: src/secret.ts'],

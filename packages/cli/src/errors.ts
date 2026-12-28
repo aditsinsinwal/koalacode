@@ -35,7 +35,11 @@ export interface CliError extends Message {
 }
 
 export type LocalCode =
-  Exclude<ConfigCode, 'invalidInput'> | 'invalidInput' | 'sessionUnusable' | 'internal';
+  | Exclude<ConfigCode, 'invalidInput'>
+  | 'invalidInput'
+  | 'sessionUnusable'
+  | 'agentShell'
+  | 'internal';
 
 const REJOIN = 'Ask the room owner for a new invite link, then run `koala join <invite-link>`.';
 const CONFIG_DIR = 'Set XDG_CONFIG_HOME to a folder of yours that is not in a git repository.';
@@ -97,6 +101,12 @@ const LOCAL: Record<LocalCode, Message & { exit: number }> = {
   sessionUnusable: {
     message: 'This looks like an agent session, but its session id cannot be used.',
     next: 'Start a new session in this folder, then try again.',
+    exit: EXIT.refused,
+  },
+  agentShell: {
+    message:
+      'This was run by Codex or by a plugin hook, and koala cannot tell which session it is.',
+    next: 'Run the command yourself, in a terminal that Claude Code or Codex did not start.',
     exit: EXIT.refused,
   },
   internal: {
