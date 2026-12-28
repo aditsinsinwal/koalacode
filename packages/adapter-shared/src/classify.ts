@@ -250,6 +250,7 @@ export const PEOPLE_ONLY: readonly string[] = [
   'init',
   'join',
   'revoke',
+  'settings',
   'task',
   'uninstall',
   'watch',

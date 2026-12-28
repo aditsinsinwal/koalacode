@@ -11,6 +11,7 @@ import {
   parseRequest,
   type RequestOf,
   type Role,
+  type SaltedHash,
 } from '@koalacode/core';
 
 import {
@@ -25,6 +26,7 @@ import {
   ask,
   capReached,
   claim,
+  DELETE,
   decide,
   deeds,
   denied,
@@ -34,6 +36,7 @@ import {
   fate,
   forgotten,
   handOff,
+  hash,
   kinds,
   MIDNIGHT,
   moveTo,
@@ -483,4 +486,55 @@ test('a new cap counts at once, with what the member did today', async (t) => {
     code: 'capReached',
     params: { cap: 'approvalsPerDay', limit: 0, resetsAt: at(MIDNIGHT) },
   });
+});
+
+// Adding, and what a revoked member approved (KC-152).
+
+test('adding an owner or operator needs the approval that raising a member needs', async (t) => {
+  const room = await newTeam(t);
+  const { owner } = room;
+  const add = (name: string, role: Role) =>
+    act(room, owner, 'POST /v1/members', { body: { name, role } });
+  ok(await add('lee', 'operator'));
+  setRule(room, 'role-change', { requiredFor: ['owner'], approvers: ['owner'] });
+  await allRefused(room, [
+    ['owner', () => add('max', 'owner'), needsApproval('none')],
+    ['operator', () => add('max', 'operator'), needsApproval('none')],
+  ]);
+  ok(await add('max', 'contributor'));
+  ok(await add('noa', 'viewer'));
+  setRule(room, 'role-change', { requiredFor: ['operator'], approvers: ['owner'] });
+  ok(await add('pia', 'owner'));
+});
+
+test('what a revoked member approved does not count any more, unless it was used', async (t) => {
+  const room = await newTeam(t);
+  const { ana, ben, owner } = room;
+  const olga = await joined(room, 'olga', 'operator');
+  const approvedBy = async (person: Person, callId: Id, callHash: SaltedHash) => {
+    ok(await decide(room, ana, { ...DELETE, callId, callHash }, as('s_ana')));
+    const { id } = ok(await ask(room, ana, { callId }, as('s_ana')));
+    ok(await settle(room, person, id));
+    return id;
+  };
+  const [one, two, three] = [hash('1'), hash('2'), hash('3')];
+  const used = await approvedBy(olga, 'c_1', one);
+  allowed(await decide(room, ana, { ...DELETE, callId: 'c_1b', callHash: one }, as('s_ana')), used);
+  const unused = await approvedBy(olga, 'c_2', two);
+  const other = await approvedBy(ben, 'c_3', three);
+  const log = await added(room, async () => ok(await revoke(room, olga.id)));
+  assert.deepEqual(kinds(log), ['approval.expired', 'member.revoked']);
+  assert.deepEqual(deeds(log)[0], [...byPerson(owner), 'approval.expired', { approvalId: unused }]);
+  assert.deepEqual(
+    [used, unused, other].map((id) => fate(room, id)[0]),
+    ['used', 'expired', 'approved'],
+  );
+  const again = ok(
+    await decide(room, ana, { ...DELETE, callId: 'c_2b', callHash: two }, as('s_ana')),
+  );
+  assert.equal(again.decision, 'deny');
+  allowed(
+    await decide(room, ana, { ...DELETE, callId: 'c_3b', callHash: three }, as('s_ana')),
+    other,
+  );
 });

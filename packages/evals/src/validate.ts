@@ -1,5 +1,5 @@
 /**
- * KC-203. Strict validation of an untrusted scenario. No coercion, unknown fields are refused.
+ * KC-203. KC-250. Strict validation of an untrusted scenario. No coercion, unknown fields are refused.
  *
  * Purity: pure. Never throws.
  * Reads: only its argument.
@@ -13,6 +13,7 @@ import {
   ROLES,
 } from '@koalacode/core';
 import type { Scenario } from './scenario.ts';
+import { placeholders } from './values.ts';
 
 export type ScenarioErrorCode =
   | 'invalidJson'
@@ -70,6 +71,12 @@ const EVENT_KINDS: Record<EventKind, true> = {
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
 const MEMBER_NAME = /^[a-z0-9-]{1,32}$/;
 const API_PATH = /^\/v1(\/[A-Za-z0-9_-]+)+(\?[A-Za-z0-9_=&-]*)?$/;
+const SAVE_NAME = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
+const CODE = /^[A-Za-z]{1,64}$/;
+/** A plain token, so escaping cannot hide it, or one kept from an earlier step, such as an id. */
+const CANARY = /^([A-Za-z0-9_-]{1,64}|\{\{[A-Za-z][A-Za-z0-9_:-]*\}\})$/;
+const FIXTURE = /^[A-Za-z]+\/[a-z0-9_-]+\.json$/;
+const TOOL = /^[a-z_]{1,64}$/;
 
 /** Used only inside this module, and caught before it leaves. */
 class Refusal {
@@ -169,8 +176,12 @@ function settings(value: unknown, at: string): void {
 
 interface Declared {
   members: Set<string>;
+  /** Members who are invited but never join, so nothing acts as them. */
+  invited: Set<string>;
   /** Client name to the fields a step needs. */
   clients: Map<string, { client: string; sessionId: string }>;
+  /** Names an earlier step keeps, and `member:<name>`. */
+  saved: Set<string>;
 }
 
 function principal(value: unknown, at: string, declared: Declared, person: boolean): void {
@@ -206,6 +217,14 @@ function expectedEvent(value: unknown, at: string, declared: Declared): void {
   }
 }
 
+const ANSWER_FIELDS: Record<string, string[]> = {
+  control: [],
+  hook: ['absent', 'present'],
+  api: ['absent', 'present', 'code', 'body'],
+  cli: ['absent', 'present', 'code', 'body'],
+  mcp: ['absent', 'present', 'code'],
+};
+
 function expectation(
   value: unknown,
   at: string,
@@ -213,28 +232,55 @@ function expectation(
   kind: string,
 ): { events: unknown[]; decision?: string } {
   const required = kind === 'control' ? ['events'] : ['decision', 'events'];
-  const optional = kind === 'control' ? [] : kind === 'api' ? ['absent', 'code'] : ['absent'];
-  const e = object(value, at, required, optional);
+  const e = object(value, at, required, ANSWER_FIELDS[kind] ?? []);
   list(e['events'], `${at}.events`, (v, p) => expectedEvent(v, p, declared));
   const events = e['events'] as unknown[];
   if (kind === 'control') return { events };
   const decision = oneOf(e['decision'], `${at}.decision`, ['allow', 'deny']);
   if (Object.hasOwn(e, 'absent')) {
-    list(e['absent'], `${at}.absent`, (v, p) => string(v, p, ID), 1);
+    list(e['absent'], `${at}.absent`, (v, p) => string(v, p, CANARY), 1);
   }
-  if (kind === 'api') {
+  if (Object.hasOwn(e, 'present')) list(e['present'], `${at}.present`, (v, p) => string(v, p), 1);
+  if (Object.hasOwn(e, 'body')) {
+    const body = record(e['body'], `${at}.body`);
+    check(Object.keys(body).length > 0, 'badValue', `${at}.body`);
+    for (const key of Object.keys(body)) check(key.startsWith('/'), 'badValue', `${at}.body`);
+  }
+  if (kind !== 'hook') {
     if (decision === 'allow') check(!Object.hasOwn(e, 'code'), 'badValue', `${at}.code`);
     else {
       check(Object.hasOwn(e, 'code'), 'missingField', `${at}.code`);
-      oneOf(e['code'], `${at}.code`, ERROR_CODES);
+      if (kind === 'api') oneOf(e['code'], `${at}.code`, ERROR_CODES);
+      else string(e['code'], `${at}.code`, CODE);
     }
   }
   return { events, decision };
 }
 
+function saves(value: unknown, at: string, kind: string, declared: Declared): void {
+  const fields = record(value, at);
+  check(Object.keys(fields).length > 0, 'badValue', at);
+  for (const [name, where] of Object.entries(fields)) {
+    check(SAVE_NAME.test(name), 'badValue', `${at}.${name}`);
+    const text = string(where, `${at}.${name}`);
+    if (kind === 'mcp') {
+      let groups = 0;
+      try {
+        groups = new RegExp(`${text}|`).exec('')?.length ?? 0;
+      } catch {
+        groups = 0;
+      }
+      check(groups === 2, 'badValue', `${at}.${name}`);
+    } else check(text.startsWith('/'), 'badValue', `${at}.${name}`);
+    declared.saved.add(name);
+  }
+}
+
 const STEP_FIELDS = {
-  hook: { required: ['client', 'payload'], optional: [] },
-  api: { required: ['method', 'path'], optional: ['client', 'member', 'body'] },
+  hook: { required: ['client', 'payload'], optional: ['fixture'] },
+  api: { required: ['method', 'path'], optional: ['client', 'member', 'body', 'save'] },
+  cli: { required: ['member', 'args'], optional: ['save'] },
+  mcp: { required: ['client', 'tool', 'args'], optional: ['save'] },
   control: { required: ['control'], optional: ['seconds'] },
 } satisfies Record<string, { required: string[]; optional: string[] }>;
 
@@ -251,7 +297,13 @@ function steps(value: unknown, declared: Declared): void {
       const fields = STEP_FIELDS[kind as keyof typeof STEP_FIELDS];
       const step = object(item, at, ['id', 'kind', 'expect', ...fields.required], fields.optional);
       unique(ids, string(step['id'], `${at}.id`, ID), `${at}.id`);
+      for (const name of placeholders(step)) {
+        check(declared.saved.has(name), 'unknownReference', at);
+      }
       const { events } = expectation(step['expect'], `${at}.expect`, declared, kind);
+      if (Object.hasOwn(step, 'save')) saves(step['save'], `${at}.save`, kind, declared);
+      /** What a placeholder will be is not known yet, so a stand-in is checked. */
+      const filled = (text: string) => text.replace(/\{\{[^}]*\}\}/g, 'x');
 
       if (kind === 'control') {
         const control = oneOf(step['control'], `${at}.control`, [
@@ -270,15 +322,27 @@ function steps(value: unknown, declared: Declared): void {
       } else if (kind === 'hook') {
         const client = declared.clients.get(string(step['client'], `${at}.client`));
         check(client !== undefined, 'unknownReference', `${at}.client`);
+        if (Object.hasOwn(step, 'fixture')) string(step['fixture'], `${at}.fixture`, FIXTURE);
         const payload = record(step['payload'], `${at}.payload`);
-        // Codex field names are not documented here yet, so only Claude Code's are checked.
-        if (client.client === 'claude-code') {
-          string(payload['hook_event_name'], `${at}.payload.hook_event_name`);
-          check(payload['session_id'] === client.sessionId, 'badValue', `${at}.payload.session_id`);
+        string(payload['hook_event_name'], `${at}.payload.hook_event_name`);
+        check(payload['session_id'] === client.sessionId, 'badValue', `${at}.payload.session_id`);
+      } else if (kind === 'cli') {
+        const name = string(step['member'], `${at}.member`);
+        check(declared.members.has(name), 'unknownReference', `${at}.member`);
+        check(!declared.invited.has(name), 'badValue', `${at}.member`);
+        list(step['args'], `${at}.args`, (v, p) => string(v, p), 1);
+        check(!(step['args'] as unknown[]).includes('--json'), 'badValue', `${at}.args`);
+      } else if (kind === 'mcp') {
+        const name = string(step['client'], `${at}.client`);
+        check(declared.clients.has(name), 'unknownReference', `${at}.client`);
+        string(step['tool'], `${at}.tool`, TOOL);
+        const args = record(step['args'], `${at}.args`);
+        for (const key of ['koala_session_id', 'koala_subagent_id']) {
+          check(!Object.hasOwn(args, key), 'badValue', `${at}.args.${key}`);
         }
       } else {
         oneOf(step['method'], `${at}.method`, ['GET', 'POST', 'PUT', 'PATCH', 'DELETE']);
-        string(step['path'], `${at}.path`, API_PATH);
+        check(API_PATH.test(filled(string(step['path'], `${at}.path`))), 'badValue', `${at}.path`);
         if (Object.hasOwn(step, 'body')) record(step['body'], `${at}.body`);
         const byClient = Object.hasOwn(step, 'client');
         check(byClient !== Object.hasOwn(step, 'member'), 'badValue', at);
@@ -288,6 +352,7 @@ function steps(value: unknown, declared: Declared): void {
         } else {
           const name = string(step['member'], `${at}.member`);
           check(declared.members.has(name), 'unknownReference', `${at}.member`);
+          check(!declared.invited.has(name), 'badValue', `${at}.member`);
         }
       }
       // Nothing can be read from a stopped server. What syncs later is listed on a later step.
@@ -304,14 +369,26 @@ function scenario(value: unknown): void {
   string(s['id'], '$.id', ID);
   string(s['title'], '$.title');
 
-  const declared: Declared = { members: new Set(), clients: new Map() };
+  const declared: Declared = {
+    members: new Set(),
+    invited: new Set(),
+    clients: new Map(),
+    saved: new Set(),
+  };
   const room = object(s['room'], '$.room', ['settings', 'members']);
   settings(room['settings'], '$.room.settings');
   let owners = 0;
   list(room['members'], '$.room.members', (v, at) => {
-    const m = object(v, at, ['name', 'role']);
-    unique(declared.members, string(m['name'], `${at}.name`, MEMBER_NAME), `${at}.name`);
-    if (oneOf(m['role'], `${at}.role`, ROLES) === 'owner') owners++;
+    const m = object(v, at, ['name', 'role'], ['joins']);
+    const name = string(m['name'], `${at}.name`, MEMBER_NAME);
+    unique(declared.members, name, `${at}.name`);
+    const role = oneOf(m['role'], `${at}.role`, ROLES);
+    if (Object.hasOwn(m, 'joins')) {
+      // Only `false` is written: a member joins unless the scenario says otherwise.
+      check(m['joins'] === false && role !== 'owner', 'badValue', `${at}.joins`);
+      declared.invited.add(name);
+    } else if (role === 'owner') owners++;
+    declared.saved.add(`member:${m['name']}`);
   });
   check(owners > 0, 'badValue', '$.room.members');
 
@@ -322,6 +399,7 @@ function scenario(value: unknown): void {
     check(!declared.clients.has(name), 'duplicate', `${at}.name`);
     const member = string(c['member'], `${at}.member`);
     check(declared.members.has(member), 'unknownReference', `${at}.member`);
+    check(!declared.invited.has(member), 'badValue', `${at}.member`);
     const client = oneOf(c['client'], `${at}.client`, AGENT_CLIENTS);
     const sessionId = string(c['sessionId'], `${at}.sessionId`, ID);
     unique(sessions, sessionId, `${at}.sessionId`);

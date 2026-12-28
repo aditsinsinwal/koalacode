@@ -1,0 +1,221 @@
+{
+  "format": "koalacode-scenario-1",
+  "id": "sole-human-self-approval",
+  "title": "The only member approves their own request",
+  "room": {
+    "settings": {
+      "roomName": "Harbour app",
+      "failMode": "open-reads",
+      "retention": {
+        "events": {
+          "keep": "days",
+          "days": 90
+        },
+        "content": {
+          "keep": "until-deleted"
+        }
+      },
+      "protectedPaths": [".github/**"],
+      "approvalPolicy": {
+        "destructive": {
+          "requiredFor": ["owner", "operator", "contributor"],
+          "approvers": ["owner", "operator", "contributor"]
+        },
+        "protected-path": {
+          "requiredFor": ["operator", "contributor"],
+          "approvers": ["owner", "operator"]
+        },
+        "lease-break": {
+          "requiredFor": [],
+          "approvers": ["owner", "operator"]
+        },
+        "role-change": {
+          "requiredFor": [],
+          "approvers": ["owner"]
+        }
+      },
+      "briefTokenBudget": 1500
+    },
+    "members": [
+      {
+        "name": "ana",
+        "role": "owner"
+      },
+      {
+        "name": "kim",
+        "role": "contributor",
+        "joins": false
+      }
+    ]
+  },
+  "clients": [
+    {
+      "name": "ana-claude",
+      "member": "ana",
+      "client": "claude-code",
+      "sessionId": "s_ana"
+    }
+  ],
+  "steps": [
+    {
+      "id": "ana-starts",
+      "kind": "hook",
+      "client": "ana-claude",
+      "fixture": "SessionStart/startup.json",
+      "payload": {
+        "hook_event_name": "SessionStart",
+        "session_id": "s_ana"
+      },
+      "expect": {
+        "decision": "allow",
+        "events": [
+          {
+            "kind": "session.started",
+            "actor_id": "agent:claude-code:s_ana",
+            "on_behalf_of": "human:ana",
+            "data": {
+              "sessionId": "s_ana",
+              "client": "claude-code",
+              "resumed": false
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "ana-claims",
+      "kind": "mcp",
+      "client": "ana-claude",
+      "tool": "claim_paths",
+      "args": {
+        "globs": ["build", "build/**"]
+      },
+      "expect": {
+        "decision": "allow",
+        "events": [
+          {
+            "kind": "lease.granted",
+            "actor_id": "agent:claude-code:s_ana",
+            "on_behalf_of": "human:ana",
+            "data": {
+              "fence": 1
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "ana-deletes",
+      "kind": "hook",
+      "client": "ana-claude",
+      "fixture": "PreToolUse/bash-destructive.json",
+      "payload": {
+        "hook_event_name": "PreToolUse",
+        "session_id": "s_ana",
+        "tool_use_id": "toolu_rm_1"
+      },
+      "expect": {
+        "decision": "deny",
+        "events": [
+          {
+            "kind": "tool.decided",
+            "actor_id": "agent:claude-code:s_ana",
+            "on_behalf_of": "human:ana",
+            "data": {
+              "callId": "toolu_rm_1",
+              "decision": "deny",
+              "code": "leaseRequired"
+            }
+          },
+          {
+            "kind": "tool.decided",
+            "actor_id": "agent:claude-code:s_ana",
+            "on_behalf_of": "human:ana",
+            "data": {
+              "callId": "toolu_rm_1",
+              "decision": "deny",
+              "code": "approvalRequired"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "ana-asks",
+      "kind": "mcp",
+      "client": "ana-claude",
+      "tool": "request_approval",
+      "args": {
+        "callId": "toolu_rm_1"
+      },
+      "expect": {
+        "decision": "allow",
+        "events": [
+          {
+            "kind": "approval.requested",
+            "actor_id": "agent:claude-code:s_ana",
+            "on_behalf_of": "human:ana"
+          }
+        ]
+      },
+      "save": {
+        "approval": "(a_[A-Za-z0-9_-]+)"
+      }
+    },
+    {
+      "id": "ana-approves",
+      "kind": "cli",
+      "member": "ana",
+      "args": ["approve", "{{approval}}"],
+      "expect": {
+        "decision": "allow",
+        "body": {
+          "/state": "approved",
+          "/soleHumanSelfApproval": true,
+          "/decidedBy": "human:{{member:ana}}"
+        },
+        "events": [
+          {
+            "kind": "approval.decided",
+            "actor_id": "human:ana",
+            "on_behalf_of": "human:ana"
+          }
+        ]
+      }
+    },
+    {
+      "id": "ana-deletes-again",
+      "kind": "hook",
+      "client": "ana-claude",
+      "fixture": "PreToolUse/bash-destructive.json",
+      "payload": {
+        "hook_event_name": "PreToolUse",
+        "session_id": "s_ana",
+        "tool_use_id": "toolu_rm_2"
+      },
+      "expect": {
+        "decision": "allow",
+        "events": [
+          {
+            "kind": "approval.used",
+            "actor_id": "agent:claude-code:s_ana",
+            "on_behalf_of": "human:ana",
+            "data": {
+              "approvalId": "{{approval}}"
+            }
+          },
+          {
+            "kind": "tool.decided",
+            "actor_id": "agent:claude-code:s_ana",
+            "on_behalf_of": "human:ana",
+            "data": {
+              "callId": "toolu_rm_2",
+              "decision": "allow",
+              "code": null
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

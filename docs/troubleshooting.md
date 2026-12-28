@@ -21,6 +21,7 @@ Your agent sees both on one line. A test checks that every quote here is still i
 - [Reaching the room](#reaching-the-room)
 - [Rooms reached only through a proxy](#rooms-reached-only-through-a-proxy)
 - [Signing in to the dashboard: `koala dashboard`](#signing-in-to-the-dashboard-koala-dashboard)
+- [How long data is kept: `koala settings retention`](#how-long-data-is-kept-koala-settings-retention)
 - [What the room refuses](#what-the-room-refuses)
 - [Starting and finishing a task: `koala task`](#starting-and-finishing-a-task-koala-task)
 - [Deciding a request: `koala approve` and `koala deny`](#deciding-a-request-koala-approve-and-koala-deny)
@@ -369,11 +370,11 @@ is missing. **Fix:** use a unique name or id from `koala status`.
 
 ## Agent shells and people-only commands
 
-`init`, `join`, `uninstall`, `revoke`, `dashboard`, `approve`, `deny`, `task`, `watch` and
-`handoff send` are for people. `koala` treats a shell as an agent's when Claude Code or Codex has set its variables, for
-example in a terminal opened from inside the agent. The Claude Code and Codex hooks also stop all of
-them except `handoff send` before they run. `handoff send` gets past the hooks and is refused by
-`koala` itself, with the message below.
+`init`, `join`, `uninstall`, `revoke`, `dashboard`, `settings`, `approve`, `deny`, `task`, `watch`
+and `handoff send` are for people. `koala` treats a shell as an agent's when Claude Code or Codex
+has set its variables, for example in a terminal opened from inside the agent. The Claude Code and
+Codex hooks also stop all of them except `handoff send` before they run. `handoff send` gets past
+the hooks and is refused by `koala` itself, with the message below.
 
 > Only a person can do this, not an agent.
 
@@ -514,6 +515,38 @@ server, because other commands still work with it. **Fix:** as the next step say
 
 A link that has been used or has ended still opens the sign-in page with its button. Only pressing
 the button shows that it does not work. Run `koala dashboard` again for a new one. A server restart ends every link and dashboard session.
+
+## How long data is kept: `koala settings retention`
+
+Only an owner may see or change it, in a terminal that Claude Code or Codex did not start. Anyone
+else gets the room's role refusal, and an agent's shell gets "Only a person can do this, not an
+agent." (above).
+
+> Keeping data for less time needs `--yes` when koala cannot ask at a terminal.
+
+> Shortening deletes data for good, except from a backup. Check what is kept now with `koala settings retention`, then run `{command} --yes` if you are sure.
+
+**Cause:** a value keeps events or content for less time than now, and `--json` was given or there
+is no terminal to ask at. A number of days is shorter than `until-deleted`, and fewer days are
+shorter than more. Nothing was changed. **Fix:** the server deletes what is older when it starts
+and once a day, open tasks and open handoffs included, and only the current goal always stays.
+Nobody can bring it back, except from a backup
+([privacy](privacy.md#how-long-it-is-kept)). If that is what you want, run the printed command.
+
+> `--{flag}` takes a number of days from {min} to {max}, such as {choices}, or until-deleted.
+
+> Run `koala help settings` for the accepted values.
+
+The flag is `--events` or `--content`. The days are 1 to 3650, such as 7, 30, 90, 180 or 365.
+
+**Cause:** the value is not a whole number of days in that range, or `until-deleted`. Nothing was
+sent. **Fix:** write a plain number such as `30`, without a unit.
+
+> The room server sent retention settings that koala cannot read.
+
+**Cause:** the server's answer had no valid `retention`. Nothing more was changed. **Fix:** check
+that the server is a koalacode room server and is up to date, then run `koala settings retention`
+to see what it keeps.
 
 ## What the room refuses
 

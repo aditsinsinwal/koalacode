@@ -1,4 +1,4 @@
-/** KC-203. The runner against in-memory fakes. No process, no server, no model. */
+/** KC-203. KC-250. The runner against in-memory fakes. No process, no server, no model. */
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
@@ -211,13 +211,16 @@ test('not_applicable is reported as such, never as passed', async () => {
   assert.equal(report.status, 'not_applicable');
 });
 
-test('a codex hook result cannot be read yet, so the step is not run', async () => {
+test('a codex hook result is read by the codex rules', async () => {
   const codex: Loose = JSON.parse(JSON.stringify(scenario).replaceAll('claude-code', 'codex'));
+  const passed = await runScenario(codex, fakes(codex));
+  assert.equal(passed.status, 'passed', passed.reason);
+  // Codex takes `continue` differently, so an answer only Claude Code reads is not a decision.
   const f = fakes(codex);
+  f.client.hook = async () => ({ ran: true, exitCode: 0, stdout: '{"continue":true}', stderr: '' });
   const report = await runScenario(codex, f);
-  assert.equal(report.status, 'not_run');
-  assert.match(report.reason, /codex/);
-  assert.deepEqual(f.world.calls, []);
+  assert.equal(report.status, 'failed');
+  assert.match(report.reason, /hookError/);
 });
 
 test('control steps need a server that can do them', async () => {
