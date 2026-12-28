@@ -306,3 +306,25 @@ export const commandMutants = [
     test: 'packages/cli/test/everyday.test.ts',
   },
 ];
+
+/** KC-261: docs/troubleshooting.md quotes the sentences the code prints. */
+function sentence(id: string, file: string, search: string, replacement: string): Mutant {
+  return {
+    id: `cli.sentence.${id}`,
+    gate: 'troubleshooting quotes printed sentences',
+    file,
+    search,
+    replacement,
+    description:
+      'A printed sentence changes, and the troubleshooting page still quotes the old one.',
+    test: 'packages/cli/test/troubleshooting.test.ts',
+  };
+}
+export const sentenceMutants = [
+  sentence(
+    'token-missing',
+    'packages/cli/src/errors.ts',
+    "'Your sign-in for this room is no longer stored on this computer.'",
+    "'Your sign-in for this room is gone from this computer.'",
+  ),
+];
