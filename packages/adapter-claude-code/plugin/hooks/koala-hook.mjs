@@ -4018,7 +4018,8 @@ return {
 // packages/core/src/visible.ts
 const __kc_m29 = (() => {
 /**
- * KC-104. The channel filter: which events, handoffs and nudges a member can see (brief §3, D-105).
+ * KC-104. KC-133. The channel filter: which events, handoffs and nudges a member can see, and which
+ * causes an event may name (brief §3, D-105, D-122).
  *
  * Purity: pure.
  * Reads: only its arguments.
@@ -4066,12 +4067,31 @@ const OPEN                                      = {
   'approval.used': true,
 }                                               ;
 
+/**
+ * Whether every member sees the events of this kind, whatever their channel says. `=== true`, because
+ * a kind such as `constructor` would find something else.
+ */
+const isOpenKind = (kind           )          => OPEN[kind] === true;
+
+/** Whether every member sees this event. */
+const isOpenEvent = ({ kind, channel }                                     )          =>
+  channel === 'shared' || isOpenKind(kind);
+
+/** The one member, besides its author, who sees a private event. */
+const addresseeOf = (event                                  )            =>
+  event.kind === 'handoff.posted' || event.kind === 'nudge.sent'
+    ? (event.data                      ).toMemberId
+    : null;
+
+/** Whether everyone who sees `event` sees `cause` as well, if its author does (D-122, 2). */
+const canNameCause = (
+  event                                              ,
+  cause           ,
+)          => isOpenEvent(cause) || (!isOpenEvent(event) && addresseeOf(event) === null);
+
 function canSeeEvent(event           , viewer        )          {
-  // `=== true`, because a kind such as `constructor` would find something else.
-  const open = OPEN[event.kind] === true;
-  const addresseeId =
-    event.kind === 'handoff.posted' || event.kind === 'nudge.sent' ? event.data.toMemberId : null;
-  return canSee(open ? 'shared' : event.channel, event.on_behalf_of, addresseeId, viewer);
+  const channel = isOpenEvent(event) ? 'shared' : event.channel;
+  return canSee(channel, event.on_behalf_of, addresseeOf(event), viewer);
 }
 
 function canSeeHandoff(handoff         , viewer        )          {
@@ -4082,6 +4102,9 @@ function canSeeNudge(nudge       , viewer        )          {
   return canSee(nudge.channel, nudge.onBehalfOf, nudge.toMemberId, viewer);
 }
 return {
+  isOpenKind,
+  isOpenEvent,
+  canNameCause,
   canSeeEvent,
   canSeeHandoff,
   canSeeNudge,
@@ -4196,6 +4219,9 @@ return {
   parseQuery: __kc_m28.parseQuery,
   parseId: __kc_m28.parseId,
   parseHeaders: __kc_m28.parseHeaders,
+  isOpenKind: __kc_m29.isOpenKind,
+  isOpenEvent: __kc_m29.isOpenEvent,
+  canNameCause: __kc_m29.canNameCause,
   canSeeEvent: __kc_m29.canSeeEvent,
   canSeeHandoff: __kc_m29.canSeeHandoff,
   canSeeNudge: __kc_m29.canSeeNudge,
@@ -4293,8 +4319,9 @@ return {
 // packages/cli/src/client/http.ts
 const __kc_m32 = (() => {
 /**
- * KC-224. The part of `fetch` that `createClient` uses, on `node:http` and `node:https`. The hooks
- * use it because a process's first `fetch` takes about 40 ms longer (issue #63).
+ * KC-224, issue #85. The part of `fetch` that `createClient` uses, on `node:http` and `node:https`.
+ * `createClient` sends with it unless told otherwise: a process's first `fetch` takes about 40 ms
+ * longer (issue #63), and `fetch` can follow a proxy named in the environment (issue #85).
  *
  * Purity: I/O. Sends one request to the URL it is given and to nothing else.
  * Reads: only its arguments. Certificates are checked against Node's roots and
@@ -4406,7 +4433,8 @@ return {
 // packages/cli/src/client/index.ts
 const __kc_m33 = (() => {
 /**
- * KC-210, KC-224. The typed client for server API v1, shared by the CLI and the MCP server.
+ * KC-210, KC-224, issue #85. The typed client for server API v1, shared by the CLI, the MCP server
+ * and the hooks.
  *
  * Purity: I/O. Sends HTTP requests to the given room server and to nothing else.
  * Reads: only its arguments. No files, no environment.
@@ -4414,7 +4442,7 @@ const __kc_m33 = (() => {
  * It never throws, and no error it builds contains the token or the underlying exception.
  */
 const { describeFailure, ENDPOINTS } = __kc_m30;
-const { AnswerTooLarge } = __kc_m32;
+const { AnswerTooLarge, createSend } = __kc_m32;
 
 /* export */
 
@@ -4428,6 +4456,11 @@ const { AnswerTooLarge } = __kc_m32;
 const ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 const DEFAULT_TIMEOUT_MS = 800;
 const CONTRACT = '1.0';
+/**
+ * Not `fetch`: with `NODE_USE_ENV_PROXY` it sends through a proxy named in the environment, which
+ * over plain http would see the token (issue #85).
+ */
+const SEND = createSend();
 
 function clientFailure(failure         )                                    {
   return { ok: false, error: { ...failure, ...describeFailure(failure) } };
@@ -4481,7 +4514,7 @@ function denial(body         )                                                {
 }
 
 function createClient(options               )         {
-  const send       = options.fetch ?? globalThis.fetch;
+  const send       = options.fetch ?? SEND;
 
   async function call(
     endpoint          ,
