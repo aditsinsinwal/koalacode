@@ -288,7 +288,9 @@ async function seeded(t: TestContext, write: (text: string) => string) {
   const web = await signedIn(room, owner);
   const bad = await web.get(`${SIGN_IN}?code=${encodeURIComponent(write(`dash_${HOSTILE}`))}`);
   const pages = [await page(web, HOME), await page(web, APPROVALS), bad];
-  return { pages, name, member, path };
+  // Someone who approves has to see that a path isn't the one it looks like.
+  const shown = path.replace('\u202e\u2066', '\\u{202e}\\u{2066}');
+  return { pages, name, member, path: shown };
 }
 
 test('hostile names are text, in text and in attributes', async (t) => {

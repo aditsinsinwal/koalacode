@@ -1,11 +1,13 @@
 /**
- * KC-111. KC-112. KC-113. KC-114. KC-119. KC-125. KC-126. The handler of every endpoint. A new endpoint is one more line here.
+ * KC-111. KC-112. KC-113. KC-114. KC-119. KC-125. KC-126. KC-130. The handler of every endpoint. A new endpoint is one more line here.
  *
  * Reads and writes: nothing itself.
  */
 import type { SetupCode } from '../access.ts';
+import type { Sessions } from '../dashboard/sessions.ts';
 import { decideApproval, readApproval, readApprovals, requestApproval } from './approvals.ts';
 import { readBrief } from './brief.ts';
+import { makeLink } from './dashboard.ts';
 import { decide, deny } from './decide.ts';
 import { readEvents, reportEvents } from './events.ts';
 import {
@@ -35,10 +37,11 @@ import { endOwnSession, startSession, startSubagent } from './sessions.ts';
 import { changeSettings, readSettings } from './settings.ts';
 import { readStatus } from './status.ts';
 
-export const routesWith = (setup: SetupCode): Routes => ({
+export const routesWith = (setup: SetupCode, sessions: Sessions): Routes => ({
   'GET /v1/health': { read: health },
   'POST /v1/room': { write: createRoom(setup), stored: () => setup.spend() },
   'POST /v1/join': { write: join },
+  'POST /v1/dashboard/links': { write: makeLink(sessions) },
   'GET /v1/members': { read: readMembers },
   'POST /v1/members': { write: addMember },
   'PATCH /v1/members/{id}': { write: changeMember },

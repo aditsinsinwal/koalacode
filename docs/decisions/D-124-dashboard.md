@@ -21,17 +21,19 @@ pages have CSRF protection and a strict CSP (brief §10). It has to be readable 
 6. **The cookie** is `koala_dashboard`, with `HttpOnly`, `SameSite=Strict`, `Path=/dashboard` and, over HTTPS, `Secure`. It holds a random secret, of which the server
    keeps the hash.
 7. **Every `POST` needs an `Origin` header of this server and, once signed in, the session's form token.** Anything else is refused before a change. The form
-   token isn't the cookie's value. Signing in needs only the `Origin` header, because there is no session yet.
+   token is made from the cookie's secret with HMAC, so it isn't the cookie's value and nothing is stored. Signing in needs only the `Origin` header, because there is no session yet.
 8. **Every page asks the API's own handlers**, as the member, with the client `dashboard`, through the same checks: role, input, visibility and request count.
    Pages never read the store. So a page can't show what the API would not.
 9. **Every dashboard answer has these headers**: `Content-Security-Policy: default-src 'none'; style-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`,
    `Referrer-Policy: same-origin`, `X-Content-Type-Options: nosniff`, `Cache-Control: no-store` and `Cross-Origin-Opener-Policy: same-origin`.
    With `no-referrer`, browsers send `Origin: null` with a form, and point 7 would refuse every one.
 10. **All text from the room is escaped**, in one place: a template function that escapes every value that isn't HTML it made itself.
+    It leaves invisible characters out of names. In a path it writes them out, such as `\u{200b}`, because someone who approves a change has to see that a path isn't the one
+    it looks like.
 11. **Pages have** a language, a title, one `h1`, a skip link, labelled navigation with `aria-current`, table headers with a scope, and visible focus. A state is always a word, never
     only a colour. Buttons with the same word have an accessible name that says what they act on.
 12. **After a form, the server redirects** (303) to the page, so reloading doesn't send it again. A refusal shows the error's `message` and `next` on a page with
-    the error's HTTP status.
+    the error's HTTP status. A form that is too large gets 413, where the API says 400.
 13. **In parts.** KC-130: sign-in, who holds what, and approvals. KC-137: activity, tasks, handoffs and the owner's settings.
 
 ## Pages of KC-130

@@ -1,11 +1,12 @@
 /**
- * KC-111. KC-112. KC-114. KC-128. Every check on a request, in the order of D-111, and then its handler.
+ * KC-111. KC-112. KC-114. KC-128. KC-130. Every check on a request, in the order of D-111, and then its handler.
  *
  * Reads and writes: the request, the store, and the counts of requests.
  */
 import type { IncomingMessage } from 'node:http';
 
 import {
+  API_VERSION,
   checkEndpoint,
   ENDPOINTS,
   type Endpoint,
@@ -16,9 +17,13 @@ import {
   parseId,
   parseQuery,
   parseRequest,
+  type RequestContext,
+  type RequestOf,
+  type ResponseOf,
+  type Timestamp,
 } from '@koalacode/core';
 
-import { identify } from './access.ts';
+import { bearerHash, identify } from './access.ts';
 import { addressKey, isExpected, isLoopback } from './address.ts';
 import { endExpired } from './expiry.ts';
 import { readJson, type Target } from './http.ts';
@@ -30,6 +35,28 @@ import type { ReadTx, Store } from './store/store.ts';
 
 type Unresolved = (failure: Failure<'principalUnresolved'>) => object;
 type Headers = Readonly<Record<string, string | undefined>>;
+
+/** A request that is ready for the checks inside the transaction. */
+interface Asked {
+  target: Target;
+  body: unknown;
+  /** The hash of the token that was sent, or `null` when there was none. */
+  tokenHash: string | null;
+  /** `null` only for health. */
+  context: ReturnType<typeof parseHeaders> | null;
+  address: string;
+}
+
+/** A page is only ever asked for by a person. */
+const DASHBOARD: RequestContext = {
+  version: API_VERSION,
+  client: 'dashboard',
+  sessionId: null,
+  subagentId: null,
+  correlationId: 'unknown',
+  causationId: null,
+  model: 'unknown',
+};
 
 export class Checks {
   readonly #store: Store;
@@ -59,23 +86,70 @@ export class Checks {
     const address = request.socket.remoteAddress ?? '';
     // Node joins repeated headers, except `set-cookie`, which nothing here reads.
     const sent = request.headers as Headers;
-    const route = this.#routes[endpoint] as Route<Endpoint> | undefined;
-    const { allowEnded = false, ignoreSession = false } =
-      route !== undefined && 'write' in route ? route : {};
+    const route = this.#routes[endpoint];
+    const ignoreSession = route !== undefined && 'write' in route && route.ignoreSession === true;
     const headers = ignoreSession ? withoutSession(sent) : sent;
     const isHealth = endpoint === 'GET /v1/health';
     const context = isHealth ? null : parseHeaders(headers);
 
-    // Only a socket with TLS has this property.
-    const scheme = 'encrypted' in request.socket ? 'https' : 'http';
-    if (!isExpected(this.#names, headers, scheme)) refuseInput(null, 'not-allowed');
+    if (this.schemeOf(request) === null) refuseInput(null, 'not-allowed');
     if (context?.ok === false && context.code === 'versionMismatch') refuse(context);
     const body = await readJson(request);
     const isOpen = ENDPOINTS[endpoint].roles === null;
     if (isOpen && !isHealth) this.#count(this.#byAddress, addressKey(address));
 
+    const tokenHash = bearerHash(headers['authorization']);
+    return this.#handle({ target, body, tokenHash, context, address });
+  }
+
+  /** The scheme of a request, or `null` when it is for another name or from a page elsewhere. */
+  schemeOf(request: IncomingMessage): 'http' | 'https' | null {
+    const headers = request.headers as Headers;
+    // Only a socket with TLS has this property.
+    const scheme = 'encrypted' in request.socket ? 'https' : 'http';
+    return isExpected(this.#names, headers, scheme) ? scheme : null;
+  }
+
+  /** What the endpoint answers the dashboard, for the member whose token has this hash. */
+  ask<E extends Endpoint>(
+    { address, tokenHash }: Pick<Asked, 'address' | 'tokenHash'>,
+    endpoint: E,
+    { id, query = '', body }: { id?: string; query?: string; body?: RequestOf<E> } = {},
+  ): ResponseOf<E> {
+    const target = { endpoint, id, query };
+    const context = { ok: true, value: DASHBOARD } as const;
+    return this.#handle({ target, body, tokenHash, context, address }) as ResponseOf<E>;
+  }
+
+  /** Counts a try at signing in for its address, like a try at an invite code. */
+  countSignIn(address: string): void {
+    this.#count(this.#byAddress, addressKey(address));
+  }
+
+  /** Whether the token with this hash still works. This doesn't count. */
+  isUsable(tokenHash: string): boolean {
+    try {
+      this.#store.read((tx) => identify(tx, tokenHash));
+      return true;
+    } catch (error) {
+      if (error instanceof Refusal) return false;
+      throw error;
+    }
+  }
+
+  /** The time as the store has it, which never goes back. */
+  now(): Timestamp {
+    return this.#store.read((tx) => tx.now);
+  }
+
+  #handle({ target, body, tokenHash, context, address }: Asked): object {
+    const { endpoint } = target;
+    const route = this.#routes[endpoint] as Route<Endpoint> | undefined;
+    const allowEnded = route !== undefined && 'write' in route && route.allowEnded === true;
+    const isOpen = ENDPOINTS[endpoint].roles === null;
+
     return this.#run(route, (tx) => {
-      const member = isOpen ? null : this.#identify(tx, headers['authorization'], address);
+      const member = isOpen ? null : this.#identify(tx, tokenHash, address);
       const known = context === null ? null : need(context);
       const actor =
         member && known && actorOf(tx, { ...known, memberId: member.id }, { allowEnded });
@@ -86,6 +160,7 @@ export class Checks {
         body: need(parseRequest(endpoint, body)),
         actor,
         member,
+        tokenHash: isOpen ? null : tokenHash,
         context: known,
         isLocal: isLoopback(address),
       };
@@ -118,10 +193,10 @@ export class Checks {
   }
 
   /** A valid token has a count of its own. Every other request counts for its address. */
-  #identify(tx: ReadTx, authorization: string | undefined, address: string): Member {
+  #identify(tx: ReadTx, tokenHash: string | null, address: string): Member {
     try {
-      const { member, tokenHash } = identify(tx, authorization);
-      this.#count(this.#byToken, tokenHash);
+      const member = identify(tx, tokenHash);
+      if (tokenHash !== null) this.#count(this.#byToken, tokenHash);
       return member;
     } catch (error) {
       if (error instanceof Refusal && error.failure.code === 'tokenInvalid') {

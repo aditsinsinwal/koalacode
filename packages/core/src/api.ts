@@ -41,7 +41,7 @@ import type {
 } from './settings.ts';
 
 /** `major.minor`. Adding to the contract raises the minor. The major is the `/v1` in every path. */
-export const API_VERSION = '1.1';
+export const API_VERSION = '1.3';
 
 /** Request headers, besides `Authorization` and `Content-Type`. */
 export const HEADERS = {
@@ -131,6 +131,12 @@ export interface IssuedToken {
 
 export interface Invite {
   /** Single use. The link is `<server-url>/join#<code>`. */
+  code: string;
+  expiresAt: Timestamp;
+}
+
+export interface DashboardLink {
+  /** Single use. The link is `<server-url>/dashboard/sign-in?code=<code>`. */
   code: string;
   expiresAt: Timestamp;
 }
@@ -237,6 +243,7 @@ export interface Api {
     request: { inviteCode: string };
     response: IssuedToken & { room: RoomIdentity; member: MemberSummary };
   };
+  'POST /v1/dashboard/links': { query: null; request: Empty; response: DashboardLink };
   'GET /v1/status': { query: null; request: NoBody; response: StatusResponse };
 
   'POST /v1/sessions': {
@@ -461,6 +468,7 @@ const OWNER = ['owner'] as const;
 
 const open: EndpointRule = { roles: null, agents: false };
 const everyone: EndpointRule = { roles: EVERYONE, agents: true };
+const people: EndpointRule = { roles: EVERYONE, agents: false };
 const editors: EndpointRule = { roles: EDITORS, agents: true };
 const owner: EndpointRule = { roles: OWNER, agents: false };
 
@@ -469,6 +477,7 @@ export const ENDPOINTS: Readonly<Record<Endpoint, EndpointRule>> = {
   'GET /v1/health': open,
   'POST /v1/room': open,
   'POST /v1/join': open,
+  'POST /v1/dashboard/links': people,
   'GET /v1/status': everyone,
   'POST /v1/sessions': everyone,
   'POST /v1/sessions/{id}/subagents': everyone,
