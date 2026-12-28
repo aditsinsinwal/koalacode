@@ -4,7 +4,16 @@
  */
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type TestContext, test } from 'node:test';
@@ -13,6 +22,7 @@ import { type Client, type ClientOptions, createClient } from 'koalacode/client'
 import { startStub } from '../../cli/test/stub-server.ts';
 import { EXAMPLES } from '../../core/test/api-examples.ts';
 import { type Deps, runHook } from '../src/index.ts';
+import { roomLookup } from '../src/lookup.ts';
 
 const fixtures = new URL('../../evals/fixtures/codex/', import.meta.url);
 const start = 'SessionStart/startup',
@@ -37,7 +47,7 @@ const output = (result: { stdout: string }) =>
   result.stdout ? JSON.parse(result.stdout).hookSpecificOutput : undefined;
 
 function setup(t: TestContext) {
-  const stateDir = mkdtempSync(join(tmpdir(), 'kc221-'));
+  const stateDir = realpathSync(mkdtempSync(join(tmpdir(), 'kc221-')));
   const cwd = join(stateDir, 'repo');
   mkdirSync(join(cwd, '.git'), { recursive: true });
   t.after(() => rmSync(stateDir, { recursive: true, force: true }));
@@ -104,12 +114,14 @@ test('each fixture runs through its installed command hook without network acces
 test('session, brief delta, delivered nudges and prompt attribution', async (t) => {
   const s = setup(t);
   await s.run(start);
+  assert.deepEqual(s.sent('GET /v1/brief')[0]?.args.query, { budget: 2000 });
   assert.equal(s.bodies(register)[0]?.sessionId, session);
   assert.equal(s.bodies(register)[0]?.client, 'codex');
   const context = output(await s.run(prompt)).additionalContext;
   assert.match(context, /src\/api/);
   assert.deepEqual(s.sent('GET /v1/brief')[1]?.args.query, {
     since: EXAMPLES['GET /v1/brief'].response.cursor,
+    budget: 1000,
   });
   assert.deepEqual(s.bodies('POST /v1/nudges/read'), [{ nudgeIds: ['n_1'] }]);
   const [e] = s.events();
@@ -454,6 +466,101 @@ test('CLI guard distinguishes commands from arguments', async (t) => {
   ]) {
     assert.equal((await s.run(pre, { tool_input: { command } })).stdout, '', command);
   }
+});
+
+test('patch paths locate their own room before cwd, including a move destination', async (t) => {
+  const s = setup(t);
+  const other = join(s.deps.stateDir, 'other');
+  mkdirSync(join(other, '.git'), { recursive: true });
+  const roots: string[] = [];
+  const connect: Deps['connect'] = async (root) => {
+    roots.push(root);
+    return root === s.cwd ? s.deps.connect(root) : { ok: false, code: 'notConnected' };
+  };
+  const patch = patchCall(`*** Update File: original\n*** Move to: ${s.cwd}/new/file`);
+  const result = output(await s.run(pre, { cwd: other, ...patch }, { connect }));
+  assert.deepEqual(roots, [other, s.cwd]);
+  assert.equal(result?.permissionDecision, 'deny');
+  assert.match(result.permissionDecisionReason, /split.*per repository/i);
+  assert.deepEqual(s.calls, []);
+  roots.length = 0;
+  await s.run(pre, { cwd: other, ...patchCall(`*** Add File: ${s.cwd}/new/file`) }, { connect });
+  assert.deepEqual(roots, [s.cwd]);
+  assert.deepEqual(s.bodies(decide)[0]?.paths, ['new/file']);
+  roots.length = 0;
+  await s.run(pre, { cwd: other, ...patch, tool_target_is_remote: true }, { connect });
+  assert.deepEqual(roots, [other]);
+});
+
+test('patches across two rooms are denied in either order without a request', async (t) => {
+  const s = setup(t);
+  const other = join(s.deps.stateDir, 'other');
+  mkdirSync(join(other, '.git'), { recursive: true });
+  for (const [a, b] of [
+    [s.cwd, other],
+    [other, s.cwd],
+  ]) {
+    const patch = patchCall(`*** Add File: ${a}/a\n*** Add File: ${b}/b`);
+    const result = output(await s.run(pre, patch));
+    assert.equal(result?.permissionDecision, 'deny');
+    assert.match(result.permissionDecisionReason, /split.*per repository/i);
+    assert.deepEqual(s.calls, []);
+  }
+});
+
+test('one room decides a patch and sees targets outside any repository', async (t) => {
+  const s = setup(t);
+  await s.run(pre, patchCall('*** Add File: a\n*** Add File: src/b'));
+  await s.run(pre, patchCall('*** Add File: a\n*** Add File: ../b'));
+  assert.deepEqual(
+    s.bodies(decide).map(({ paths, outsideRepo }) => [paths, outsideRepo]),
+    [
+      [['a', 'src/b'], false],
+      [['a'], true],
+    ],
+  );
+});
+
+test('outside a room the hook leaves a missing absolute data folder absent', async (t) => {
+  const s = setup(t);
+  const stateDir = join(s.deps.stateDir, 'missing');
+  await s.run(start, {}, { stateDir, connect: async () => ({ ok: false, code: 'notConnected' }) });
+  assert.equal(existsSync(stateDir), false);
+});
+
+test('missing state only blocks a gated call in a room', async (t) => {
+  const s = setup(t);
+  assert.equal((await s.run(pre, {}, { stateDir: '' })).exitCode, 2);
+  assert.equal(
+    (
+      await s.run(
+        pre,
+        {},
+        { stateDir: '', connect: async () => ({ ok: false, code: 'notConnected' }) },
+      )
+    ).exitCode,
+    0,
+  );
+  assert.deepEqual(s.calls, []);
+});
+
+test('git and keychain lookups share two seconds and git failures inside a repository stay failures', async (t) => {
+  const s = setup(t);
+  let now = 0;
+  const budgets: (number | undefined)[] = [];
+  const lookup = roomLookup(
+    () => now,
+    (_root, system) => {
+      budgets.push(system?.timeoutMs);
+      now += 900;
+      budgets.push(system?.timeoutMs);
+      return { ok: false, code: 'notARepository' };
+    },
+  );
+  assert.deepEqual(await lookup(s.deps.stateDir), { ok: false, code: 'notConnected' });
+  assert.deepEqual(await lookup(s.cwd), { ok: false, code: 'notARepository' });
+  assert.deepEqual(await lookup(s.cwd), { ok: false, code: 'notARepository' });
+  assert.deepEqual(budgets, [2000, 1100, 1100, 200, 200, 1]);
 });
 
 test('the hook sends with createSend, not fetch (KC-224)', async (t) => {

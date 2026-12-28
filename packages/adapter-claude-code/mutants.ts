@@ -40,6 +40,13 @@ export const claudeCodeMutants = [
     'Send a redacted call id. ',
   ),
   change(
+    'link',
+    'sub-agent linking',
+    'run.agentId && !run.registered(run.agentId)',
+    'run.agentId && run.registered(run.agentId)',
+    'Skip the first registration of a child.',
+  ),
+  change(
     'deny',
     'deny',
     "reply.decision === 'allow'",
