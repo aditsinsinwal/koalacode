@@ -1,4 +1,4 @@
-# KC-001, KC-004, KC-123, KC-145, KC-149. Runs every check in `scripts/kc verify`, one job per check, on Ubuntu and macOS.
+# KC-001, KC-004, KC-123, KC-145, KC-149, issue #122. Runs every check in `scripts/kc verify`, one job per check, on Ubuntu and macOS.
 #
 # Network use:
 #   - actions/checkout fetches this repository from github.com
@@ -54,3 +54,7 @@ jobs:
           node-version-file: .node-version
       - run: npm ci --ignore-scripts
       - run: scripts/kc verify --only ${{ matrix.check }}
+      # The step above prints only what failed. This one prints everything the check wrote, when it kept a log.
+      # A job stopped at its time limit is cancelled, not failed, and its log shows where it hung.
+      - if: failure() || cancelled()
+        run: log="$(git rev-parse --git-path kc-logs)/${{ matrix.check }}.log"; [ ! -f "$log" ] || cat "$log"

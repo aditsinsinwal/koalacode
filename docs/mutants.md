@@ -4,6 +4,8 @@ Run `scripts/kc mutants` from a checkout with dependencies installed. It runs
 `npm test --silent` first. If that baseline fails, it names the tests that failed and stops. Then each
 change gets a fresh temporary copy and just its named test file. The runner uses the same network
 guard as the unit suite. CI runs this through `scripts/kc verify --only mutants`.
+`scripts/kc verify --fast` leaves it out and reports it as `not_run`. So run the breaks for a gate
+you add or touch yourself, with `--only`, before you push.
 
 - `scripts/kc mutants --list` shows the catalogue without running tests.
 - `scripts/kc mutants --only chain. --only 'viewer edit'` selects the union of case-sensitive

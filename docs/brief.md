@@ -557,6 +557,8 @@ These files are part of KC-001.
   - Task ids are `KC-nnn`.
   - Branches are `<lane>/KC-nnn-short-name`, where `<lane>` is `room` or `clients`.
   - Commit subjects are `KC-nnn: <summary>`.
+  - Work that starts from a GitHub issue and has no `KC-nnn` uses `issue-N`,
+    `<lane>/issue-N-short-name` and `Issue #N: <summary>`.
 - **PR base.** Always open PRs against `main`. Never stack PRs: if a dependency is not merged
   yet, work on something independent.
 - **Never** push to `main`, and never merge a PR. Keep PRs as drafts until the verification

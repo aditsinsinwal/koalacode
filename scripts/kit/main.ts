@@ -1,12 +1,22 @@
 /**
- * KC-001. Entry point of `scripts/kc`.
+ * KC-001, issue #122. Entry point of `scripts/kc`.
  *
- * Purity: I/O. Runs local commands, reads the clock, writes records and git config. No network.
+ * Purity: I/O. Runs local commands, reads the clock, writes records, logs and git config. No
+ * network.
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { dirname, join, relative, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { BENCH_PENDING, CHECKS, type CheckResult, runChecks } from './checks.ts';
+import {
+  BENCH_PENDING,
+  CHECKS,
+  type CheckResult,
+  readLog,
+  runChecks,
+  runCommand,
+} from './checks.ts';
+import { testSummary, topLevelPasses } from './excerpt.ts';
+import { renderNext, TASK_ID } from './flow.ts';
 import { git } from './git.ts';
 import { mutants } from './mutants.ts';
 import { checkTable, renderHandoff, renderRecord } from './report.ts';
@@ -16,9 +26,15 @@ const USAGE = `Usage: scripts/kc <command>
 
   doctor                       check this clone's setup
   install-hooks                switch on the git guard hooks for this clone
-  verify [--only <check>]...   run the checks CI runs
-  record <KC-nnn> [--verifier <name>] [--evidence <file>] [--findings <file>] [--stdout]
-                               verify a clean tree and write docs/verification/KC-nnn.md
+  next                         where this branch stands, and the next step
+  test [<file or folder>]...   run test files and print only what failed
+  verify [--fast] [--only <check>]... [--verbose]
+                               run the checks CI runs and print only what failed
+                               --fast leaves out mutants; --verbose prints all output
+  record <task> [--verifier <name>] [--evidence <file>] [--findings <file>] [--stdout] [--fresh]
+                               verify a clean tree and write docs/verification/<task>.md
+                               <task> is KC-nnn or issue-N; a full verify of this commit is
+                               reused unless --fresh is given
   handoff                      draft a pull request body for this branch
   mutants [--only <pattern>]... [--list] [--json]
                                break each gate and expect a test to fail
@@ -44,15 +60,73 @@ const lastVerifyPath = () => {
   return path === undefined ? undefined : resolve(root, path);
 };
 
-function verify(only: string[]): CheckResult[] {
+/** One log per check, in the git directory like the last result. */
+const logsDir = () => {
+  const path = git(['rev-parse', '--git-path', 'kc-logs'], root);
+  return path === undefined ? undefined : resolve(root, path);
+};
+
+interface LastVerify {
+  sha: string;
+  clean: boolean;
+  /** False when `--fast` left a check out. */
+  full: boolean;
+  at: string | undefined;
+  results: CheckResult[];
+}
+
+function lastVerify(): LastVerify | undefined {
+  const path = lastVerifyPath();
+  if (!path || !existsSync(path)) return undefined;
+  try {
+    const last = JSON.parse(readFileSync(path, 'utf8')) as Partial<LastVerify>;
+    if (typeof last.sha !== 'string' || !Array.isArray(last.results)) return undefined;
+    // A file written before `--fast` existed has no `full`, and every run was a full one.
+    return {
+      sha: last.sha,
+      clean: last.clean === true,
+      full: last.full !== false,
+      at: typeof last.at === 'string' ? last.at : undefined,
+      results: last.results,
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+/** The last result, if it is for this commit and the tree was clean then and is clean now. */
+function verifiedHere(): LastVerify | undefined {
+  const last = lastVerify();
+  return last && last.sha === headSha() && last.clean && isClean() ? last : undefined;
+}
+
+interface VerifyOptions {
+  fast: boolean;
+  verbose: boolean;
+}
+
+function verify(only: string[], options: VerifyOptions): CheckResult[] {
   const unknown = only.filter((id) => !CHECKS.some((c) => c.id === id));
   if (unknown.length > 0) fail(`unknown check: ${unknown.join(', ')}\n\n${USAGE}`);
+  if (options.fast && only.length > 0) {
+    fail('--fast runs every check but the slow ones. Use it without --only.');
+  }
   const clean = isClean();
   const sha = headSha();
-  const results = runChecks(root as string, only);
+  const results = runChecks(root as string, only, {
+    logs: options.verbose ? undefined : logsDir(),
+    fast: options.fast,
+  });
   const path = lastVerifyPath();
   if (path && only.length === 0) {
-    writeFileSync(path, JSON.stringify({ sha, clean: clean && isClean(), results }));
+    const last: LastVerify = {
+      sha,
+      clean: clean && isClean(),
+      full: !options.fast,
+      at: new Date().toISOString(),
+      results,
+    };
+    writeFileSync(path, JSON.stringify(last));
   }
   return results;
 }
@@ -111,16 +185,27 @@ function record(args: string[]): void {
       evidence: { type: 'string' },
       findings: { type: 'string' },
       stdout: { type: 'boolean' },
+      fresh: { type: 'boolean' },
     },
   });
   const task = positionals[0];
-  if (!task || !/^KC-\d{3}$/.test(task)) fail('record needs a task id such as KC-001.');
+  if (!task || !new RegExp(`^(${TASK_ID.source})$`).test(task)) {
+    fail('record needs a task id such as KC-001 or issue-12.');
+  }
   if (!isClean())
     fail('the working tree is not clean. Commit first, so the record names a commit.');
   const evidence = readOptional(values.evidence);
   const findings = readOptional(values.findings);
   const sha = headSha();
-  const results = verify([]);
+  // A record always rests on every check for exactly this commit. Running them twice adds nothing.
+  const earlier = values.fresh ? undefined : verifiedHere();
+  const reused = earlier?.full ? earlier : undefined;
+  if (reused) {
+    process.stderr.write(
+      `Using the full verify of this commit from ${reused.at ?? 'an earlier run'}. --fresh runs it again.\n`,
+    );
+  }
+  const results = reused?.results ?? verify([], { fast: false, verbose: false });
   if (!isClean()) fail('the checks changed the working tree, so no record was written.');
   const text = renderRecord({
     task,
@@ -128,6 +213,7 @@ function record(args: string[]): void {
     date: new Date().toISOString(),
     platform: `${process.platform} ${process.arch}, Node ${process.versions.node}`,
     verifier: values.verifier,
+    checksRunAt: reused ? (reused.at ?? 'at an unknown time') : undefined,
     results,
     evidence,
     findings,
@@ -145,25 +231,85 @@ function record(args: string[]): void {
 
 function handoff(): void {
   const sha = headSha();
-  const path = lastVerifyPath();
-  let results: CheckResult[] | undefined;
-  if (path && existsSync(path)) {
-    const last = JSON.parse(readFileSync(path, 'utf8')) as {
-      sha: string;
-      clean: boolean;
-      results: CheckResult[];
-    };
-    if (last.sha === sha && last.clean) results = last.results;
-  }
+  const last = lastVerify();
+  const results = last && last.sha === sha && last.clean ? last.results : undefined;
   const lines = (args: string[]) => (git(args, root as string) ?? '').split('\n').filter(Boolean);
   process.stdout.write(
     renderHandoff({
-      task: /KC-\d{3}/.exec(git(['branch', '--show-current'], root as string) ?? '')?.[0],
+      task: TASK_ID.exec(git(['branch', '--show-current'], root as string) ?? '')?.[0],
       sha,
       commits: lines(['log', '--format=%s', '--reverse', 'origin/main..HEAD']),
       files: lines(['diff', '--name-only', 'origin/main...HEAD']),
       results,
       checkIds: CHECKS.map((c) => c.id),
+    }),
+  );
+}
+
+/** Runs the given test files, or the whole unit suite, and prints the totals and what failed. */
+function runTests(args: string[]): void {
+  const { positionals } = parseArgs({ args, allowPositionals: true });
+  const files = positionals.map((given) => {
+    if (/[*?[\]{}]/.test(given)) return given;
+    const stat = statSync(resolve(given), { throwIfNoEntry: false });
+    if (!stat) fail(`no such test file or folder: ${given}`);
+    const path = relative(root as string, resolve(given)) || '.';
+    if (path.startsWith('..')) fail(`${given} is outside this repository.`);
+    return stat.isDirectory() ? `${path}/**/*.test.ts` : path;
+  });
+  const [program, ...rest] =
+    files.length === 0
+      ? ['npm', 'test', '--silent']
+      : ['node', '--import', './scripts/test-setup/no-network.mjs', '--test', ...files];
+  const folder = logsDir();
+  if (!folder) fail('could not find the git directory for the test log.');
+  const log = join(folder, 'test.log');
+  const result = runCommand(root as string, program as string, rest, log);
+  const output = existsSync(log) ? readLog(log).text : '';
+  const summary = testSummary(output);
+  const totals = summary
+    ? `${summary.tests} tests, ${summary.pass} passed, ${summary.fail} failed, ${summary.skipped} skipped`
+    : 'no test totals in the output';
+  if (result.status === 'passed' && (summary?.tests ?? 0) === 0) {
+    fail(`no tests ran: ${result.command}\nFull output: ${log}`);
+  }
+  // Node counts a test file that registered no test as one passing test, named after the file.
+  // A test that passed under the path of a test file is read as that file.
+  const empty = topLevelPasses(output).filter(
+    (name) =>
+      /\.test\.ts$/.test(name) &&
+      statSync(join(root as string, name), { throwIfNoEntry: false })?.isFile(),
+  );
+  if (empty.length > 0) process.stdout.write(`no tests in: ${empty.join(', ')}\n`);
+  const status = empty.length > 0 ? 'failed' : result.status;
+  process.stdout.write(`${status}: ${totals} (${result.command})\n`);
+  if (status !== 'passed') process.exitCode = 1;
+}
+
+function next(): void {
+  const branch = git(['branch', '--show-current'], root as string) || undefined;
+  const counts = git(['rev-list', '--left-right', '--count', 'origin/main...HEAD'], root as string)
+    ?.split(/\s+/)
+    .map(Number);
+  const dirty = !isClean();
+  const here = dirty ? undefined : verifiedHere();
+  const failedChecks = here?.results.filter((r) => r.status === 'failed').map((r) => r.id) ?? [];
+  // A new branch often tracks `origin/main`. That is where it started, not where it was pushed.
+  const upstream = git(['rev-parse', '--abbrev-ref', '@{upstream}'], root as string);
+  const tracked = upstream === undefined || upstream === 'origin/main' ? undefined : upstream;
+  process.stdout.write(
+    renderNext({
+      branch,
+      task: TASK_ID.exec(branch ?? '')?.[0],
+      dirty,
+      behind: counts?.[0],
+      ahead: counts?.[1],
+      verify: !here ? 'none' : failedChecks.length > 0 ? 'failed' : here.full ? 'full' : 'fast',
+      failedChecks,
+      pushed:
+        tracked === undefined
+          ? undefined
+          : git(['rev-parse', tracked], root as string) === headSha(),
     }),
   );
 }
@@ -177,12 +323,28 @@ switch (command) {
     installHooks();
     break;
   case 'verify': {
-    const { values } = parseArgs({ args, options: { only: { type: 'string', multiple: true } } });
-    const results = verify(values.only ?? []);
+    const { values } = parseArgs({
+      args,
+      options: {
+        only: { type: 'string', multiple: true },
+        fast: { type: 'boolean' },
+        verbose: { type: 'boolean' },
+      },
+    });
+    const results = verify(values.only ?? [], {
+      fast: values.fast === true,
+      verbose: values.verbose === true,
+    });
     process.stdout.write(`\n${checkTable(results)}\n`);
     if (failed(results)) process.exitCode = 1;
     break;
   }
+  case 'test':
+    runTests(args);
+    break;
+  case 'next':
+    next();
+    break;
   case 'record':
     record(args);
     break;
