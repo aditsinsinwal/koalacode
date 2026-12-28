@@ -22,6 +22,23 @@ function change(
 }
 
 export const claudeCodeMutants = [
+  {
+    ...change(
+      'read',
+      'redacted identity',
+      'ID_PATTERN.test(id) && !isId(id)',
+      'ID_PATTERN.test(id) && isId(id)',
+      'Allow reads under a redacted identity.',
+    ),
+    file: 'packages/adapter-claude-code/src/hook.ts',
+  },
+  change(
+    'id',
+    'redacted id',
+    "parseId('id', value).ok",
+    "typeof value === 'string'",
+    'Send a redacted call id. ',
+  ),
   change(
     'deny',
     'deny',
