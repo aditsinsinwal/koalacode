@@ -61,14 +61,22 @@ export function readTasks(
   tx: ReadTx,
 ): ResponseOf<'GET /v1/tasks'> {
   const { state, assigneeId } = query;
+  // As it was stored, so a name with a secret in it is found too.
+  const branch = query.branch === undefined ? undefined : storedText(query.branch, LIMITS.branch);
   return pageOf(
     tx.memory.tasks(),
     query,
     (task) =>
       (state === undefined || task.state === state) &&
-      (assigneeId === undefined || task.assigneeId === assigneeId),
+      (assigneeId === undefined || task.assigneeId === assigneeId) &&
+      (branch === undefined || task.branch === branch),
   );
 }
+
+export const readTask = (
+  { id }: Call<'GET /v1/tasks/{id}'>,
+  tx: ReadTx,
+): ResponseOf<'GET /v1/tasks/{id}'> => tx.memory.task(id) ?? refuseItem();
 
 export function addTask(call: Call<'POST /v1/tasks'>, tx: WriteTx): ResponseOf<'POST /v1/tasks'> {
   const { title, text = '', globs = [], assigneeId = null } = call.body;

@@ -1,5 +1,5 @@
 /**
- * KC-110. KC-111. KC-112. KC-113. KC-114. KC-119. KC-125. KC-126. KC-127. KC-128. KC-132. KC-133. Pure data. Reads only the literal changes below, one per fresh copy.
+ * KC-110. KC-111. KC-112. KC-113. KC-114. KC-119. KC-125. KC-126. KC-127. KC-128. KC-132. KC-133. KC-136. Pure data. Reads only the literal changes below, one per fresh copy.
  */
 import type { Mutant } from '../../scripts/kit/mutants.ts';
 
@@ -511,6 +511,33 @@ export const serverMutants = [
     'need(claimTask(task, { assigneeId, expectedAssigneeId }, names));',
     '',
     'Take a task that someone else has.',
+    'http-memory',
+  ),
+  change(
+    'memory.task-branch',
+    'tasks found by branch',
+    'routes/memory',
+    '(branch === undefined || task.branch === branch)',
+    '(branch === undefined || task.branch?.startsWith(branch) === true)',
+    'Find tasks whose branch only starts with the name asked for.',
+    'http-memory',
+  ),
+  change(
+    'memory.task-branch-stored',
+    'tasks found by branch',
+    'routes/memory',
+    'query.branch === undefined ? undefined : storedText(query.branch, LIMITS.branch)',
+    'query.branch',
+    'Look for the branch as it was sent, not as it was stored.',
+    'http-memory',
+  ),
+  change(
+    'memory.one-task',
+    'one task by id',
+    'routes/memory',
+    'tx.memory.task(id) ?? refuseItem()',
+    'tx.memory.task(id) ?? tx.memory.tasks()[0] ?? refuseItem()',
+    'Answer with another task when the id is unknown.',
     'http-memory',
   ),
   change(

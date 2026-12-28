@@ -1,6 +1,6 @@
 # Server API v1
 
-Contract version: **1.1**. The exact shapes are the types in `packages/core/src/api.ts`. This page
+Contract version: **1.2**. The exact shapes are the types in `packages/core/src/api.ts`. This page
 explains how they behave. A test keeps the examples here equal to the type-checked ones.
 
 All example data is made up.
@@ -1067,7 +1067,9 @@ Response:
 
 **Who:** every role.
 
-Newest first. Filter with `state` and `assigneeId`.
+Newest first. Filter with `state`, `assigneeId` and `branch`. Together they narrow the list. `branch` is
+the exact name, and several tasks can have the same one. Names are stored without secrets, so two that
+differ only in a secret match each other. This filter needs version 1.2.
 
 Example query: `?state=open`
 
@@ -1091,6 +1093,32 @@ Response:
     }
   ],
   "nextCursor": null
+}
+```
+
+### `GET /v1/tasks/{id}`
+
+**Who:** every role.
+
+One task. Needs version 1.2.
+
+Errors: `notFound`.
+
+Response:
+
+```json
+{
+  "createdBy": "human:m_ana",
+  "onBehalfOf": "human:m_ana",
+  "createdAt": "2027-03-04T09:05:00.000Z",
+  "id": "t_1",
+  "title": "Add the booking endpoint",
+  "text": "Return 409 when the slot is taken.",
+  "state": "open",
+  "assigneeId": null,
+  "globs": ["src/api/**"],
+  "branch": null,
+  "updatedAt": "2027-03-04T09:05:00.000Z"
 }
 ```
 
