@@ -145,6 +145,18 @@ export const sendMutants = [
   ),
 ];
 
+export const joinMutants: Mutant[] = [
+  {
+    id: 'cli.join.timeout',
+    gate: 'join deadline',
+    file: 'packages/cli/src/join.ts',
+    search: 'timeoutMs: timeoutMs ?? TIMEOUT_MS',
+    replacement: 'timeoutMs: TIMEOUT_MS',
+    description: 'Ignore the deadline the command was given (issue #68).',
+    test: 'packages/cli/test/join.test.ts',
+  },
+];
+
 const session = (id: string, search: string, replacement: string, description: string): Mutant => ({
   id: `cli.session.${id}`,
   gate: 'people-only commands refuse agent shells',
