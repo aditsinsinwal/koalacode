@@ -50,8 +50,8 @@ export interface BenchOptions {
 
 const packages = join(import.meta.dirname, '..', '..', 'packages');
 const MAINS: [AgentClient, main: string][] = [
-  ['claude-code', join(packages, 'adapter-claude-code', 'src', 'main.ts')],
-  ['codex', join(packages, 'adapter-codex', 'src', 'main.ts')],
+  ['claude-code', join(packages, 'adapter-claude-code', 'plugin', 'hooks', 'koala-hook.mjs')],
+  ['codex', join(packages, 'adapter-codex', 'bin', 'koalacode-codex-hook.mjs')],
 ];
 /** The targets of brief §8. */
 const TARGETS: [Hook['event'], targetMs: number][] = [

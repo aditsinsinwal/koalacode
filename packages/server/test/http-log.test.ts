@@ -1,4 +1,4 @@
-/** KC-112. POST /v1/events and GET /v1/events: what clients report, and who sees which part of the log. */
+/** KC-112. KC-137. POST /v1/events and GET /v1/events: what clients report, and who sees which part of the log. */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
@@ -11,13 +11,16 @@ import {
   allowed,
   approval,
   as,
+  claim,
   DELETE,
   decide,
   deletion,
+  handOff,
   hash,
   kinds,
   moveTo,
   newTeam,
+  nudge,
   report,
   send,
   type Team,
@@ -264,12 +267,12 @@ function fill(room: Team, letters: string): void {
 }
 
 /** Follows the log to its end. No page is empty when there is more, and none goes over the limit. */
-async function follow(room: Team, who: Person, limit: number, from: Id | null = null) {
+async function follow(room: Team, who: Person, limit: number, from: Id | null = null, order = '') {
   const found: RoomEvent[] = [];
   const sizes: number[] = [];
   for (let after = from; sizes.length < 1000; ) {
     const cursor = after === null ? '' : `&after=${after}`;
-    const { items, more } = await read(room, who, `?limit=${limit}${cursor}`);
+    const { items, more } = await read(room, who, `?limit=${limit}${cursor}${order}`);
     found.push(...items);
     sizes.push(items.length);
     if (!more) return { found, sizes };
@@ -302,9 +305,11 @@ test('pages leave hidden events out, and `more` is only about visible ones', asy
   }
   // A hidden event is like one that does not exist.
   for (const id of ['e_0', 'e_9', 'e_none', '__proto__']) {
-    const query = `?after=${id}`;
-    const answer = await call(room, 'GET /v1/events', { token: ben.token, query });
-    refused(answer, noItem, id);
+    for (const order of ['', '&order=oldest', '&order=newest']) {
+      const query = `?after=${id}${order}`;
+      const answer = await call(room, 'GET /v1/events', { token: ben.token, query });
+      refused(answer, noItem, query);
+    }
   }
   assert.equal((await read(room, ana, '?after=e_0')).items[0]?.event_id, 'e_1');
 });
@@ -338,9 +343,84 @@ test('a long run of hidden events is skipped, and a page has up to 100', async (
   });
 });
 
+/** What the request needs (D-125, 2). */
+const ORDERED = { 'Koala-Version': '1.4' };
+const idsOf = (list: RoomEvent[]): Id[] => list.map(({ event_id }) => event_id);
+
+test('the log can be read from either end, and `after` goes on in the same direction', async (t) => {
+  const room = await newTeam(t);
+  const { ana, ben, owner } = room;
+  fill(room, 'hvvhhvhvhh');
+  const seen = await read(room, ben, '');
+  assert.deepEqual(await read(room, ben, '?order=oldest'), seen);
+  const newest = { items: seen.items.toReversed(), more: false };
+  assert.deepEqual(await read(room, ben, '?order=newest'), newest);
+  const cases: [string, Id[], boolean][] = [
+    ['?order=newest&limit=1', ['e_7'], true],
+    ['?order=newest&limit=2&after=e_7', ['e_5', 'e_2'], true],
+    [`?order=newest&after=${seen.items[0]?.event_id}`, [], false],
+    ['?order=oldest&limit=2&after=e_1', ['e_2', 'e_5'], true],
+    ['?order=oldest&limit=1&after=e_5', ['e_7'], false],
+    ['?order=oldest&after=e_7', [], false],
+  ];
+  for (const [query, ids, more] of cases) {
+    const page = await read(room, ben, query);
+    assert.deepEqual([idsOf(page.items), page.more], [ids, more], query);
+  }
+  for (const who of [ana, owner]) {
+    const { items } = await read(room, who, '?order=newest');
+    assert.deepEqual(items, events(room).toReversed());
+  }
+  const headers = { ...as(), ...ORDERED };
+  const query = '?order=newest';
+  ok(await call(room, 'GET /v1/events', { token: ben.token, query, headers }));
+});
+
+test('in both directions, pages have every visible event once, also around a full batch', async (t) => {
+  const room = await newTeam(t);
+  const { ben, owner } = room;
+  const hidden = 'h'.repeat(150);
+  const letters = `v${hidden}${'v'.repeat(120)}${hidden}v${'h'.repeat(100)}`;
+  // The whole log is a multiple of what the server reads at once.
+  fill(room, letters.padEnd(600 - events(room).length, 'v'));
+  const whole = events(room);
+  assert.equal(whole.length, 600);
+  const own = whole.filter(({ channel }) => channel === 'shared');
+  for (const [who, expected] of [
+    [owner, whole],
+    [ben, own],
+  ] as const) {
+    for (const limit of [7, 99, 100]) {
+      for (const order of ['oldest', 'newest']) {
+        const { found } = await follow(room, who, limit, null, `&order=${order}`);
+        const sorted = order === 'oldest' ? expected : expected.toReversed();
+        assert.deepEqual(idsOf(found), idsOf(sorted), `${order}, ${limit}`);
+      }
+    }
+  }
+});
+
+test('an event that is recorded meanwhile does not move the older pages', async (t) => {
+  const room = await newTeam(t);
+  const { ben } = room;
+  fill(room, 'vvvv');
+  assert.deepEqual(idsOf((await read(room, ben, '?order=newest&limit=2')).items), ['e_3', 'e_2']);
+  ok(await send(room, ben, 's_ben', report('ce_1')));
+  const older = await read(room, ben, '?order=newest&limit=2&after=e_2');
+  assert.deepEqual(idsOf(older.items), ['e_1', 'e_0']);
+});
+
+test('another order, or two of them, is refused', async (t) => {
+  const room = await newTeam(t);
+  for (const query of ['?order=up', '?order=Newest', '?order=', '?order=newest&order=newest']) {
+    const answer = await call(room, 'GET /v1/events', { token: room.ben.token, query });
+    refused(answer, invalid('order', 'not-allowed'), query);
+  }
+});
+
 // The decisions of D-112 that came after the first tests.
 
-test('a cause is kept only for those who can see it', async (t) => {
+test('a cause is kept only when everyone who can see the event can see it too', async (t) => {
   const room = await newTeam(t);
   const { ana, ben, owner } = room;
   const [hidden] = await added(room, () => send(room, ana, 's_quiet', report('ce_1')));
@@ -348,12 +428,39 @@ test('a cause is kept only for those who can see it', async (t) => {
   const headers = { 'Koala-Causation': cause };
   const causes = async (work: () => unknown) =>
     (await added(room, work)).map(({ causation_id }) => causation_id);
+  const quiet = { ...as('s_quiet'), ...headers };
+  // Everyone sees these events, but not the cause.
   assert.deepEqual(await causes(() => decide(room, ben, {}, headers)), [null]);
-  assert.deepEqual(await causes(() => decide(room, ana, {}, headers)), [cause]);
-  assert.deepEqual(await causes(() => decide(room, owner, {}, headers)), [cause]);
-  const about = report('ce_1', { causationId: cause });
+  assert.deepEqual(await causes(() => decide(room, ana, {}, headers)), [null]);
+  assert.deepEqual(await causes(() => decide(room, owner, {}, headers)), [null]);
+  assert.deepEqual(await causes(() => claim(room, ana, quiet, ['a/**'])), [null]);
+  const about = report('ce_2', { causationId: cause });
   assert.deepEqual(await causes(() => send(room, ben, 's_ben', about)), [null]);
-  assert.deepEqual(await causes(() => send(room, ana, 's_ana', about)), [cause]);
+  assert.deepEqual(await causes(() => send(room, ana, 's_ana', about)), [null]);
+  // An addressee sees these, but not the cause.
+  assert.deepEqual(await causes(() => handOff(room, ana, ben, { channel: 'private' }, quiet)), [
+    null,
+  ]);
+  assert.deepEqual(await causes(() => nudge(room, ana, ben, {}, quiet)), [null]);
+  // Nobody but its member sees this event, and that member can't see the cause.
+  room.store().write((tx) => {
+    const session = { sessionId: 's_hush', client: 'codex', memberId: ben.id, ended: false };
+    tx.addSession(session as Parameters<typeof tx.addSession>[0], 'private');
+  });
+  assert.deepEqual(await causes(() => send(room, ben, 's_hush', about)), [null]);
+  // Whoever sees these sees the cause.
+  assert.deepEqual(await causes(() => decide(room, ana, {}, quiet)), [cause]);
+  assert.deepEqual(await causes(() => send(room, ana, 's_quiet', about)), [cause]);
+  // A cause that everyone sees is always kept, also a lease event that an older version stored as private.
+  const [open] = await added(room, () => claim(room, ana, as('s_quiet'), ['b/**']));
+  room.store().write((tx) => {
+    const { hash: _, prev_hash: __, ts: ___, ...old } = open ?? assert.fail();
+    tx.append({ ...old, event_id: 'e_old', channel: 'private' });
+  });
+  for (const id of [open?.event_id, 'e_old']) {
+    const from = { ...as('s_ben'), 'Koala-Causation': id };
+    assert.deepEqual(await causes(() => decide(room, ben, {}, from)), [id]);
+  }
 });
 
 test('the sub-agent of the request is checked, but each event has its own', async (t) => {

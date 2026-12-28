@@ -1,5 +1,5 @@
 /**
- * KC-123. I/O in disposable synthetic repositories only. No network.
+ * KC-123. KC-129. KC-135. I/O in disposable synthetic repositories only. No network.
  */
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -45,7 +45,7 @@ function fixture(t: TestContext, catalogue: Mutant[] = [killed, survivor]) {
   const root = join(base, 'repo');
   const temp = join(base, 'tmp');
   mkdirSync(temp);
-  for (const name of ['core', 'server'])
+  for (const name of ['core', 'server', 'adapter-claude-code'])
     mkdirSync(join(root, 'packages', name), { recursive: true });
   cpSync(join(import.meta.dirname, '..'), join(root, 'scripts'), { recursive: true });
   const write = (name: string, data: string) => writeFileSync(join(root, name), data);
@@ -55,6 +55,7 @@ function fixture(t: TestContext, catalogue: Mutant[] = [killed, survivor]) {
   );
   write('packages/core/mutants.ts', `export const coreMutants = ${JSON.stringify(catalogue)};`);
   write('packages/server/mutants.ts', 'export const serverMutants = [];');
+  write('packages/adapter-claude-code/mutants.ts', 'export const claudeCodeMutants = [];');
   write('value.ts', original);
   write(
     'value.test.ts',
@@ -150,12 +151,81 @@ test('list is stable, filters combine ids and gates, and an unmatched pattern fa
   assert.equal(kc('--only', 'positive').status, 1);
 });
 
-test('a failed baseline stops before mutation', (t) => {
-  const { kc, write } = fixture(t);
-  write('value.ts', 'export const value = -1;');
+test('every package with a catalogue counts, and one that is passed on counts once', (t) => {
+  const { kc, root, write } = fixture(t);
+  for (const name of ['alone', 'extra', 'no-catalogue']) mkdirSync(join(root, 'packages', name));
+  // No other package passes this one on.
+  write('packages/alone/mutants.ts', `export const own = [${JSON.stringify(mutant('own', '0'))}];`);
+  write(
+    'packages/extra/mutants.ts',
+    `export const extra = [${JSON.stringify(mutant('new', '0'))}];`,
+  );
+  write(
+    'packages/adapter-claude-code/mutants.ts',
+    "import { extra } from '../extra/mutants.ts';\nexport const claudeCodeMutants = [...extra];",
+  );
+  const { catalogue } = JSON.parse(kc('--list').stdout);
+  assert.deepEqual(
+    catalogue.map(({ id }: Mutant) => id),
+    ['new', 'own', 'broken', 'still-good'],
+  );
+});
+
+test('a catalogue that is missing or no list fails', (t) => {
+  const { kc, root, write } = fixture(t);
+  rmSync(join(root, 'packages', 'server', 'mutants.ts'));
+  assert.equal(kc('--list').status, 1);
+  write('packages/server/mutants.ts', 'export const serverMutants = [];');
+  assert.equal(kc('--list').status, 0);
+  mkdirSync(join(root, 'packages', 'extra'));
+  for (const text of ['', 'export const extra = 1;']) {
+    write('packages/extra/mutants.ts', text);
+    const { status, stdout } = kc('--list');
+    assert.equal(status, 1);
+    assert.match(stdout, /extra\/mutants\.ts may only export lists/);
+  }
+});
+
+test('a failed baseline stops before mutation and names the tests that failed', (t) => {
+  const { kc, write, temp } = fixture(t);
+  write(
+    'value.test.ts',
+    `import {test} from 'node:test';
+    test('is fine',()=>{});
+    test('is planned',{todo:true},()=>{throw new Error('later')});
+    test('is broken',()=>{console.log('wombat');throw new Error('wombat')});
+    test('group',async(t)=>{await t.test('inner',()=>{throw new Error('wombat')})});`,
+  );
   const run = kc();
   assert.equal(run.status, 1);
-  assert.deepEqual(JSON.parse(run.stdout), { error: 'baseline failed: npm test --silent' });
+  assert.deepEqual(JSON.parse(run.stdout), {
+    error: `baseline failed: npm test --silent
+  not ok is broken
+  not ok inner
+  not ok group`,
+  });
+  assert.deepEqual(
+    readdirSync(temp).filter((name) => name.startsWith('kc-')),
+    [],
+  );
+});
+
+test('a failed baseline names at most 20 tests, and none when it has no names', (t) => {
+  const { kc, write } = fixture(t);
+  const error = () => JSON.parse(kc().stdout).error.split('\n');
+  write(
+    'value.test.ts',
+    `import {test} from 'node:test';
+    for(let i=1;i<=22;i++) test('t'+i,()=>{throw new Error('x')});`,
+  );
+  const lines = error();
+  assert.equal(lines.length, 22);
+  assert.deepEqual(
+    [lines[1], lines[20], lines[21]],
+    ['  not ok t1', '  not ok t20', '  and 2 more'],
+  );
+  write('package.json', JSON.stringify({ type: 'module', scripts: { test: 'exit 3' } }));
+  assert.deepEqual(error(), ['baseline failed: npm test --silent']);
 });
 
 test('reject repeated ids even in list mode', async (t) => {

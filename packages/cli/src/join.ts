@@ -1,5 +1,5 @@
 /**
- * KC-231. `koala join <invite-link>`, and `koala uninstall`, which removes what `join` added.
+ * KC-231. Issue #68. `koala join <invite-link>`, and `koala uninstall`, which removes what `join` added.
  *
  * Purity: I/O. Calls the server named in the link, and saves through `./config`.
  * Reads: the link, and koalacode's own files and keychain entries. Never anything of Claude Code's
@@ -8,6 +8,7 @@
  * The invite code and the token are never put in output or errors.
  */
 import { randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import type { Command, Outcome } from './cli.ts';
 import { createClient } from './client/index.ts';
 import {
@@ -17,6 +18,7 @@ import {
   type System,
   saveConnection,
 } from './config/index.ts';
+import { findKeychain } from './config/keychain.ts';
 import { localError, roomError, usageError } from './errors.ts';
 import { parseInvite } from './invite.ts';
 import { bullets, describeStore, remainingSteps } from './setup.ts';
@@ -39,7 +41,7 @@ export const joinCommand: Command = {
   secretArgs: true,
   talksToRoom: true,
   peopleOnly: true,
-  run: async ({ env, cwd, args, prompt }) => {
+  run: async ({ env, cwd, args, prompt, timeoutMs }) => {
     const [link] = args;
     const invite = link === undefined ? undefined : parseInvite(link);
     if (!invite) {
@@ -76,7 +78,7 @@ export const joinCommand: Command = {
       token: '',
       client: 'cli',
       correlationId: randomUUID(),
-      timeoutMs: TIMEOUT_MS,
+      timeoutMs: timeoutMs ?? TIMEOUT_MS,
     });
     const reply = await client.call('POST /v1/join', { body: { inviteCode: invite.code } });
     if (!reply.ok) {
@@ -145,16 +147,22 @@ export const joinCommand: Command = {
 
 export const uninstallCommand: Command = {
   name: 'uninstall',
-  summary: 'Remove what `koala join` added for this repository.',
+  summary: 'Remove the room connection for this repository.',
   flags: { yes },
   talksToRoom: false,
   peopleOnly: true,
   run: async ({ env, cwd, prompt }) => {
     const system: System = { env, platform: process.platform };
     const current = loadConnection(cwd, system);
-    if (!current.ok && current.code === 'notConnected') return unchanged({ removed: false });
     const store = prepareConnection(cwd, system);
     if (!store.ok) return { ok: false, error: localError(store.code) };
+    if (
+      !current.ok &&
+      current.code === 'notConnected' &&
+      !existsSync(store.value.tokenFile) &&
+      !findKeychain(system)?.load(store.value.account).ok
+    )
+      return unchanged({ removed: false });
     const changes = describeStore(store.value);
     const agreed = await prompt.confirm(
       'yes',

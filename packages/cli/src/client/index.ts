@@ -1,5 +1,6 @@
 /**
- * KC-210. The typed client for server API v1, shared by the CLI and the MCP server.
+ * KC-210, KC-224, KC-265, issue #81, issue #85. The typed client for server API v1, shared by the CLI,
+ * the MCP server and the hooks.
  *
  * Purity: I/O. Sends HTTP requests to the given room server and to nothing else.
  * Reads: only its arguments. No files, no environment.
@@ -15,10 +16,14 @@ import {
   type EventClient,
   type Failure,
   type Id,
+  parseId,
   type QueryOf,
   type RequestOf,
   type ResponseOf,
 } from '@koalacode/core';
+import { AnswerTooLarge, createSend, type Send } from './http.ts';
+
+export { ANSWER_BYTES, AnswerTooLarge, createSend, type Send } from './http.ts';
 
 export interface ClientError {
   /** A newer server may send a code we do not know. It is still a denial. */
@@ -40,7 +45,8 @@ export interface ClientOptions {
   correlationId?: Id | undefined;
   model?: string | undefined;
   timeoutMs?: number | undefined;
-  fetch?: typeof globalThis.fetch | undefined;
+  /** How requests are sent: `createSend` unless told otherwise. Tests may pass `fetch`. */
+  fetch?: Send | undefined;
   /** Allows plain http to another machine, for an encrypting private network (brief §9). */
   allowPlainHttp?: boolean | undefined;
 }
@@ -59,9 +65,23 @@ export interface Client {
   call<E extends keyof Api>(endpoint: E, ...args: Rest<E>): Promise<ClientResult<ResponseOf<E>>>;
 }
 
+/**
+ * The shape of an id, for JSON schemas and quick checks. A request checks each id with core's
+ * `parseId`, which also refuses one that redaction would change (issue #81).
+ */
 export const ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 const DEFAULT_TIMEOUT_MS = 800;
 const CONTRACT = '1.0';
+/**
+ * Each request sends the oldest contract version that has what it uses (api-v1, "Versions"), so
+ * one that needs a newer room fails alone, and every other request keeps working with an older one.
+ */
+const NEEDS: Partial<Readonly<Record<Endpoint, string>>> = { 'POST /v1/dashboard/links': '1.3' };
+/**
+ * Not `fetch`: with `NODE_USE_ENV_PROXY` it sends through a proxy named in the environment, which
+ * over plain http would see the token (issue #85).
+ */
+const SEND = createSend();
 
 export function clientFailure(failure: Failure): { ok: false; error: ClientError } {
   return { ok: false, error: { ...failure, ...describeFailure(failure) } };
@@ -115,7 +135,7 @@ function denial(body: unknown): { ok: false; error: ClientError } | undefined {
 }
 
 export function createClient(options: ClientOptions): Client {
-  const send = options.fetch ?? globalThis.fetch;
+  const send: Send = options.fetch ?? SEND;
 
   async function call(
     endpoint: Endpoint,
@@ -127,7 +147,7 @@ export function createClient(options: ClientOptions): Client {
     const [method = '', template = ''] = endpoint.split(' ');
     let path = template;
     if (template.includes('{id}')) {
-      if (!ID_PATTERN.test(args.id ?? '')) return badInput('id', 'bad-format');
+      if (!parseId('id', args.id).ok) return badInput('id', 'bad-format');
       path = template.replace('{id}', args.id ?? '');
     }
     const query = new URLSearchParams();
@@ -137,7 +157,7 @@ export function createClient(options: ClientOptions): Client {
     if (query.size > 0) path += `?${query}`;
 
     const headers: Record<string, string> = {
-      'Koala-Version': CONTRACT,
+      'Koala-Version': NEEDS[endpoint] ?? CONTRACT,
       'Koala-Client': options.client,
     };
     for (const [name, value] of [
@@ -146,7 +166,7 @@ export function createClient(options: ClientOptions): Client {
       ['Koala-Correlation', options.correlationId],
     ] as const) {
       if (value === undefined) continue;
-      if (!ID_PATTERN.test(value)) return badInput(name, 'bad-format');
+      if (!parseId(name, value).ok) return badInput(name, 'bad-format');
       headers[name] = value;
     }
     // A model name a header cannot carry is left out, which the room records as `unknown`.
@@ -171,8 +191,9 @@ export function createClient(options: ClientOptions): Client {
       });
       status = response.status;
       text = await response.text();
-    } catch {
-      return unreachable(signal.aborted ? 'timeout' : 'no-connection');
+    } catch (error) {
+      if (signal.aborted) return unreachable('timeout');
+      return unreachable(error instanceof AnswerTooLarge ? 'server-error' : 'no-connection');
     }
 
     let body: unknown;

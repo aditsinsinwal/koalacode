@@ -220,6 +220,18 @@ test('a task that someone has is only passed on by who knows that', async (t) =>
   assert.equal(ok(await give(ben.id, ana.id)).assigneeId, ben.id, 'free in the meantime');
 });
 
+test('a viewer can have a task, and it can be taken from them', async (t) => {
+  const room = await newTeam(t);
+  const { ana, kim } = room;
+  const { id, assigneeId } = await newTask(room, ana, { assigneeId: kim.id });
+  assert.equal(assigneeId, kim.id);
+  const give = (to: Id, from: Id) =>
+    patch(room, ana, id, { assigneeId: to, expectedAssigneeId: from });
+  assert.equal(ok(await give(ana.id, kim.id)).assigneeId, ana.id);
+  assert.equal(ok(await give(kim.id, ana.id)).assigneeId, kim.id);
+  assert.equal((await taskOf(room, id)).assigneeId, kim.id);
+});
+
 test('two people race for a task, and one of them gets it', async (t) => {
   const room = await newTeam(t);
   const { ana, ben } = room;
@@ -326,6 +338,59 @@ test('tasks are filtered by state and assignee, and a page goes on after a chang
   ok(await patch(room, ana, c, { state: 'dropped' }));
   const next = await page(room, kim, 'GET /v1/tasks', `?state=open&limit=2&cursor=${c}`);
   assert.deepEqual(next, { ids: [b], nextCursor: null });
+});
+
+test('everyone can read one task by its id', async (t) => {
+  const room = await newTeam(t);
+  const { ana, ben, kim } = room;
+  const { id } = await newTask(room, ana, { assigneeId: ben.id });
+  const other = await newTask(room, ana);
+  const changed = ok(await patch(room, ben, id, { state: 'in-progress', branch: 'one' }));
+  const one = (person: Person, taskId: Id) =>
+    act(room, person, 'GET /v1/tasks/{id}', { id: taskId });
+  for (const person of [ana, ben, kim, room.owner]) {
+    assert.deepEqual(ok(await one(person, id)), changed);
+  }
+  assert.deepEqual(ok(await one(kim, other.id)), other);
+  refused(await one(ana, 't_none'), noItem);
+  const swapped = id.replace(/[a-z]/gi, (letter) =>
+    letter === letter.toLowerCase() ? letter.toUpperCase() : letter.toLowerCase(),
+  );
+  refused(await one(ana, swapped), noItem);
+});
+
+test('tasks are found by their exact branch, all of them', async (t) => {
+  const room = await newTeam(t);
+  const { ana, kim } = room;
+  const secretBranch = `fix/${secret('kc')}`;
+  const branches = ['fix/a b+ü', 'fix', 'fix/a b+ü', null, 'FIX', secretBranch];
+  const ids: Id[] = [];
+  for (const [index, branch] of branches.entries()) {
+    moveTo(room, index);
+    const { id } = await newTask(room, ana);
+    if (branch !== null) ok(await patch(room, ana, id, { branch }));
+    ids.push(id);
+  }
+  const [a = '', b = '', c = '', , e = '', f = ''] = ids;
+  ok(await patch(room, ana, a, { state: 'done' }));
+  const cases: [string, string, Id[]][] = [
+    ['fix/a b+ü', '', [c, a]],
+    ['fix/a b+ü', '&state=open', [c]],
+    ['fix', '', [b]],
+    ['FIX', '', [e]],
+    ['fix/', '', []],
+    ['a b+ü', '', []],
+    [' fix', '', []],
+    ['fix ', '', []],
+    ['none', '', []],
+    // It was stored without the secret, and the client only knows the real name.
+    [secretBranch, '', [f]],
+  ];
+  for (const [branch, more, expected] of cases) {
+    const query = `?branch=${encodeURIComponent(branch)}${more}`;
+    const found = await page(room, kim, 'GET /v1/tasks', query);
+    assert.deepEqual(found, { ids: expected, nextCursor: null }, query);
+  }
 });
 
 test('a viewer writes nothing, but can mark a nudge as read', async (t) => {
@@ -447,9 +512,9 @@ test('the database keeps what was recorded, and what it names exists', async (t)
 
   const raw = room.raw();
   const named: [string, string[]][] = [
-    ['decisions', ['supersedes', 'on_behalf_of']],
+    ['decisions', ['on_behalf_of']],
     ['tasks', ['assignee_id', 'on_behalf_of']],
-    ['handoffs', ['to_member_id', 'task_id', 'on_behalf_of']],
+    ['handoffs', ['to_member_id', 'on_behalf_of']],
     ['nudges', ['to_member_id', 'on_behalf_of']],
   ];
   for (const [table, columns] of named) {

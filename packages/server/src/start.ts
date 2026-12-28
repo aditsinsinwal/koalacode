@@ -1,16 +1,16 @@
 /**
- * KC-128. The command that starts the room server: its options, its output and its exit code (D-118).
+ * KC-120. KC-127. KC-128. The command that starts the room server: its options, its output and its exit code (D-118).
  *
  * Reads and writes: the files that the options name, the room's folder, the clock, and what
  * `startServer` does. It gets everything of the process as an argument.
  */
 import { createPrivateKey, type KeyObject, X509Certificate } from 'node:crypto';
 import { mkdirSync, readFileSync, statSync } from 'node:fs';
-import { BlockList, isIP } from 'node:net';
+import { isIP } from 'node:net';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 
-import { isEveryAddress } from './address.ts';
+import { isEveryAddress, isLoopback } from './address.ts';
 import { type LogEntry, type StartFailure, type StartOptions, startServer } from './server.ts';
 
 export interface RunOptions {
@@ -77,7 +77,10 @@ export async function run(options: RunOptions): Promise<0 | 1 | 2> {
       if (signals === 1) stop();
       else stopNow();
     });
-    const startOptions: StartOptions = { file, port };
+    const startOptions: StartOptions = {
+      ...{ file, port },
+      onPruneFailure: () => printError(PRUNE_FAILED),
+    };
     if (secure && tls) {
       Object.assign(startOptions, { host: secure.host, allowedHosts: secure.names, tls });
     }
@@ -111,6 +114,9 @@ export async function run(options: RunOptions): Promise<0 | 1 | 2> {
     return error.exitCode;
   }
 }
+
+const PRUNE_FAILED =
+  "What is older than the room keeps couldn't be deleted. The server goes on, and tries again in 10 minutes.";
 
 const HIDDEN_CODE =
   'There is no room yet. To see the setup code that makes it, start the server in a terminal, or with --show-setup-code.';
@@ -184,12 +190,6 @@ function parse(args: string[]) {
   }
 }
 
-const OWN = new BlockList();
-OWN.addSubnet('127.0.0.0', 8);
-OWN.addAddress('::1', 'ipv6');
-/** Whether an address is for this computer only, in whatever way it is written. */
-const isOwn = (address: string) => OWN.check(address, isIP(address) === 6 ? 'ipv6' : 'ipv4');
-
 function readSecure(values: ReturnType<typeof parse>): Secure | undefined {
   const [host, certFile, keyFile] = [values.host, values['tls-cert'], values['tls-key']].map(
     (given) => given?.[0],
@@ -206,7 +206,7 @@ function readSecure(values: ReturnType<typeof parse>): Secure | undefined {
       "--host can't be an address with % and the name of a network card. Give another address of this computer.",
     );
   }
-  if (isIP(host) === 0 || isEveryAddress(host) || isOwn(host)) {
+  if (isIP(host) === 0 || isEveryAddress(host) || isLoopback(host)) {
     throw wrong(
       "--host has to be this computer's address in one network, such as 192.0.2.7. It can't be a name, an address for all networks such as 0.0.0.0, or one for this computer only. Look it up in your network settings.",
     );

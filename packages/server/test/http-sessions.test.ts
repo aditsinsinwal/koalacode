@@ -1,5 +1,6 @@
-/** KC-114. Sessions and sub-agents over HTTP: starting, resuming and ending them (D-114). */
+/** KC-114. KC-147. Sessions and sub-agents over HTTP: starting, resuming and ending them (D-114). */
 import assert from 'node:assert/strict';
+import { createHmac } from 'node:crypto';
 import { StatementSync } from 'node:sqlite';
 import { type TestContext, test } from 'node:test';
 
@@ -93,7 +94,9 @@ const facts = ({ id: leaseId, globs, fence, expiresAt }: Lease) => ({
   ...{ leaseId, globs },
   ...{ fence, expiresAt },
 });
-const saltOf = (room: Room) => String(row(room.raw(), 'keys', "name = 'hash_salt'")['value']);
+const saltOf = (room: Room) => String(row(room.raw(), 'keys', "name = 'member_salt'")['value']);
+const keyOf = (room: Room, { id }: Person) =>
+  createHmac('sha256', saltOf(room)).update(id).digest('base64url');
 const works = async (room: Room, { token }: Person, headers: Headers) =>
   assert.equal((await probe(room, token, headers)).status, 200, 'it can act');
 
@@ -122,7 +125,7 @@ test('every role starts a session, which can act at once', async (t) => {
         resumed: false,
         me: { id: person.id, name, role },
         failMode: 'open-reads',
-        hashSalt: saltOf(room),
+        hashSalt: keyOf(room, person),
         handoffs: [],
       });
     });
@@ -139,6 +142,34 @@ test('every role starts a session, which can act at once', async (t) => {
     ]);
     await works(room, person, as(id));
   }
+});
+
+test('each member has their own key for hashes, the same in every session, and nobody gets the salt', async (t) => {
+  const room = await newTeam(t);
+  const keyFrom = async (person: Person, id: Id) =>
+    ok(await start(room, person, id, { client: 'claude-code' }, { 'Koala-Client': 'claude-code' }))
+      .hashSalt;
+  const first = await keyFrom(room.ana, 's_key-1');
+  await room.restart();
+  assert.equal(await keyFrom(room.ana, 's_key-2'), first);
+  assert.equal(await keyFrom(room.ana, 's_key-1'), first, 'when it resumes');
+  const keys = [first, await keyFrom(room.owner, 's_key-3'), await keyFrom(room.kim, 's_key-4')];
+  assert.equal(new Set(keys).size, 3);
+  assert.equal(
+    room.answers.some(({ text }) => text.includes(saltOf(room))),
+    false,
+  );
+});
+
+test('a room from before D-126 gets a new salt, and none of its keys come from the old one', async (t) => {
+  const room = await newTeam(t);
+  const old = 'a-salt-that-every-member-has';
+  room.raw().prepare("delete from keys where name = 'member_salt'").run();
+  room.raw().prepare("insert into keys (name, value) values ('hash_salt', ?)").run(old);
+  const { hashSalt } = ok(await start(room, room.ana, 's_old', { client: 'codex' }));
+  assert.equal(hashSalt, keyOf(room, room.ana));
+  assert.notEqual(saltOf(room), old);
+  assert.equal(ok(await start(room, room.ana, 's_old', { client: 'codex' })).hashSalt, hashSalt);
 });
 
 test('a start does not look at the session headers, but at every other one', async (t) => {
@@ -487,7 +518,7 @@ test('finding who acts does not read every session and sub-agent of the room', a
   assert.ok(most < 60, `${most} rows at once`);
 });
 
-test('a request of the person about a private session is recorded as the session, and private', async (t) => {
+test('a request of the person about a private session is recorded as the session, and only its leases are shared', async (t) => {
   const room = await newTeam(t);
   const { ana } = room;
   addLease(room, ana, 's_quiet', ['l_1', 1, 'a/**']);
@@ -506,7 +537,10 @@ test('a request of the person about a private session is recorded as the session
       ...[actor_id, on_behalf_of, channel],
       ...[client, kind],
     ]),
-    recorded.map((kind) => [...by('s_quiet', ana, 'private'), 'codex', kind]),
+    recorded.map((kind) => [
+      ...by('s_quiet', ana, kind.startsWith('lease.') ? 'shared' : 'private'),
+      ...['codex', kind],
+    ]),
   );
 });
 

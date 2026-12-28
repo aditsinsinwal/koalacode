@@ -41,7 +41,7 @@ import type {
 } from './settings.ts';
 
 /** `major.minor`. Adding to the contract raises the minor. The major is the `/v1` in every path. */
-export const API_VERSION = '1.1';
+export const API_VERSION = '1.5';
 
 /** Request headers, besides `Authorization` and `Content-Type`. */
 export const HEADERS = {
@@ -69,10 +69,10 @@ export const LIMITS = {
   pathParts: 64,
   paths: 200,
   leaseGlobs: 50,
-  /** All globs of one claim together (D-113). */
-  claimGlobs: 4_096,
-  /** All globs of the leases a member holds (D-113). */
-  memberGlobs: 16_384,
+  /** All globs of one claim together (D-120). */
+  claimGlobs: 2_048,
+  /** All globs of the leases a member holds (D-120). */
+  memberGlobs: 8_192,
   eventsPerBatch: 100,
   pageSize: 100,
   leaseMinutes: { default: 60, max: 480 },
@@ -131,6 +131,12 @@ export interface IssuedToken {
 
 export interface Invite {
   /** Single use. The link is `<server-url>/join#<code>`. */
+  code: string;
+  expiresAt: Timestamp;
+}
+
+export interface DashboardLink {
+  /** Single use. The link is `<server-url>/dashboard/sign-in?code=<code>`. */
   code: string;
   expiresAt: Timestamp;
 }
@@ -237,6 +243,7 @@ export interface Api {
     request: { inviteCode: string };
     response: IssuedToken & { room: RoomIdentity; member: MemberSummary };
   };
+  'POST /v1/dashboard/links': { query: null; request: Empty; response: DashboardLink };
   'GET /v1/status': { query: null; request: NoBody; response: StatusResponse };
 
   'POST /v1/sessions': {
@@ -257,7 +264,7 @@ export interface Api {
       resumed: boolean;
       me: MemberSummary;
       failMode: FailMode;
-      /** The key for every `SaltedHash` in this room. Never log it. */
+      /** The key for every `SaltedHash` that this member's clients send. Never log it. */
       hashSalt: string;
       /** Open handoffs this session may accept. */
       handoffs: Handoff[];
@@ -282,8 +289,11 @@ export interface Api {
     response: { recorded: { clientEventId: Id; eventId: Id }[] };
   };
   'GET /v1/events': {
-    /** `after` is an `event_id`. Without it, the oldest events come first. */
-    query: { after?: Id; limit?: number };
+    /**
+     * `after` is the last `event_id` you have, in the order you ask for. The default order is `oldest`, which
+     * has the oldest events first.
+     */
+    query: { after?: Id; limit?: number; order?: 'oldest' | 'newest' };
     request: NoBody;
     response: { items: RoomEvent[]; more: boolean };
   };
@@ -338,10 +348,11 @@ export interface Api {
   };
 
   'GET /v1/tasks': {
-    query: PageQuery & { state?: TaskState; assigneeId?: Id };
+    query: PageQuery & { state?: TaskState; assigneeId?: Id; branch?: string };
     request: NoBody;
     response: Page<Task>;
   };
+  'GET /v1/tasks/{id}': { query: null; request: NoBody; response: Task };
   'POST /v1/tasks': {
     query: null;
     request: { title: string; text?: string; globs?: RepoGlob[]; assigneeId?: Id };
@@ -461,6 +472,7 @@ const OWNER = ['owner'] as const;
 
 const open: EndpointRule = { roles: null, agents: false };
 const everyone: EndpointRule = { roles: EVERYONE, agents: true };
+const people: EndpointRule = { roles: EVERYONE, agents: false };
 const editors: EndpointRule = { roles: EDITORS, agents: true };
 const owner: EndpointRule = { roles: OWNER, agents: false };
 
@@ -469,6 +481,7 @@ export const ENDPOINTS: Readonly<Record<Endpoint, EndpointRule>> = {
   'GET /v1/health': open,
   'POST /v1/room': open,
   'POST /v1/join': open,
+  'POST /v1/dashboard/links': people,
   'GET /v1/status': everyone,
   'POST /v1/sessions': everyone,
   'POST /v1/sessions/{id}/subagents': everyone,
@@ -491,6 +504,7 @@ export const ENDPOINTS: Readonly<Record<Endpoint, EndpointRule>> = {
   'GET /v1/decisions': everyone,
   'POST /v1/decisions': editors,
   'GET /v1/tasks': everyone,
+  'GET /v1/tasks/{id}': everyone,
   'POST /v1/tasks': editors,
   'PATCH /v1/tasks/{id}': editors,
   'GET /v1/handoffs': everyone,

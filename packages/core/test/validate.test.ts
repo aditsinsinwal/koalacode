@@ -1,4 +1,4 @@
-/** KC-101. Requests, queries, path ids and headers are checked once, strictly, and never changed. */
+/** KC-101. KC-127. Requests, queries, path ids and headers are checked once, strictly, and never changed. */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
@@ -340,10 +340,10 @@ const REFUSED: Partial<Record<InputProblem, Row[]>> = {
     ] as const
   )
     .map(([endpoint, path, limit]): Row => [endpoint, path, 'a'.repeat(limit + 1)])
-    // The globs of one claim together (D-113, 1).
+    // The globs of one claim together (D-120, 4).
     .concat([
-      ['POST /v1/leases', 'globs', [...repeat(4, 'a'.repeat(LIMITS.path)), 'b']],
-      ['POST /v1/leases', 'globs', repeat(LIMITS.leaseGlobs, 'a'.repeat(82))],
+      ['POST /v1/leases', 'globs', [...repeat(2, 'a'.repeat(LIMITS.path)), 'b']],
+      ['POST /v1/leases', 'globs', repeat(LIMITS.leaseGlobs, 'a'.repeat(41))],
     ])
     .concat(
       IN_REPO.map(([endpoint, path]) => [
@@ -391,14 +391,13 @@ const ACCEPTED: Row[] = [
     'a'.repeat(LIMITS.path),
   ]),
   ...inList('POST /v1/leases', 'globs', ['**', '*', '**/x', 'src/**/*.ts', 'app/[id]/{a,b}.ts']),
-  ['POST /v1/decide', 'paths', []],
   ['POST /v1/decide', 'leases', []],
   ['POST /v1/decide', 'paths', repeat(LIMITS.paths, 'a')],
   ['POST /v1/leases', 'globs', repeat(LIMITS.leaseGlobs, 'a')],
-  // 4,096 characters together are the most, and 50 globs of 80 still fit (D-113, 1).
-  ['POST /v1/leases', 'globs', repeat(4, 'a'.repeat(LIMITS.path))],
-  ['POST /v1/leases', 'globs', repeat(4, '🐨'.repeat(LIMITS.path))],
-  ['POST /v1/leases', 'globs', repeat(LIMITS.leaseGlobs, 'a'.repeat(80))],
+  // 2,048 characters together are the most, and 50 globs of 40 still fit (D-120, 4).
+  ['POST /v1/leases', 'globs', repeat(2, 'a'.repeat(LIMITS.path))],
+  ['POST /v1/leases', 'globs', repeat(2, '🐨'.repeat(LIMITS.path))],
+  ['POST /v1/leases', 'globs', repeat(LIMITS.leaseGlobs, 'a'.repeat(40))],
   ['POST /v1/tasks', 'globs', []],
   ['POST /v1/nudges/read', 'nudgeIds', []],
   ['POST /v1/nudges/read', 'nudgeIds', repeat(LIMITS.nudgeIds, 'n_1')],
@@ -578,6 +577,22 @@ test('decide: only a write has to name its paths', () => {
   }
 });
 
+test('decide: a write with no paths has to be outside the repository', () => {
+  const { request } = EXAMPLES['POST /v1/decide'];
+  const parse = (over: object) => parseRequest('POST /v1/decide', { ...request, ...over });
+  const none = { paths: [], outsideRepo: false };
+  assert.deepEqual(parse(none), refused('paths', 'not-allowed'));
+  // Paths that are unknown stay refused, wherever they are.
+  assert.deepEqual(parse({ paths: null, outsideRepo: true }), refused('paths', 'not-allowed'));
+  for (const over of [
+    { ...none, outsideRepo: true },
+    { ...none, action: 'read' },
+    { ...none, action: 'execute' },
+  ]) {
+    assert.deepEqual(parse(over), { ok: true, value: { ...request, ...over } });
+  }
+});
+
 test('approvals: exactly one of callId and subject, for a lease break or a role change', () => {
   const leaseBreak = { actionClass: 'lease-break', leaseId: 'l_1' };
   const roleChange = { actionClass: 'role-change', memberId: 'm_sam', role: 'operator' };
@@ -599,6 +614,11 @@ test('approvals: exactly one of callId and subject, for a lease break or a role 
     [{ subject: { actionClass: 'lease-break' } }, 'subject.leaseId', 'missing'],
     [{ subject: { ...leaseBreak, role: 'owner' } }, 'subject.role', 'unknown-field'],
     [{ subject: { ...roleChange, role: 'admin' } }, 'subject.role', 'not-allowed'],
+    // An approval has no free text, so no tool input can end up in it.
+    [{ callId: 'call_1', reason: 'x' }, 'reason', 'unknown-field'],
+    [{ subject: leaseBreak, reason: 'x' }, 'reason', 'unknown-field'],
+    [{ subject: { ...leaseBreak, reason: 'x' } }, 'subject.reason', 'unknown-field'],
+    [{ subject: { ...roleChange, reason: 'x' } }, 'subject.reason', 'unknown-field'],
   ];
   for (const [body, field, problem] of rows) {
     assert.deepEqual(parseRequest('POST /v1/approvals', body), refused(field, problem), show(body));
@@ -659,9 +679,13 @@ test('queries: what each parameter takes', () => {
   const accepted: [Endpoint, string, unknown][] = [
     ['GET /v1/events', '', {}],
     ['GET /v1/events', 'after=e_1&limit=100', { after: 'e_1', limit: 100 }],
+    ['GET /v1/events', 'order=oldest', null],
+    ['GET /v1/events', 'order=newest&after=e_1', null],
     ['GET /v1/approvals', 'state=used&actionClass=role-change&cursor=aZ0_-.~&limit=1', null],
     ['GET /v1/brief', 'budget=200&since=b_4', { budget: 200, since: 'b_4' }],
     ['GET /v1/tasks', 'state=in-progress&assigneeId=m_1', null],
+    ['GET /v1/tasks', 'branch=booking-endpoint', null],
+    ['GET /v1/tasks', 'branch=fix%2Fa%20b%2B%C3%BC', { branch: 'fix/a b+ü' }],
     ['GET /v1/handoffs', 'to=me&state=accepted', null],
     ['GET /v1/nudges', 'unread=false', { unread: false }],
     ['GET /v1/decisions', 'cursor=c_1', null],
@@ -690,6 +714,9 @@ test('queries: what each parameter takes', () => {
     ['GET /v1/brief', `since=${'a'.repeat(257)}`, 'since', 'too-long'],
     ['GET /v1/decisions', 'cursor=', 'cursor', 'bad-format'],
     ['GET /v1/events', 'after=a.b', 'after', 'bad-format'],
+    ['GET /v1/events', 'order=up', 'order', 'not-allowed'],
+    ['GET /v1/events', 'order=newest&order=newest', 'order', 'not-allowed'],
+    ['GET /v1/tasks', 'order=newest', 'order', 'unknown-field'],
     ...['', '1', 'TRUE', 'yes'].map((text): [Endpoint, string, string, InputProblem] => [
       'GET /v1/nudges',
       `unread=${text}`,
@@ -698,6 +725,10 @@ test('queries: what each parameter takes', () => {
     ]),
     ['GET /v1/handoffs', 'to=m_sam', 'to', 'not-allowed'],
     ['GET /v1/tasks', 'state=pending', 'state', 'not-allowed'],
+    ['GET /v1/tasks', 'branch=', 'branch', 'bad-format'],
+    ['GET /v1/tasks', `branch=${'a'.repeat(256)}`, 'branch', 'too-long'],
+    ['GET /v1/tasks', 'branch=a%0Ab', 'branch', 'bad-format'],
+    ['GET /v1/tasks', 'branch=a&branch=b', 'branch', 'not-allowed'],
     ['GET /v1/approvals', 'actionClass=constructor', 'actionClass', 'not-allowed'],
     ['GET /v1/tasks', 'limit=1&limit=1', 'limit', 'not-allowed'],
     ['GET /v1/tasks', 'unread=true', 'unread', 'unknown-field'],

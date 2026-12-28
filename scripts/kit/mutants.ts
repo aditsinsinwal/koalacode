@@ -1,13 +1,16 @@
 /**
- * KC-123. I/O. Reads repository files, writes disposable copies and runs local tests offline.
+ * KC-123. KC-129. KC-135. I/O. Reads repository files, writes disposable copies and runs local tests offline.
  */
 import { spawn } from 'node:child_process';
 import {
+  closeSync,
   copyFileSync,
   existsSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -16,6 +19,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { git } from './git.ts';
 
@@ -40,7 +44,14 @@ type Outcome = { result: Result; reason?: string };
 class RunnerError extends Error {}
 
 // A detached group lets a timeout or Ctrl-C stop the test and its descendants together.
-function run(cwd: string, command: string, args: string[], ms: number, signal: AbortSignal) {
+function run(
+  cwd: string,
+  command: string,
+  args: string[],
+  ms: number,
+  signal: AbortSignal,
+  stdout: number | 'ignore' = 'ignore',
+) {
   return new Promise<{ code: number | null; timedOut: boolean }>((done, reject) => {
     const env: NodeJS.ProcessEnv = { ...process.env, npm_config_offline: 'true' };
     delete env['NODE_TEST_CONTEXT'];
@@ -48,7 +59,7 @@ function run(cwd: string, command: string, args: string[], ms: number, signal: A
       cwd,
       env,
       detached: true,
-      stdio: 'ignore',
+      stdio: ['ignore', stdout, 'ignore'],
     });
     let timedOut = false;
 
@@ -154,7 +165,7 @@ export async function runMutants(
   root: string,
   catalogue: readonly Mutant[],
   args: string[],
-  timeout = 15000,
+  timeout = 60_000,
 ) {
   const { values } = parseArgs({
     args,
@@ -186,13 +197,49 @@ export async function runMutants(
   }
 }
 
+/** The names of the tests that failed, from Node's TAP output. Never their output or errors. */
+function failedTests(tap: string): string {
+  const names = [...tap.matchAll(/^ *not ok \d+ - (.*)$/gm)]
+    .map(([, name = '']) => name)
+    .filter((name) => !/ # (?:TODO|SKIP)\b/.test(name))
+    .map((name) => name.slice(0, 200));
+  if (names.length === 0) return '';
+  const more = names.length > 20 ? `\n  and ${names.length - 20} more` : '';
+  return `\n${names
+    .slice(0, 20)
+    .map((name) => `  not ok ${name}`)
+    .join('\n')}${more}`;
+}
+
+async function checkBaseline(root: string, signal: AbortSignal) {
+  const command = 'npm test --silent';
+  // A file and not a pipe, because a process that a test leaves behind would keep a pipe open.
+  const folder = mkdtempSync(join(tmpdir(), 'kc-baseline-'));
+  const file = join(folder, 'tap');
+  const stdout = openSync(file, 'w');
+  try {
+    const { code, timedOut } = await run(
+      root,
+      'npm',
+      ['test', '--silent'],
+      180000,
+      signal,
+      stdout,
+    ).catch((error) => {
+      if (error instanceof RunnerError) throw error;
+      throw new RunnerError(`could not start baseline: ${command}`);
+    });
+    if (!timedOut && code === 0) return;
+    const what = timedOut ? 'timed out' : 'failed';
+    throw new RunnerError(`baseline ${what}: ${command}${failedTests(readFileSync(file, 'utf8'))}`);
+  } finally {
+    closeSync(stdout);
+    rmSync(folder, { recursive: true, force: true });
+  }
+}
+
 async function execute(root: string, selected: Mutant[], timeout: number, signal: AbortSignal) {
-  const baseline = await run(root, 'npm', ['test', '--silent'], 180000, signal).catch((error) => {
-    if (error instanceof RunnerError) throw error;
-    throw new RunnerError('could not start baseline: npm test --silent');
-  });
-  if (baseline.timedOut) throw new RunnerError('baseline timed out: npm test --silent');
-  if (baseline.code !== 0) throw new RunnerError('baseline failed: npm test --silent');
+  await checkBaseline(root, signal);
   const listed = git(['ls-files', '--cached', '--others', '--exclude-standard', '-z'], root);
   if (!listed) throw new RunnerError('could not list repository files');
   const files = listed.split('\0').filter(Boolean);
@@ -216,12 +263,29 @@ export function exitCode(results: readonly Outcome[]): number {
   return results.some((m) => m.result !== 'killed') ? 1 : 0;
 }
 
+/** These always have one, so that a catalogue can't disappear unnoticed. */
+const REQUIRED = ['adapter-claude-code', 'core', 'server'];
+
+/** Every list that a package's `mutants.ts` exports. One that passes on another's counts it once. */
+async function catalogue(): Promise<Mutant[]> {
+  const packages = resolve(import.meta.dirname, '..', '..', 'packages');
+  const found = new Set<Mutant>();
+  for (const name of readdirSync(packages).sort()) {
+    const file = join(packages, name, 'mutants.ts');
+    if (!existsSync(file) && !REQUIRED.includes(name)) continue;
+    const exported: Record<string, unknown> = await import(pathToFileURL(file).href);
+    const lists = Object.values(exported);
+    if (!lists.length || !lists.every(Array.isArray))
+      throw new RunnerError(`packages/${name}/mutants.ts may only export lists`);
+    for (const mutant of lists.flat()) found.add(mutant);
+  }
+  return [...found];
+}
+
 export async function mutants(root: string, args: string[]): Promise<number> {
   const json = args.includes('--json');
   try {
-    const { coreMutants } = await import('../../packages/core/mutants.ts');
-    const { serverMutants } = await import('../../packages/server/mutants.ts');
-    const report = await runMutants(root, [...coreMutants, ...serverMutants], args);
+    const report = await runMutants(root, await catalogue(), args);
     if (json) console.log(JSON.stringify(report));
     else {
       if ('catalogue' in report) {

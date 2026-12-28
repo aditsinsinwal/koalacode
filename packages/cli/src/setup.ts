@@ -25,7 +25,6 @@ export function detectClients(env: NodeJS.ProcessEnv) {
   return CLIENTS.map((c) => ({ ...c, found: findProgram(c.program, env) !== undefined }));
 }
 
-/** Neither the adapters nor the doctor can be installed or run yet, and each says so. */
 export function remainingSteps(env: NodeJS.ProcessEnv): Step[] {
   const adapters: Step[] = detectClients(env).map(({ program, name, found }) =>
     found
@@ -42,7 +41,7 @@ export function remainingSteps(env: NodeJS.ProcessEnv): Step[] {
   );
   return [
     ...adapters,
-    { step: 'koala doctor', result: 'not_run', reason: '`koala doctor` is not built yet.' },
+    { step: 'koala doctor', result: 'not_run', reason: 'Run `koala doctor` to check this setup.' },
   ];
 }
 

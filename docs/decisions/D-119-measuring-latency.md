@@ -18,7 +18,8 @@ measures from the start of the hook's command to its exit. The size of the room 
    fails the bench. This is stricter than KM-07: a hook that gave up on the room after 800 ms is an error too, because its answer is
    the same as for an allowed call. A run that doesn't count is not checked. With too few samples the value is `unknown`, which fails too.
 5. **The server's own time is shown next to it**, for a decision, a claim, the start of a session, the brief and the status, and for
-   the dearest claim: 50 globs, against another member who holds as many as the limits allow (D-113). These have no target.
+   the dearest claim that was found: as many characters of globs as a claim may have, against another member who holds as many as the limits
+   allow (D-120). These have no target.
 6. **It is the check `latency`**, the last one of `scripts/kc verify`, so nothing else of it runs at the same time.
 7. **Every figure is labelled "loopback".** A figure for a LAN needs two computers and stays `unknown`.
 
@@ -26,9 +27,8 @@ measures from the start of the hook's command to its exit. The size of the room 
 
 - The keychain isn't used, so its time is missing. The adapters give it at most 2 seconds.
 - A busy computer gives higher figures. The bench doesn't try to correct for that.
-
-- 50 globs may not be the dearest shape: in a rough search, 32 long ones were slower. The limits are decided in #54.
-- When this was written, `PreToolUse` missed its target, at about 240 ms (#63). The bench fails until that is fixed.
+- The dearest claim is only the slowest shape that was tried. There may be a worse one.
+- `PreToolUse` missed its target when this was first written, at about 240 ms (#63). Since then the hooks start from one generated file (D-128).
 
 ## Considered
 

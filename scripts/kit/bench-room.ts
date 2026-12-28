@@ -18,7 +18,7 @@ import {
   SUGGESTED_SETTINGS,
   type Timestamp,
 } from '../../packages/core/src/index.ts';
-import { issueToken, newId, newSalt } from '../../packages/server/src/access.ts';
+import { issueToken, newId } from '../../packages/server/src/access.ts';
 import { record } from '../../packages/server/src/record.ts';
 import { openStore, type WriteTx } from '../../packages/server/src/store/store.ts';
 
@@ -102,7 +102,6 @@ function fill(tx: WriteTx, counts: RoomCounts, held: RepoGlob[][]): Omit<BenchRo
       retention: { events: { keep: 'days', days: 30 }, content: { keep: 'until-deleted' } },
     },
   });
-  tx.addKey('hash_salt', newSalt());
   const people = range(counts.members).map((index) => addPerson(tx, index));
   const owner = people[0];
   if (owner === undefined) throw new Error('a room needs a member');
@@ -322,12 +321,14 @@ const inLeases = (globs: RepoGlob[]): RepoGlob[][] =>
   );
 
 /**
- * The slowest claim of 50 globs that was found: each one fits 25 parts of a held glob, from each place
- * where it can start, and then fails at its last part.
+ * The slowest claim that was found, as long as a claim may be: each glob fits 25 parts of a held glob,
+ * from each place where it can start, and then fails at its last part.
  */
-export const DEAREST_CLAIM: readonly RepoGlob[] = range(LIMITS.leaseGlobs).map(
-  (index) => `**/${'*a/'.repeat(25)}-${index}`,
-);
+const dearGlob = (index: number): RepoGlob =>
+  `**/${'*a/'.repeat(25)}-${String(index).padStart(2, '0')}`;
+export const DEAREST_CLAIM: readonly RepoGlob[] = range(
+  Math.floor(LIMITS.claimGlobs / dearGlob(0).length),
+).map(dearGlob);
 /** The longest glob with parts of one character. The number at its end makes each a different one. */
 const heldGlob = (index: number): RepoGlob =>
   `${'a/'.repeat(LIMITS.pathParts - 1)}${index.toString(36).padStart(2, '0')}`;

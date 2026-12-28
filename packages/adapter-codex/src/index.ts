@@ -3,6 +3,7 @@
  * Purity: I/O through the shared adapter.
  * Reads: hook fields, repository metadata, local paths unless the target is remote and hook state.
  */
+import { existsSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import {
   answer,
@@ -11,6 +12,7 @@ import {
   deny,
   dispatch,
   fileName,
+  findRoom,
   gate,
   type HookResult,
   identified,
@@ -27,9 +29,9 @@ import {
   silent,
   toolCall,
   toolDone,
+  toolPath,
   userPrompt,
 } from '@koalacode/adapter-shared';
-import { describeFailure } from '@koalacode/core';
 import { describeTool, outcome, own, runsCli } from './tools.ts';
 
 export type { Deps, HookResult };
@@ -41,7 +43,7 @@ function validate(event: string, run: Run) {
     if (agentId !== undefined) throw new Error('root');
     return;
   }
-  if (!isId(raw['turn_id'])) throw new Error('turn');
+  if (typeof raw['turn_id'] !== 'string' || !raw['turn_id']) throw new Error('turn');
   if ((event === 'Stop' || event === 'Interrupt') && agentId) throw new Error('root');
   if (event.startsWith('Subagent') && !agentId) throw new Error('child');
   if (event === 'UserPromptSubmit' && typeof raw['prompt'] !== 'string') throw new Error('prompt');
@@ -49,7 +51,11 @@ function validate(event: string, run: Run) {
     const { tool_name: name, tool_input: input } = raw;
     if (typeof name !== 'string' || !name.trim() || /[\p{C}/\\]/u.test(name) || !isObject(input))
       throw new Error('tool');
-    if (event !== 'PermissionRequest' && !isId(raw['tool_use_id'])) throw new Error('id');
+    if (
+      event !== 'PermissionRequest' &&
+      (typeof raw['tool_use_id'] !== 'string' || !raw['tool_use_id'])
+    )
+      throw new Error('id');
     if (event !== 'PermissionRequest' && name === 'Bash' && typeof input['command'] !== 'string')
       throw new Error('command');
   }
@@ -98,19 +104,6 @@ async function pre(deps: Deps, run: Run) {
   }
   const allowed = toolName.startsWith(own) ? () => identified(run, input) : silent;
   const what = describeTool(toolName, input, placement(run));
-  if (run.agentId && !run.registered(run.agentId)) {
-    const session = run.session() ? undefined : await run.register();
-    const result = session && !session.ok ? session : await run.registerSubagent(run.agentId);
-    if (!result.ok) {
-      const reason = reasonOf(result.error);
-      if (reason) return offline(run, reason, what.action === 'read', allowed);
-      const { message, next } = describeFailure({
-        code: 'principalUnresolved',
-        params: { reason: 'unknown-subagent' },
-      });
-      return deny(`${message} ${next}`);
-    }
-  }
   return gate(run, call, what, allowed);
 }
 
@@ -204,8 +197,31 @@ async function handle(event: string, deps: Deps, run: Run): Promise<HookResult> 
   return silent();
 }
 
+function toolPaths(name: string, input: Record<string, unknown>, remote: boolean) {
+  if (remote) return [];
+  if (name === 'apply_patch') return describeTool(name, input, (path) => path).paths ?? [];
+  const path = toolPath(name, input);
+  return path === undefined ? [] : [path];
+}
+
 export function runHook(event: string, stdinText: string, deps: Deps): Promise<HookResult> {
-  return dispatch(event, stdinText, deps, 'codex', handle, () =>
-    event === 'PreToolUse' ? BLOCKED : silent(),
+  let mixed = false;
+  const inspectTargets = (roots: string[]) => {
+    const repos = new Set(roots.filter((root) => existsSync(join(root, '.git'))));
+    mixed = repos.size > 1;
+  };
+  const crashed = () => (event === 'PreToolUse' ? BLOCKED : silent());
+  return dispatch(
+    event,
+    stdinText,
+    deps,
+    'codex',
+    async (kind, options, run) => {
+      if (mixed && kind === 'PreToolUse')
+        return deny('Split the patch into one patch per repository.');
+      return isAbsolute(options.stateDir) ? handle(kind, options, run) : crashed();
+    },
+    crashed,
+    (text, lookup) => findRoom(text, undefined, process.cwd(), lookup, toolPaths, inspectTargets),
   );
 }

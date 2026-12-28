@@ -1,12 +1,18 @@
 # @koalacode/server
 
-The room server and its dashboard (`dashboard/`). It never calls a model.
+The room server and its dashboard (`src/dashboard/`). It never calls a model.
 
 `src/store` keeps the room in one SQLite file, which checks its own rules
 ([D-110](../../docs/decisions/D-110-store.md)). Nothing else imports `node:sqlite`.
 
 `startServer` in `src/server.ts` runs the HTTP API ([D-111](../../docs/decisions/D-111-access.md)).
 `src/checks.ts` holds every check on a request, in order, and runs before any handler.
+
+`src/dashboard` serves the pages under `/dashboard` ([D-124](../../docs/decisions/D-124-dashboard.md),
+[D-125](../../docs/decisions/D-125-dashboard-pages.md),
+[D-127](../../docs/decisions/D-127-dashboard-settings.md)). They have no
+JavaScript. A page gets its data only through `Checks.ask`, which runs the API's own checks and handlers as the
+member who is signed in. `html` in `src/dashboard/html.ts` escapes every value, so build all HTML with it.
 
 ## Start it
 
@@ -51,9 +57,13 @@ To add an endpoint of the contract:
    ([D-114](../../docs/decisions/D-114-sessions.md)).
 
 `record` in `src/record.ts` writes an event for the one who is acting, on the channel of their session.
-A handler that reads the log uses `isVisible`, `findVisible` or `newestVisible` from the same file. `src/rules.ts` has what
+A handler that reads the log uses `isVisible`, `findVisible` or `visibleEvents` from the same file. `src/rules.ts` has what
 handlers share ([D-113](../../docs/decisions/D-113-leases-and-approvals.md)). `actorOf` finds who acts,
 and `asSession` records as a session, whoever sent the request.
+
+`src/prune.ts` deletes what is older than the owner wants, when the server starts and then once on each UTC day
+([D-121](../../docs/decisions/D-121-retention.md)). A new table with something that a member wrote needs a
+line in `src/store/old-data.ts`.
 
 **Owned by the Room lane.** The other lane does not edit files here. To ask for a change, open an
 issue labelled `lane:room`.

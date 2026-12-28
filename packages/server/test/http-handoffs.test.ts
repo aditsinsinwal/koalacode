@@ -305,7 +305,7 @@ test('a nudge is read once, by the one it is for', async (t) => {
   assert.equal((await counts(room, kim)).unreadNudges, 1);
 });
 
-test('the events are private when the item or the session is', async (t) => {
+test('the event of a private item is private, and of a shared nudge from a private session too', async (t) => {
   const room = await newTeam(t);
   const { ana, ben } = room;
   room.store().write((tx) => {
@@ -322,13 +322,15 @@ test('the events are private when the item or the session is', async (t) => {
         ok(await accept(room, ben, handoff.id, as(by)));
         await markRead(room, ben, [note.id], as(by));
       });
-      const channel = item === 'private' || hidden ? 'private' : 'shared';
+      const quiet = hidden ? 'private' : item;
       assert.deepEqual(
         log.map((event) => [event.kind, event.channel]),
-        ['handoff.posted', 'nudge.sent', 'handoff.accepted', 'nudge.read'].map((kind) => [
-          kind,
-          channel,
-        ]),
+        [
+          ['handoff.posted', item],
+          ['nudge.sent', quiet],
+          ['handoff.accepted', item],
+          ['nudge.read', quiet],
+        ],
         `${item} from ${from}`,
       );
     }

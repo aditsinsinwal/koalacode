@@ -65,6 +65,7 @@ const ANSWERED: Endpoint[] = [
   'GET /v1/decisions',
   'POST /v1/decisions',
   'GET /v1/tasks',
+  'GET /v1/tasks/{id}',
   'POST /v1/tasks',
   'PATCH /v1/tasks/{id}',
   'GET /v1/handoffs',
@@ -80,6 +81,7 @@ const ANSWERED: Endpoint[] = [
   'POST /v1/members/{id}/revoke',
   'GET /v1/settings',
   'PATCH /v1/settings',
+  'POST /v1/dashboard/links',
 ];
 const GUARDED = (Object.keys(ENDPOINTS) as Endpoint[]).filter((name) => !OPEN.includes(name));
 

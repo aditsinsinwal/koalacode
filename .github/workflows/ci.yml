@@ -1,4 +1,4 @@
-# KC-001, KC-004, KC-115, KC-123. Runs every check in `scripts/kc verify`, one job per check, on Ubuntu and macOS.
+# KC-001, KC-004, KC-115, KC-123, KC-145. Runs every check in `scripts/kc verify`, one job per check, on Ubuntu and macOS.
 #
 # Network use:
 #   - actions/checkout fetches this repository from github.com
@@ -26,7 +26,8 @@ jobs:
   check:
     name: ${{ matrix.check }} (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
+    # `mutants` runs one test file for each break, one after the other. On macOS, 300 take about 10 minutes.
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:

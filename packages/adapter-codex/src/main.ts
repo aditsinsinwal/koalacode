@@ -6,13 +6,13 @@
 import { randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { loadConnection } from 'koalacode/config';
 import { runHook } from './index.ts';
+import { roomLookup } from './lookup.ts';
 
 let input = '';
 for await (const chunk of process.stdin.setEncoding('utf8')) input += chunk;
 const result = await runHook(process.argv[2] ?? '', input, {
-  connect: async () => loadConnection(process.cwd()),
+  connect: roomLookup(),
   env: {},
   now: Date.now,
   randomId: randomUUID,

@@ -1,6 +1,6 @@
 # Server API v1
 
-Contract version: **1.1**. The exact shapes are the types in `packages/core/src/api.ts`. This page
+Contract version: **1.5**. The exact shapes are the types in `packages/core/src/api.ts`. This page
 explains how they behave. A test keeps the examples here equal to the type-checked ones.
 
 All example data is made up.
@@ -77,6 +77,8 @@ agent session. This guards against mistakes. It is not a security boundary.
 - Within `/v1` the contract only grows. We add endpoints, optional request fields, response fields,
   event kinds, error codes and enum values. We never remove, rename or change the meaning of one.
   Each addition raises the minor version.
+  One exception: since 1.5, `checkpointId` in a `retention.pruned` event can be `null`. No server before
+  1.5 ever sent that event.
 - **Clients must accept what they don't know.** Ignore unknown response fields and event kinds.
   Treat a denial with an unknown code as a denial, and show its `message` and `next`.
 - **Treat an enum value you don't know as unknown.** Show the server's `message` and `next` instead of
@@ -98,12 +100,15 @@ agent session. This guards against mistakes. It is not a security boundary.
 - The same filter applies to every read, the brief and counts included. An item you can't see gives
   the same `notFound` as one that does not exist.
 - Leases and approvals are always visible to every member, even from a private session, because
-  others have to work around them. They hold paths and ids, never text. The same goes for their
-  events.
+  others have to work around them. They hold paths and ids, never text. Their events
+  are `shared`, also from a private session.
 - The goal, decisions and tasks have no channel, so every member sees them. The events `goal.set`,
-  `decision.recorded`, `task.created` and `task.changed` are `shared` even from a private session.
-- An event is shown whole or not at all, so that its hash can be checked. Its `causation_id` or
-  `prev_hash` may therefore name an event you can't see.
+  `decision.recorded`, `task.created` and `task.changed` are `shared` even from a private session. So
+  are `handoff.posted` and `handoff.accepted` for a `shared` handoff.
+- An event is shown whole or not at all, so that its hash can be checked. Its `prev_hash` may therefore
+  be that of an event you can't see.
+- A `causation_id` is kept only if everyone who can see the new event can also see the one it names.
+  Otherwise it is `null`.
 
 ## Endpoints
 
@@ -333,6 +338,36 @@ Response:
 }
 ```
 
+## Dashboard
+
+### `POST /v1/dashboard/links`
+
+**Who:** every role; people only.
+
+Makes a link that signs a browser in to the dashboard as this member. The link is
+`<server-url>/dashboard/sign-in?code=<code>`. The code is `dash_`
+and at least 32 of the characters `A-Z a-z 0-9 - _`. It works once and ends after 5 minutes. Opening the
+link doesn't use it up: the button on its page does. This needs version 1.3. The session then lasts at most 12 hours, and ends at
+once when this token no longer works.
+
+A token has at most 5 open links. A new one ends the oldest. A restart of the server ends all links and sessions.
+The pages are not part of this contract.
+
+Request:
+
+```json
+{}
+```
+
+Response:
+
+```json
+{
+  "code": "dash_example",
+  "expiresAt": "2027-03-04T09:05:00.000Z"
+}
+```
+
 ## Sessions
 
 ### `POST /v1/sessions`
@@ -344,8 +379,8 @@ Starts or resumes an agent session. Call it at `SessionStart`.
 - `sessionId` is the client's own id. Sending a known one again resumes it, even after it ended. An id
   that belongs to another member gives `principalUnresolved`.
 - The body names the session, so `Koala-Session` and `Koala-Subagent` are not looked at here.
-- `hashSalt` is the key for every `SaltedHash`. Every member's client gets it, so hashes hide text
-  from people who only have the log, not from members.
+- `hashSalt` is the key for every `SaltedHash` that this member's clients send. It is the same in all their
+  sessions, and each member has another one. So hashes hide text from the other members, but not from whoever runs the server.
 - `handoffs` lists the open handoffs addressed to this member and client. To take one over, call its
   `accept` endpoint.
 - `channel` sets the channel of the session's events. The default is `shared`.
@@ -495,7 +530,9 @@ More rules:
 - `paths: null` means the client can't tell what a command will touch. The server then checks the
   role, the cap and `destructive`. A `write` with `null` paths is refused with `invalidInput`. Edits
   that slip through are found later by `koala audit`.
-- `outsideRepo` changes no decision, and paths outside the repository are not listed. The fact is
+- A `write` with an empty list of paths needs `outsideRepo: true`. Otherwise it is `invalidInput` for `paths`,
+  `not-allowed`.
+- Apart from that, `outsideRepo` changes no decision, and paths outside the repository are not listed. The fact is
   recorded.
 - Asking again with the same `callId` and `callHash` is decided afresh but counted once. A client may have
   to ask twice for one call. The cap never refuses a call that was already counted.
@@ -607,6 +644,9 @@ Events this member can see, oldest first. To follow the log, pass the last `even
 `after`. If that event has been pruned, or you can't see it, the answer is `notFound`: start again
 without `after`.
 
+With `order=newest`, the newest events come first, and `after` goes on to older ones. `order=oldest` is
+the default. In both, `more` says whether there are more events in that direction. `order` needs version 1.4.
+
 **The hash chain.** `hash` is `sha256:` and the hex SHA-256 of the UTF-8 text
 `koalacode-event-1`, a line feed, and the event without its `hash` field, written as canonical JSON
 (RFC 8785), at most 64 levels deep. `prev_hash` is part of that text, so changing, removing or reordering an event breaks
@@ -692,7 +732,7 @@ Claims paths. The default is 60 minutes, and the most is 480.
 - Two sessions of the same member conflict with each other too.
 - When a claim changes your other leases, each has an event of its own.
 - A claim that brings all your leases over their limit together is `invalidInput` for `globs`, `too-long`. Renewing is
-  never refused for this.
+  never refused for this. A conflict is reported before this limit, and a handoff may go over it.
 - An unknown `taskId` is `notFound`.
 
 Errors: `leaseConflict`, `notFound`.
@@ -1062,7 +1102,9 @@ Response:
 
 **Who:** every role.
 
-Newest first. Filter with `state` and `assigneeId`.
+Newest first. Filter with `state`, `assigneeId` and `branch`. Together they narrow the list. `branch` is
+the exact name, and several tasks can have the same one. Names are stored without secrets, so two that
+differ only in a secret match each other. This filter needs version 1.2.
 
 Example query: `?state=open`
 
@@ -1086,6 +1128,32 @@ Response:
     }
   ],
   "nextCursor": null
+}
+```
+
+### `GET /v1/tasks/{id}`
+
+**Who:** every role.
+
+One task. Needs version 1.2.
+
+Errors: `notFound`.
+
+Response:
+
+```json
+{
+  "createdBy": "human:m_ana",
+  "onBehalfOf": "human:m_ana",
+  "createdAt": "2027-03-04T09:05:00.000Z",
+  "id": "t_1",
+  "title": "Add the booking endpoint",
+  "text": "Return 409 when the slot is taken.",
+  "state": "open",
+  "assigneeId": null,
+  "globs": ["src/api/**"],
+  "branch": null,
+  "updatedAt": "2027-03-04T09:05:00.000Z"
 }
 ```
 
@@ -1638,7 +1706,9 @@ Response:
 **Who:** owner; people only.
 
 Changes only the settings you send. Each one replaces its whole old value. Shorter retention deletes
-older data at the next daily prune.
+older data at the next daily prune. Content is as old as its last change, and open tasks and open
+handoffs are deleted too. The current goal always stays. An item can name another that is gone, such
+as in `taskId`.
 
 Request:
 
@@ -2289,8 +2359,8 @@ characters, as it was sent. If redaction makes a text longer than its limit, the
 | Parts of one path or glob: folders and file name  | 64                                   |
 | Paths in one tool call                            | 200                                  |
 | Globs in one lease or task                        | 50                                   |
-| Globs of one claim together                       | 4,096                                |
-| Globs of all leases a member holds, together      | 16,384                               |
+| Globs of one claim together                       | 2,048                                |
+| Globs of all leases a member holds, together      | 8,192                                |
 | Events in one batch                               | 100                                  |
 | Items on one page                                 | 100                                  |
 | Lease                                             | 60 minutes unless asked, at most 480 |
@@ -2311,9 +2381,9 @@ characters, as it was sent. If redaction makes a text longer than its limit, the
 | A daily cap                                       | 1,000,000                            |
 | Levels of sub-agents under a session              | 8                                    |
 
-## Planned additions
+## The audit
 
-These will be added without changing anything above:
-
-- one-time sign-in links for the dashboard (KC-130);
-- what `koala audit` needs to compare git history with the log (KC-122).
+`koala audit` needs no endpoint of its own. The client reads the whole log as an owner or operator, checks its
+chain with `verifyLog`, and gives it to `audit` in `packages/core` together with the git history (D-123). Where
+commits are missing, as in a shallow clone, the audit says `unknown` instead of guessing. Once old
+events were deleted, `verifyLog` also needs the checkpoints and the key, which come with `GET /v1/export`.

@@ -1,4 +1,4 @@
-/** KC-112. POST /v1/decide: the order of its checks, counting, approvals and what it records. */
+/** KC-112. KC-127. POST /v1/decide: the order of its checks, counting, approvals and what it records. */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
@@ -193,6 +193,15 @@ test('a request that is refused as a whole stays an error and leaves nothing', a
   for (let sent = 0; sent < 100; sent += 1) await probe(room, ana.token);
   refusedAs(await decide(room, ana, {}, as('s_none')), 'rateLimited');
   assert.deepEqual(dump(room.raw()), before);
+});
+
+test('a write with no paths is refused, unless it is outside the repository', async (t) => {
+  const room = await newTeam(t);
+  const { ana } = room;
+  const before = dump(room.raw());
+  refused(await decide(room, ana, write(), as('s_ana')), invalid('paths', 'not-allowed'));
+  assert.deepEqual(dump(room.raw()), before);
+  allowed(await decide(room, ana, { ...write(), outsideRepo: true }, as('s_ana')));
 });
 
 // Counting.
@@ -449,7 +458,7 @@ test('each answer is recorded with who asked, for what, and why', async (t) => {
   const human = { client: 'cli', model: 'unknown' };
   assert.deepEqual(person.map(told), [by(`human:${ana.id}`, 'tool.decided', refusal, human)]);
 
-  // The session decides about the channel, and `approval.used` is one of its events too.
+  // The session decides about the channel, but not of `approval.used`, which everyone sees.
   const quiet = await added(room, async () =>
     allowed(await decide(room, ana, DELETE, { ...as('s_quiet'), ...about }), 'p_1'),
   );
@@ -457,7 +466,7 @@ test('each answer is recorded with who asked, for what, and why', async (t) => {
   const deleted = { ...data, action, callHash, destructive, paths, outsideRepo: false };
   const hidden = { channel: 'private' };
   assert.deepEqual(quiet.map(told), [
-    by('agent:codex:s_quiet', 'approval.used', { approvalId: 'p_1' }, hidden),
+    by('agent:codex:s_quiet', 'approval.used', { approvalId: 'p_1' }),
     by(
       'agent:codex:s_quiet',
       'tool.decided',

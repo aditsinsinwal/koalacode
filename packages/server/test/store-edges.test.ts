@@ -237,6 +237,19 @@ test('a page has a limit that is a whole number of at least 1', (t) => {
   }
 });
 
+test('an event that does not exist is no place in the log, in either direction', (t) => {
+  const { store } = newRoom(t);
+  store.write((tx) => tx.append(event('e_1')));
+  assert.equal(
+    store.read((tx) => tx.events({ after: 'e_none', limit: 1 })),
+    null,
+  );
+  assert.equal(
+    store.read((tx) => tx.eventsBefore({ before: 'e_none', limit: 1 })),
+    null,
+  );
+});
+
 test('a transaction inside read is refused, and so is a promise', (t) => {
   const { store } = newRoom(t);
   for (const nested of ['read', 'write'] as const) {
@@ -441,7 +454,7 @@ test('no way to update a pending lease makes a glob live twice', (t) => {
 });
 
 test('event numbers go on when older events have been removed', (t) => {
-  // Only a later migration will allow this, for events before a signed checkpoint.
+  // The database allows this only up to a signed checkpoint, so the trigger has to go first.
   const room = twoEvents(t);
   const [, last] = allEvents(room.store);
   room.raw.exec('drop trigger events_delete; delete from events');
