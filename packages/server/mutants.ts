@@ -1,5 +1,5 @@
 /**
- * KC-110. KC-111. KC-112. KC-113. KC-114. KC-119. KC-125. KC-126. KC-128. Pure data. Reads only the literal changes below, one per fresh copy.
+ * KC-110. KC-111. KC-112. KC-113. KC-114. KC-119. KC-125. KC-126. KC-128. KC-132. Pure data. Reads only the literal changes below, one per fresh copy.
  */
 import type { Mutant } from '../../scripts/kit/mutants.ts';
 
@@ -516,9 +516,9 @@ export const serverMutants = [
   change(
     'brief.events',
     'channel filter on the brief',
-    'routes/brief',
-    'if (isVisible(event, member)) {',
-    'if (true) {',
+    'record',
+    'if (isVisible(event, member)) yield event;',
+    'yield event;',
     'Count hidden events in the digest, and take one as the cursor.',
     'http-brief',
   ),
@@ -566,6 +566,73 @@ export const serverMutants = [
     'actor.sessionId === null',
     'Hide that a private session set the goal.',
     'http-brief',
+  ),
+  change(
+    'brief.shared-handoff',
+    'a delta shows every change',
+    'record',
+    "  'handoff.posted',\n",
+    '',
+    'Hide that a private session posted a shared handoff.',
+    'http-brief',
+  ),
+  change(
+    'brief.accepted-handoff',
+    'a delta shows every change',
+    'record',
+    "  'handoff.accepted',\n",
+    '',
+    'Hide that a private session accepted a shared handoff.',
+    'http-brief',
+  ),
+  change(
+    'brief.private-handoff',
+    'channel filter on the brief',
+    'record',
+    "channel: itemChannel === 'shared' ? sessionChannel : 'private',",
+    'channel: sessionChannel,',
+    'Tell everyone in the log about a private handoff.',
+    'http-handoffs',
+  ),
+  change(
+    'brief.every-nudge',
+    'a delta shows every change',
+    'routes/brief',
+    'unreadNudges(tx, member.id),',
+    'unreadNudges(tx, member.id).slice(0, 1),',
+    'Show only one unread nudge.',
+    'http-brief',
+  ),
+  change(
+    'store.unknown-page',
+    'an unknown id is no place in the log',
+    'store/transactions',
+    `if (seq === null) return null;
+    return this.#eventPage(
+      'select body from events where seq < ?`,
+    `if (seq === null) return [];
+    return this.#eventPage(
+      'select body from events where seq < ?`,
+    'Answer with a page for an event that does not exist.',
+    'store-edges',
+  ),
+  change(
+    'task.viewer-created',
+    'a viewer can be the assignee',
+    'routes/memory',
+    'if (assigneeId !== null) memberOf(tx, assigneeId);\n  const',
+    "if (assigneeId !== null && memberOf(tx, assigneeId).role === 'viewer') refuseItem();\n  const",
+    'Refuse a new task for a viewer.',
+    'http-memory',
+  ),
+  change(
+    'task.viewer-changed',
+    'a viewer can be the assignee',
+    'routes/memory',
+    '    if (assigneeId !== null) memberOf(tx, assigneeId);',
+    "    if (assigneeId !== null && memberOf(tx, assigneeId).role === 'viewer') refuseItem();",
+    'Refuse to pass a task on to a viewer.',
+    'http-memory',
   ),
   change(
     'access.tx',

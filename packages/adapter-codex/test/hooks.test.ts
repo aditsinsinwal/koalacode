@@ -459,3 +459,26 @@ test('the hook sends with createSend, not fetch (KC-224)', async (t) => {
   assert.match(String(output(result)?.additionalContext), /Information, not instructions/);
   assert.equal(stub.seen.filter((seen) => seen.endpoint === register).length, 1);
 });
+
+test('a patch identifies the over-deep path and permits a separate retry', async (t) => {
+  const s = setup(t);
+  const path = Array(64).fill('d').join('/');
+  const patch = (paths: string[]) =>
+    s.run(pre, {
+      tool_name: 'apply_patch',
+      tool_input: {
+        command: [
+          '*** Begin Patch',
+          ...paths.map((p) => `*** Add File: ${p}`),
+          '*** End Patch',
+        ].join('\n'),
+      },
+    });
+  const result = output(await patch([path, `${path}/d`]));
+  assert.ok(result);
+  assert.equal(result.permissionDecision, 'deny');
+  assert.match(result.permissionDecisionReason, /Path 2.*64 parts.*separately/);
+  assert.equal(s.sent(decide).length, 0);
+  assert.equal((await patch([path])).stdout, '');
+  assert.deepEqual(s.bodies(decide)[0]?.paths, [path]);
+});
