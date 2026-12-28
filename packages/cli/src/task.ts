@@ -1,13 +1,14 @@
 /**
- * KC-240. `koala task start <task>`, `koala task finish [<task>]` and `koala task give-back <task>`:
- * a branch and a worktree per task (brief §4, "Worktrees").
+ * KC-240. `koala task start <task>` and `koala task finish [<task>]`: a branch and a worktree per
+ * task (brief §4, "Worktrees").
  *
  * Purity: I/O. Runs local git and the member's own editor, and calls the room through the client.
  * Reads: the repository, the saved connection, the handoff draft and the room's replies.
  *
- * It never commits, pushes or merges for anyone. A start that fails is never undone for the member:
- * it stops and says what was done. Every subcommand changes what other members see, so an agent
- * session is refused before anything runs. A task field this koala cannot read, or a
+ * It never commits, pushes or merges for anyone. A step that fails is never undone for the member:
+ * it stops, says what is known to be done and what may have been, and the same command carries on.
+ * Both subcommands change what other members see, so an agent session is refused before anything
+ * runs. A task field this koala cannot read, or a
  * task state it does not know, stops the command: it is never taken for a value it might be.
  */
 
@@ -15,7 +16,15 @@ import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { basename } from 'node:path';
-import { type Lease, TASK_STATES, type Task } from '@koalacode/core';
+import {
+  globsOverlap,
+  type Handoff,
+  type Lease,
+  type RepoGlob,
+  type RequestOf,
+  TASK_STATES,
+  type Task,
+} from '@koalacode/core';
 import type { Command, Context, Outcome } from './cli.ts';
 import { type Client, type ClientResult, createClient } from './client/index.ts';
 import { type Connection, loadConnection } from './config/index.ts';
@@ -36,8 +45,7 @@ import {
 const TIMEOUT_MS = 10_000;
 /** 100 tasks a page. Past this many pages the task is reported as not found, never guessed. */
 const MAX_PAGES = 200;
-const USAGE =
-  'Run `koala task start <task>`, `koala task finish` or `koala task give-back <task>`.';
+const USAGE = 'Run `koala task start <task>` or `koala task finish`.';
 
 const failure = (code: string, message: string, next: string, exit: number = EXIT.refused) =>
   ({ ok: false, error: { code, params: {}, message, next, exit } }) satisfies Outcome;
@@ -158,14 +166,21 @@ const ownerOf = (lease: Lease) =>
 const myTaskLeases = (leases: readonly Lease[], memberId: string, taskId: string) =>
   leases.filter((lease) => ownerOf(lease) === memberId && lease.taskId === taskId);
 
-/** Releases each lease. Returns those the room did not release. */
-async function releaseAll(client: Client, leases: readonly Lease[]): Promise<Lease[]> {
+/**
+ * Releases each lease. `kept` are those the room refused to release. `lost` are those whose answer
+ * was lost, which may or may not be released.
+ */
+async function releaseAll(
+  client: Client,
+  leases: readonly Lease[],
+): Promise<{ kept: Lease[]; lost: Lease[] }> {
   const kept: Lease[] = [];
+  const lost: Lease[] = [];
   for (const lease of leases) {
     const released = await client.call('DELETE /v1/leases/{id}', { id: lease.id });
-    if (!released.ok) kept.push(lease);
+    if (!released.ok) (released.error.code === 'roomUnreachable' ? lost : kept).push(lease);
   }
-  return kept;
+  return { kept, lost };
 }
 
 // -- koala task start ---------------------------------------------------------------------------
@@ -282,16 +297,35 @@ async function start(context: Context, taskId: string): Promise<Outcome> {
     );
   }
 
+  // Claiming paths that a claim of the member's for other work holds would move them to this task,
+  // and that work would lose them. So such a start is refused before anything changes.
+  const held = await client.call('GET /v1/leases');
+  if (!held.ok) return fromRoom(held.error);
+  const other = held.value.items.find(
+    (lease) =>
+      ownerOf(lease) === me &&
+      lease.taskId !== task.id &&
+      lease.globs.some((glob) => globs.some((path) => globsOverlap(glob, path as RepoGlob))),
+  );
+  if (other !== undefined) {
+    return failure(
+      'claimedForOtherWork',
+      `Your claim ${shown(other.id)} on ${other.globs.map(printable).join(', ')} is for other work, and starting task ${name} would move it, so nothing was changed.`,
+      'Run `koala release` for that claim if you no longer need it, then run the same command again.',
+    );
+  }
+
   // The task is taken first. Its assignee is compared and set in one step, so of two starts at once
   // only one takes it, and a task handed to someone else since it was read is left alone. Nothing is
-  // ever undone: a step that fails stops the start, and the report says what was done, as undoing
-  // could change what someone else did in the meantime.
+  // ever undone or offered for undoing: a step that fails stops the start, and the report says what
+  // is known to be done and what may be. Running the same start again carries on from there.
   const change: { state?: 'in-progress'; branch?: string } = {};
   if (task.state !== 'in-progress') change.state = 'in-progress';
   if (task.branch !== branch) change.branch = branch;
-  const changing = task.assigneeId === null || Object.keys(change).length > 0;
+  const mine = task.assigneeId === me;
+  const changing = !mine || Object.keys(change).length > 0;
   const done: Done = {
-    task: task.assigneeId === null ? 'taken' : changing ? 'updated' : 'unchanged',
+    task: !mine ? 'taken' : changing ? 'updated' : 'unchanged',
     claim: 'none',
     worktree: null,
     branchMade: false,
@@ -301,15 +335,15 @@ async function start(context: Context, taskId: string): Promise<Outcome> {
     stopped(
       failed === undefined ? cause : { ...cause, message: `${failed}: ${cause.message}` },
       done,
-      { task, branch, globs, context },
+      { task, branch, globs },
     );
-  if (done.task !== 'unchanged') {
+  if (changing) {
     const body = { ...change, assigneeId: me, expectedAssigneeId: task.assigneeId };
     const taken = await client.call('PATCH /v1/tasks/{id}', { id: task.id, body });
     if (!taken.ok) {
       if (taken.error.code !== 'roomUnreachable') return fromRoom(taken.error);
       // The change may have reached the room even though its answer did not.
-      done.task = 'unknown';
+      done.task = mine ? 'maybe-updated' : 'maybe-taken';
       return report(roomError(taken.error), `Taking task ${name} failed`);
     }
   }
@@ -324,14 +358,12 @@ async function start(context: Context, taskId: string): Promise<Outcome> {
 
   let created = false;
   if (placement.kind === 'create') {
-    // A branch someone made since the placement was decided is theirs, never offered for deleting.
     const existed = branchExists(git, cwd, branch);
     const added = addWorktree(git, cwd, placement, branch);
     if (!added.ok) {
-      // Git can stop with an error after it made the worktree, as when a hook fails.
-      const there = listWorktrees(git, cwd)?.find(
-        (tree) => tree.branch === branch && !tree.prunable,
-      );
+      // Git can stop with an error after it made the worktree, as when a hook fails. Another start
+      // can also have made it meanwhile, so it is named as there, never as made by this start.
+      const there = listWorktrees(git, cwd)?.find((tree) => tree.branch === branch);
       done.worktree = there?.path ?? null;
       done.branchMade = !existed && branchExists(git, cwd, branch);
       const said = added.said === '' ? 'nothing' : `"${added.said}"`;
@@ -372,78 +404,70 @@ async function start(context: Context, taskId: string): Promise<Outcome> {
 
 type Cause = Pick<CliError, 'code' | 'message' | 'next' | 'exit'>;
 
-/** What a start had done when it stopped. `unknown` when the room's answer was lost. */
+/** What a start had done when it stopped. `maybe-…` and `unknown` when the room's answer was lost. */
 interface Done {
-  /** `taken`: this start assigned it. `updated`: it was yours, and its state or branch was set. */
-  task: 'taken' | 'updated' | 'unchanged' | 'unknown';
+  /**
+   * `taken`: this start assigned it. `updated`: it was the member's, and this start set its state or
+   * branch. `unchanged`: it was the member's as it is.
+   */
+  task: 'taken' | 'updated' | 'unchanged' | 'maybe-taken' | 'maybe-updated';
   claim: Lease | 'none' | 'unknown';
-  /** Where git made the worktree before it failed, as when a hook fails. */
+  /** A worktree git lists for the branch after git failed, as when a hook fails. */
   worktree: string | null;
   /** The branch exists after git failed, though it did not before. */
   branchMade: boolean;
 }
 
 /**
- * Stops a start and says exactly what it had done, and the two ways on: the same start again, which
- * carries on from there, or the commands that give it all back. Nothing is undone for the member.
+ * Stops a start and says what is known to be done, then what may have been done where the room's
+ * answer was lost. It names no command that undoes anything: the member runs the same start again,
+ * which carries on, or uses `koala release` and git themselves.
  */
 function stopped(
   cause: Cause,
   done: Done,
-  run: { task: Task; branch: string; globs: readonly string[]; context: Context },
+  run: { task: Task; branch: string; globs: readonly string[] },
 ): Outcome {
-  const { task, branch, globs, context } = run;
+  const { task, branch, globs } = run;
   const name = shown(task.id);
+  const on = `on the branch ${shown(branch)}`;
   const paths = globs.map(printable).join(', ');
-  const facts = [
-    done.task === 'taken'
-      ? `this start took task ${name} and set it in progress, on the branch ${shown(branch)}`
-      : done.task === 'updated'
-        ? `task ${name} was already yours, and this start set it in progress, on the branch ${shown(branch)}`
-        : done.task === 'unknown'
-          ? `this start may have taken task ${name}, as the room's answer was lost`
-          : `task ${name} was already yours, and this start did not change it`,
-    done.claim === 'none'
-      ? 'it made no claim'
-      : done.claim === 'unknown'
-        ? `it may have claimed ${paths}, as the room's answer was lost`
-        : `it claimed ${paths} as ${shown(done.claim.id)}`,
+  const known: string[] = [];
+  const maybe: string[] = [];
+  // What this start did, in the past tense: someone can change the task after it.
+  if (done.task === 'taken')
+    known.push(`this start gave task ${name} to you and set it in progress, ${on}`);
+  if (done.task === 'updated') {
+    known.push(`task ${name} was already yours, and this start set it in progress, ${on}`);
+  }
+  if (done.task === 'unchanged')
+    known.push(`task ${name} was already yours, and this start did not change it`);
+  if (done.task === 'maybe-taken') {
+    maybe.push(`this start may have given task ${name} to you and set it in progress, ${on}`);
+  }
+  if (done.task === 'maybe-updated') {
+    known.push(`task ${name} was already yours`);
+    maybe.push(`this start may have set it in progress, ${on}`);
+  }
+  if (done.claim === 'none') known.push('nothing was claimed');
+  else if (done.claim === 'unknown') maybe.push(`${paths} may have been claimed for you`);
+  // The room can answer with a claim of the member's it renewed, so this says it is held, not made.
+  else known.push(`your claim ${shown(done.claim.id)} holds ${paths}`);
+  known.push(
     done.worktree !== null
-      ? `git made the worktree ${shown(done.worktree)} on the branch ${shown(branch)}`
+      ? `git lists a worktree for ${shown(branch)} at ${shown(done.worktree)}`
       : done.branchMade
-        ? `the branch ${shown(branch)} exists, but git made no worktree`
+        ? `the branch ${shown(branch)} exists, but git made no worktree for it`
         : 'git made no worktree',
-  ];
+  );
   const said = cause.message.trimEnd().replace(/[.]?$/, '.');
-
-  const { flags } = context;
-  const again = [
-    `koala task start ${quote(task.id)}`,
-    ...(task.globs.length === 0 ? globs.map((glob) => `--path ${quote(glob)}`) : []),
-    ...(typeof flags['branch'] === 'string' ? [`--branch ${quote(flags['branch'])}`] : []),
-    ...(typeof flags['worktree'] === 'string' ? [`--worktree ${quote(flags['worktree'])}`] : []),
-  ].join(' ');
-  // Giving back: the task and its claims through the room, then what git made. A task that was
-  // already yours stays yours, and only this start's claim is released.
-  const claimBack =
-    typeof done.claim === 'object'
-      ? [`koala release ${quote(done.claim.id)}`]
-      : done.claim === 'unknown'
-        ? [`koala task finish ${quote(task.id)} --release-only`]
-        : [];
-  const back = [
-    ...(done.task === 'taken' || done.task === 'unknown'
-      ? [`koala task give-back ${quote(task.id)}`]
-      : claimBack),
-    ...(done.worktree !== null ? [`git worktree remove ${quote(done.worktree)}`] : []),
-    ...(done.branchMade ? [`git branch -d ${quote(branch)}`] : []),
-  ];
-  const command = (text: string) => `\`${printable(text)}\``;
-  const next =
-    back.length > 0
-      ? `Run ${command(again)} again to carry on, or ${back.map(command).join(' then ')} to give it back.`
-      : `Run ${command(again)} again to carry on.`;
-  return failure(cause.code, `${said} Done so far: ${facts.join('; ')}.`, next, cause.exit);
+  const may = maybe.length > 0 ? ` As the room's answer was lost, ${maybe.join('; ')}.` : '';
+  return failure(
+    cause.code,
+    `${said} Done: ${known.join('; ')}.${may}`,
+    'Run the same command again to carry on, or see `koala status`.',
+    cause.exit,
+  );
 }
 
 // -- koala task finish --------------------------------------------------------------------------
@@ -563,33 +587,62 @@ async function finish(context: Context, named: string | undefined): Promise<Outc
         text: 'Nothing was stored, and your claims are kept.',
       };
     }
-    const posted = await client.call('POST /v1/handoffs', {
-      body: {
-        to: to.value,
-        draftedBy: 'member',
-        // The member wrote every part, and agreed to this exact text above.
-        confirmedByMember: true,
-        done,
-        remaining,
-        openQuestions: questions,
-        taskId: task.id,
-        ...(here.branch !== null && { branch: here.branch }),
-        ...(here.commit !== null && { commit: here.commit }),
-        worktree: basename(here.top),
-      },
-    });
-    if (!posted.ok) return fromRoom(posted.error);
-    handoff = posted.value;
+    const body = {
+      to: to.value,
+      draftedBy: 'member' as const,
+      // The member wrote every part, and agreed to this exact text above.
+      confirmedByMember: true as const,
+      done,
+      remaining,
+      openQuestions: questions,
+      taskId: task.id,
+      ...(here.branch !== null && { branch: here.branch }),
+      ...(here.commit !== null && { commit: here.commit }),
+      worktree: basename(here.top),
+    };
+    // An earlier try may have stored this handoff though its answer was lost, so it is looked for
+    // first and never stored twice.
+    const earlier = await storedAlready(client, me, body);
+    if (!earlier.ok) return earlier.outcome;
+    if (earlier.value !== null) handoff = earlier.value;
+    else {
+      const posted = await client.call('POST /v1/handoffs', { body });
+      if (!posted.ok) {
+        if (posted.error.code !== 'roomUnreachable') return fromRoom(posted.error);
+        // The draft is kept, so the same command offers it again.
+        return failure(
+          'roomUnreachable',
+          `The room's answer was lost, so the handoff for task ${shown(task.id)} may or may not be stored. No claim was released.`,
+          'Run the same command again to carry on: it looks for the handoff first and does not store it twice.',
+          EXIT.unreachable,
+        );
+      }
+      handoff = posted.value;
+    }
     rmSync(here.draftFile, { force: true });
   }
 
-  const kept = await releaseAll(client, releasing);
-  if (kept.length > 0) {
-    const stored = handoff === null ? 'The room' : 'The handoff is stored, but the room';
+  const { kept, lost } = await releaseAll(client, releasing);
+  if (kept.length > 0 || lost.length > 0) {
+    const name = shown(task.id);
+    const facts = [
+      ...(handoff === null ? [] : ['The handoff is stored.']),
+      ...(kept.length > 0
+        ? [
+            `The room did not release ${kept.length} of your claims for task ${name}, so they are still held.`,
+          ]
+        : []),
+      ...(lost.length > 0
+        ? [
+            `The room's answer was lost for ${lost.length} of your claims for task ${name}, so they may or may not be released.`,
+          ]
+        : []),
+    ];
     return failure(
-      'releaseFailed',
-      `${stored} could not release ${kept.length} of your claims for task ${shown(task.id)}, so they are still held.`,
-      `Run \`koala task finish ${printable(task.id)} --release-only\` when the room can be reached.`,
+      kept.length > 0 ? 'releaseFailed' : 'roomUnreachable',
+      facts.join(' '),
+      `Run \`koala task finish --release-only ${printable(task.id)}\` to carry on, or see \`koala status\`.`,
+      kept.length > 0 ? EXIT.refused : EXIT.unreachable,
     );
   }
   const released = releasing.flatMap(({ globs }) => globs);
@@ -609,6 +662,32 @@ async function finish(context: Context, named: string | undefined): Promise<Outc
       : 'koala never commits, pushes or merges for you.',
   ].join('\n');
   return { ok: true, value, text };
+}
+
+type HandoffBody = RequestOf<'POST /v1/handoffs'>;
+
+/** Of the newest handoffs, an open one of the member's with exactly this text, if there is one. */
+async function storedAlready(
+  client: Client,
+  me: string,
+  body: HandoffBody,
+): Promise<{ ok: true; value: Handoff | null } | { ok: false; outcome: Outcome }> {
+  const listed = await client.call('GET /v1/handoffs', { query: { state: 'open' } });
+  if (!listed.ok) return { ok: false, outcome: fromRoom(listed.error) };
+  const same = listed.value.items.find(
+    (item) =>
+      item.onBehalfOf === `human:${me}` &&
+      item.to.memberId === body.to.memberId &&
+      item.to.client === body.to.client &&
+      item.taskId === body.taskId &&
+      item.done === body.done &&
+      item.remaining === body.remaining &&
+      item.openQuestions === body.openQuestions &&
+      item.branch === (body.branch ?? null) &&
+      item.commit === (body.commit ?? null) &&
+      item.worktree === (body.worktree ?? null),
+  );
+  return { ok: true, value: same ?? null };
 }
 
 async function recipient(
@@ -765,74 +844,12 @@ async function writeParts(
   };
 }
 
-// -- koala task give-back ------------------------------------------------------------------------
-
-/**
- * Gives a task back: releases the member's claims for it, then, if it is theirs, makes it unassigned
- * and, if it was in progress, open. The assignee is compared as it is changed, so a task someone else
- * took in the meantime is left alone. Git is not touched.
- */
-async function giveBack(context: Context, taskId: string): Promise<Outcome> {
-  const ready = setUp(context);
-  if (!ready.ok) return ready.outcome;
-  const { connection, client } = ready.value;
-  const me = connection.member.id;
-  const reading = await readTask(client, taskId);
-  if (reading.kind !== 'task') return readingFailure(reading, taskId);
-  const { task } = reading;
-  const name = shown(task.id);
-  if (![null, me].includes(task.assigneeId)) {
-    return failure(
-      'alreadyClaimed',
-      `Task ${name} is assigned to another member, so it was not given back.`,
-      'Run `koala tasks` to see who has it.',
-    );
-  }
-
-  const leases = await client.call('GET /v1/leases');
-  if (!leases.ok) return fromRoom(leases.error);
-  const releasing = myTaskLeases(leases.value.items, me, task.id);
-  const kept = await releaseAll(client, releasing);
-  if (kept.length > 0) {
-    return failure(
-      'releaseFailed',
-      `The room could not release ${kept.length} of your claims for task ${name}, so they are still held and the task is still yours.`,
-      `Run \`koala task give-back ${printable(task.id)}\` again when the room can be reached.`,
-    );
-  }
-  if (task.assigneeId === me) {
-    const body = {
-      assigneeId: null,
-      expectedAssigneeId: me,
-      ...(task.state === 'in-progress' && { state: 'open' as const }),
-    };
-    const given = await client.call('PATCH /v1/tasks/{id}', { id: task.id, body });
-    if (!given.ok) {
-      const error = roomError(given.error);
-      return failure(
-        error.code,
-        `Your claims for task ${name} are released, but the task was not given back. ${error.message}`,
-        error.next,
-        error.exit,
-      );
-    }
-  }
-  const released = releasing.flatMap(({ globs }) => globs);
-  const value = { taskId: task.id, released: releasing.map(({ id }) => id) };
-  const text = [
-    `Gave back task ${printable(task.id)}: it is unassigned${task.state === 'in-progress' ? ' and open' : ''}.`,
-    `Released: ${released.length > 0 ? released.map(printable).join(', ') : 'nothing'}`,
-    'Git is unchanged. Remove a worktree or branch you no longer need with git.',
-  ].join('\n');
-  return { ok: true, value, text };
-}
-
 // -- The command --------------------------------------------------------------------------------
 
 export const taskCommand: Command = {
   name: 'task',
   summary:
-    'Work on a task in its own branch and worktree: koala task start <task>, then koala task finish. koala task give-back <task> hands it back.',
+    'Work on a task in its own branch and worktree: koala task start <task>, then koala task finish.',
   maxArgs: 2,
   talksToRoom: true,
   // Both subcommands change what others see: claims, the task's assignee and handoffs.
@@ -863,13 +880,8 @@ export const taskCommand: Command = {
     const [action, id] = context.args;
     if (action === 'start' && id !== undefined) return start(context, id);
     if (action === 'finish') return finish(context, id);
-    if (action === 'give-back' && id !== undefined) return giveBack(context, id);
     const error: CliError = usageError(
-      action === 'start'
-        ? 'Name the task to start.'
-        : action === 'give-back'
-          ? 'Name the task to give back.'
-          : 'Say whether to start, finish or give back a task.',
+      action === 'start' ? 'Name the task to start.' : 'Say whether to start or finish a task.',
       USAGE,
     );
     return { ok: false, error };

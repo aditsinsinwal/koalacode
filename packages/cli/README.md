@@ -119,16 +119,16 @@ not collide.
   A folder that is in the way is never written into, and a worktree whose folder was deleted, or
   that lost its `.git`, is reported with `git worktree prune` as the fix, and
   `git worktree unlock` first when it is locked.
+- It refuses, before changing anything, to claim paths you already hold for another task or with a
+  plain `koala claim`, as the claim would move away from that work.
 - It takes the task before it claims, comparing the assignee as it sets it, so of two starts at once
   only one goes on, and a task handed to someone else since it was read is left alone.
-- When a step fails, it stops and undoes nothing, as someone else may have changed the task or used
-  the claim meanwhile. It says what it had done (the task, the claim, the worktree or branch), shows
-  what git printed as plain text, and gives two ways on: the same `koala task start` again, which
-  carries on, or the commands that give it back. When the room's answer was lost, it says the change
-  may have been made.
-
-`koala task give-back <task>` releases your claims for the task and, if the task is yours, makes it
-unassigned and open again. It leaves a task someone else has, and never touches git.
+- When a step fails, it stops and undoes nothing, as someone else may have changed the task or
+  shared the claim meanwhile. It says what is known to be done (the task, the claim, the worktree
+  or branch), shows what git printed as plain text, and, when the room's answer was lost, says what
+  may have been done. Then it says to run the same command again, which carries on from there, or
+  to see `koala status`. It prints no command to undo anything: use `koala release` and git
+  yourself.
 
 `koala task finish`, run in the task's worktree, finds the task from the branch, or takes
 `koala task finish <task>`. You write the handoff: in `$VISUAL` or `$EDITOR` on a prepared draft
@@ -136,7 +136,10 @@ when you are at a terminal, by answering questions, or with `--done`, `--remaini
 `--questions`. It shows the handoff and asks before storing it, and `--yes` answers. It is for
 yourself unless `--to <member>` says otherwise, and `--client` picks claude-code or codex. It names
 the branch, the commit checked out and the worktree's folder name. Then it releases your claims for
-the task, including one handed over to you, and never another member's. `--release-only` releases them without a handoff.
+the task, including one handed over to you, and never another member's. `--release-only` releases
+them without a handoff. When the room's answer to storing the handoff is lost, it says the handoff
+may be stored, keeps your claims and your draft, and the same command looks for the handoff before
+storing it again, so it is never stored twice.
 
-None of them ever commits, pushes or merges. They change what other members see, so an agent
+Neither ever commits, pushes or merges. They change what other members see, so an agent
 session is refused. Agents claim paths and post handoffs through their MCP tools instead.

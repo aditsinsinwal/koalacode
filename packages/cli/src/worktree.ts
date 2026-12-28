@@ -6,6 +6,7 @@
  *
  * It creates a branch and a worktree, and never commits, pushes, merges, fetches, resets or deletes.
  */
+import { realpathSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { cleanLine } from '@koalacode/core';
 import { findProgram, runProgram } from './config/tool.ts';
@@ -30,8 +31,6 @@ export interface Worktree {
   path: string;
   /** `null` when its HEAD is detached. */
   branch: string | null;
-  /** Git still lists it, but its folder, or the folder's `.git`, is gone. Git does not say so for a locked one. */
-  prunable: boolean;
   /** Locked, so `git worktree prune` leaves it. */
   locked: boolean;
 }
@@ -43,11 +42,10 @@ export function listWorktrees(git: Git, cwd: string): Worktree[] | undefined {
   const found: Worktree[] = [];
   for (const line of listed.out.split('\0')) {
     if (line.startsWith('worktree ')) {
-      found.push({ path: line.slice(9), branch: null, prunable: false, locked: false });
+      found.push({ path: line.slice(9), branch: null, locked: false });
     }
     const last = found.at(-1);
     if (last && line.startsWith('branch refs/heads/')) last.branch = line.slice(18);
-    if (last && (line === 'prunable' || line.startsWith('prunable '))) last.prunable = true;
     if (last && (line === 'locked' || line.startsWith('locked '))) last.locked = true;
   }
   return found;
@@ -72,10 +70,26 @@ export type Placement =
   | { kind: 'missing'; path: string; locked: boolean };
 
 /**
+ * The same folder however it is reached: symbolic links in it, or in the folders above a folder that
+ * does not exist yet, are followed. Git lists worktrees by such a path.
+ */
+function canonical(path: string): string {
+  const full = resolve(path);
+  try {
+    return realpathSync(full);
+  } catch {
+    const parent = dirname(full);
+    return parent === full ? full : join(canonical(parent), basename(full));
+  }
+}
+
+/**
  * Decides, without changing anything, where the task's branch is or will be checked out.
  * A branch already checked out is used where it is. A folder that exists is never written into.
  * A worktree git still lists after its folder was deleted is reported, never taken for one there.
- * The folder is checked as well as git's `prunable`, which git leaves out for a locked worktree.
+ * A worktree is there when its folder has a `.git`. Git lists the folder its own record names, so
+ * this also finds what git calls prunable, and a locked worktree, which git never calls so. Folders are compared as `canonical` paths, so a path through a symbolic link
+ * finds the worktree git made there.
  */
 export function placeWorktree(
   git: Git,
@@ -86,8 +100,8 @@ export function placeWorktree(
   fallback: string,
   exists: (path: string) => boolean,
 ): Placement {
-  const target = wanted === undefined ? fallback : resolve(cwd, wanted);
-  const gone = (tree: Worktree) => tree.prunable || !exists(tree.path);
+  const target = canonical(wanted === undefined ? fallback : resolve(cwd, wanted));
+  const gone = (tree: Worktree) => !exists(join(tree.path, '.git'));
   const missing = (tree: Worktree) => ({
     kind: 'missing' as const,
     path: tree.path,
@@ -95,10 +109,10 @@ export function placeWorktree(
   });
   const current = worktrees.find((tree) => tree.branch === branch);
   if (current && gone(current)) return missing(current);
-  const stale = worktrees.find((tree) => gone(tree) && resolve(tree.path) === target);
+  const stale = worktrees.find((tree) => gone(tree) && canonical(tree.path) === target);
   if (stale) return missing(stale);
   if (current) {
-    if (wanted === undefined || resolve(current.path) === target) {
+    if (wanted === undefined || canonical(current.path) === target) {
       return { kind: 'reuse', path: current.path };
     }
     return { kind: 'elsewhere', path: current.path };

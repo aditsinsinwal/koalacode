@@ -21,7 +21,7 @@ Your agent sees both on one line. A test checks that every quote here is still i
 - [Reaching the room](#reaching-the-room)
 - [Rooms reached only through a proxy](#rooms-reached-only-through-a-proxy)
 - [What the room refuses](#what-the-room-refuses)
-- [Starting and giving back a task: `koala task`](#starting-and-giving-back-a-task-koala-task)
+- [Starting and finishing a task: `koala task`](#starting-and-finishing-a-task-koala-task)
 - [What your agent sees from the hooks](#what-your-agent-sees-from-the-hooks)
 - [`koala doctor` lines](#koala-doctor-lines)
 - [Output that is not wrapped: `koala status 2>&1 | less`](#output-that-is-not-wrapped)
@@ -641,40 +641,39 @@ copy ids from `koala status`, `koala tasks` or `koala handoff list`.
 as `globs[0]`. Paths are written from the top of the repository, such as `src/api/**`, never
 `../src` or `./src`. **Fix:** as the next step says.
 
-## Starting and giving back a task: `koala task`
+## Starting and finishing a task: `koala task`
 
 `koala task start` takes the task, then claims its paths, then makes the worktree. When a step
-fails, it stops there and undoes nothing, because someone else may have changed the task or used
-the claim in the meantime. It says what it had done:
+fails, it stops there and undoes nothing, because someone else may have changed the task or shared
+the claim in the meantime. It says what is known to be done, then what may have been done:
 
 ```text
-Git could not create a worktree for `koala/t_1` at `/work/repo-t_1`. Git said: "fatal: …". Done so far: this start took task `t_1` and set it in progress, on the branch `koala/t_1`; it claimed src/api/** as `l_1`; git made no worktree.
-Run `koala task start 't_1'` again to carry on, or `koala task give-back 't_1'` to give it back.
+Git could not create a worktree for `koala/t_1` at `/work/repo-t_1`. Git said: "fatal: …". Done: this start gave task `t_1` to you and set it in progress, on the branch `koala/t_1`; your claim `l_1` holds src/api/**; git made no worktree.
+Run the same command again to carry on, or see `koala status`.
 ```
 
 > Git could not create a worktree for {branch} at {path}.
 
+> Run the same command again to carry on, or see `koala status`.
+
 **Cause:** the step named first failed. For git, the message ends with what git, or a hook git ran,
 printed, as plain text and cut short. For the room, it starts with `Taking task {task} failed:` or
 `Claiming {paths} failed:` and then the room's own sentence, such as another member's claim.
-`Done so far` lists the task, the claim and the worktree. "May have", as in "this start may have
-taken task", means the room's answer was lost, so the change may or may not have been made.
+`Done:` lists the task, the claim and the worktree. A sentence that starts "As the room's answer
+was lost" lists what may or may not have been done: the request may have reached the room even
+though its answer did not.
 
-**Fix:** either fix the cause and run the start command it shows again, which carries on from where
-it stopped, or run the commands it shows to give everything back:
+**Fix:** fix the cause, then run the same command again. It carries on from where it stopped: it
+uses the task, claim and worktree that are already there, and never takes back a task that was
+yours. koala prints no command to undo a start. If you want to stop, `koala status` shows your
+claims, `koala release <lease>` releases one, and git removes a worktree or branch you no longer
+need.
 
-- `koala task give-back <task>` releases your claims for the task and, if it is yours, makes it
-  unassigned and, if it was in progress, open. It never touches git, and it leaves a task that
-  someone else has.
-- `koala release <lease>`, or `koala task finish <task> --release-only` when the room's answer was
-  lost, when the task was already yours before this start.
-- `git worktree remove <path>` and `git branch -d <branch>`, for a worktree or branch this start
-  made. A branch that was there before the start is never named.
+> is for other work, and starting task {task} would move it, so nothing was changed.
 
-> Your claims for task {task} are released, but the task was not given back.
-
-**Cause:** someone else took the task between reading it and giving it back, or the room could not
-be reached. **Fix:** run `koala tasks` to see who has it.
+**Cause:** you already hold a claim on some of the task's paths for another task, or a plain
+`koala claim`. Claiming them for this task would move them away from that work. **Fix:** release
+that claim with `koala release` if you no longer need it, or finish the other task first.
 
 > Git still lists a worktree at {path}, but its folder is gone or is no longer a worktree.
 
@@ -685,6 +684,17 @@ be reached. **Fix:** run `koala tasks` to see who has it.
 **Cause:** the worktree's folder, or the `.git` file in it, was deleted without
 `git worktree remove`. Git keeps a locked worktree's entry until it is unlocked. **Fix:** as the
 next step says. Your work in a deleted folder is gone, but its commits are still on the branch.
+
+> may or may not be stored. No claim was released.
+
+**Cause:** `koala task finish` sent the handoff, and the room's answer was lost. **Fix:** run the
+same command again. It looks for the handoff first, so it is not stored twice, and then releases
+your claims.
+
+> The room's answer was lost for {count} of your claims for task {task}, so they may or may not be released.
+
+**Cause:** the room's answer to releasing a claim was lost. **Fix:** run
+`koala task finish --release-only <task>`, or check `koala status`.
 
 ## What your agent sees from the hooks
 
