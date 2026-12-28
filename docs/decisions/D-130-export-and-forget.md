@@ -13,6 +13,7 @@ what happens to the rest that names them, and what the export says in a room wit
    Done, accepted and read ones go too. Whoever a task is assigned to, or a handoff is for, makes no difference.
 2. **What others wrote stays**, also when it is for the member. It is not theirs to take away. If the member replaced someone else's decision,
    theirs keeps its id, time and `supersedes`, and says only that it was deleted. Without it, the old decision would count again in every brief.
+   Until someone replaces it, that note is the current decision, so the team sees that one is missing.
 3. **The member's row stays, with the state `forgotten`.** The log and items of others name the id. The name becomes `forgotten-` and the lowest free
    number. The role, caps and time of joining stay, as the contract's example shows. The old name is free again.
 4. **It does all that a revoke does first, with the same events**, `member.revoked` included. So a reader of the log who
