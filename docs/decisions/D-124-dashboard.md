@@ -16,15 +16,17 @@ pages have CSRF protection and a strict CSP (brief §10). It has to be readable 
    would otherwise spend it. The code works once. Every code that doesn't work gets the same page.
 4. **A session belongs to the room token that made its link.** Each request checks that token again, so revoking it, or forgetting the member, ends the session at once.
    A session ends after 12 hours, or with "Sign out". The role is read anew for each request.
-5. **Links and sessions are only in memory.** A restart of the server ends them. There are at most 5 open links and 5 sessions for each token; a new one ends the oldest.
+5. **Links and sessions are only in memory.** A restart of the server ends them. There are at most 5 open links and 5 sessions for each token; a new one ends the oldest. Signing in
+   also ends the session that the browser had.
 6. **The cookie** is `koala_dashboard`, with `HttpOnly`, `SameSite=Strict`, `Path=/dashboard` and, over HTTPS, `Secure`. It holds a random secret, of which the server
    keeps the hash.
 7. **Every `POST` needs an `Origin` header of this server and, once signed in, the session's form token.** Anything else is refused before a change. The form
-   token isn't the cookie's value.
+   token isn't the cookie's value. Signing in needs only the `Origin` header, because there is no session yet.
 8. **Every page asks the API's own handlers**, as the member, with the client `dashboard`, through the same checks: role, input, visibility and request count.
    Pages never read the store. So a page can't show what the API would not.
 9. **Every dashboard answer has these headers**: `Content-Security-Policy: default-src 'none'; style-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`,
-   `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`, `Cache-Control: no-store` and `Cross-Origin-Opener-Policy: same-origin`.
+   `Referrer-Policy: same-origin`, `X-Content-Type-Options: nosniff`, `Cache-Control: no-store` and `Cross-Origin-Opener-Policy: same-origin`.
+   With `no-referrer`, browsers send `Origin: null` with a form, and point 7 would refuse every one.
 10. **All text from the room is escaped**, in one place: a template function that escapes every value that isn't HTML it made itself.
 11. **Pages have** a language, a title, one `h1`, a skip link, labelled navigation with `aria-current`, table headers with a scope, and visible focus. A state is always a word, never
     only a colour. Buttons with the same word have an accessible name that says what they act on.
@@ -34,18 +36,18 @@ pages have CSRF protection and a strict CSP (brief §10). It has to be readable 
 
 ## Pages of KC-130
 
-| Request | Signed out | Signed in |
-| --- | --- | --- |
-| `GET /dashboard/sign-in?code=` | a page with the button | the same |
-| `POST /dashboard/sign-in` (`code`) | cookie, then 303 to `/dashboard` | the same, with a new session |
-| `POST /dashboard/sign-out` (`form`) | 303 to `/dashboard` | ends the session, clears the cookie |
-| `GET /dashboard` | 401, how to get a link | who holds what: the leases of `GET /v1/status`, with holder, paths, state and end |
-| `GET /dashboard/approvals` | 401 | the pending approvals of `GET /v1/approvals`, with two buttons for each when the member's role may decide |
-| `POST /dashboard/approvals/{id}` (`form`, `decision`) | 401 | decides, then 303 to `/dashboard/approvals` |
-| `GET /dashboard/style.css` | the style sheet | the same |
+| Request                                               | Signed out                       | Signed in                                                                                                                                                                                                     |
+| ----------------------------------------------------- | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /dashboard/sign-in?code=`                        | a page with the button           | the same                                                                                                                                                                                                      |
+| `POST /dashboard/sign-in` (`code`)                    | cookie, then 303 to `/dashboard` | the same, with a new session                                                                                                                                                                                  |
+| `POST /dashboard/sign-out` (`form`)                   | 303 to `/dashboard`              | ends the session, clears the cookie                                                                                                                                                                           |
+| `GET /dashboard`                                      | 401, how to get a link           | who holds what: the leases of `GET /v1/status`, with holder, paths, state and end                                                                                                                             |
+| `GET /dashboard/approvals`                            | 401                              | the pending approvals of `GET /v1/approvals`, with two buttons for each when the approval policy lets this member decide it. With more than one page of them, it shows the first and says that there are more |
+| `POST /dashboard/approvals/{id}` (`form`, `decision`) | 401                              | decides, then 303 to `/dashboard/approvals`                                                                                                                                                                   |
+| `GET /dashboard/style.css`                            | the style sheet                  | the same                                                                                                                                                                                                      |
 
 Form bodies are `application/x-www-form-urlencoded`, at most 4 KB, with exactly these fields, each once. Other paths under `/dashboard` are a 404 page, and
-another method is a 405 page with `Allow`.
+another method, also `HEAD`, is a 405 page with `Allow`. The server's log names no endpoint for a page, and never its query.
 
 ## Known limits
 
