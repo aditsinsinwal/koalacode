@@ -1,5 +1,5 @@
 /**
- * KC-123. I/O. Reads repository files, writes disposable copies and runs local tests offline.
+ * KC-123. KC-129. I/O. Reads repository files, writes disposable copies and runs local tests offline.
  */
 import { spawn } from 'node:child_process';
 import {
@@ -8,6 +8,7 @@ import {
   lstatSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -16,6 +17,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { git } from './git.ts';
 
@@ -154,7 +156,7 @@ export async function runMutants(
   root: string,
   catalogue: readonly Mutant[],
   args: string[],
-  timeout = 15000,
+  timeout = 60_000,
 ) {
   const { values } = parseArgs({
     args,
@@ -216,17 +218,29 @@ export function exitCode(results: readonly Outcome[]): number {
   return results.some((m) => m.result !== 'killed') ? 1 : 0;
 }
 
+/** These always have one, so that a catalogue can't disappear unnoticed. */
+const REQUIRED = ['adapter-claude-code', 'core', 'server'];
+
+/** Every list that a package's `mutants.ts` exports. One that passes on another's counts it once. */
+async function catalogue(): Promise<Mutant[]> {
+  const packages = resolve(import.meta.dirname, '..', '..', 'packages');
+  const found = new Set<Mutant>();
+  for (const name of readdirSync(packages).sort()) {
+    const file = join(packages, name, 'mutants.ts');
+    if (!existsSync(file) && !REQUIRED.includes(name)) continue;
+    const exported: Record<string, unknown> = await import(pathToFileURL(file).href);
+    const lists = Object.values(exported);
+    if (!lists.length || !lists.every(Array.isArray))
+      throw new RunnerError(`packages/${name}/mutants.ts may only export lists`);
+    for (const mutant of lists.flat()) found.add(mutant);
+  }
+  return [...found];
+}
+
 export async function mutants(root: string, args: string[]): Promise<number> {
   const json = args.includes('--json');
   try {
-    const { coreMutants } = await import('../../packages/core/mutants.ts');
-    const { serverMutants } = await import('../../packages/server/mutants.ts');
-    const { claudeCodeMutants } = await import('../../packages/adapter-claude-code/mutants.ts');
-    const report = await runMutants(
-      root,
-      [...coreMutants, ...serverMutants, ...claudeCodeMutants],
-      args,
-    );
+    const report = await runMutants(root, await catalogue(), args);
     if (json) console.log(JSON.stringify(report));
     else {
       if ('catalogue' in report) {
