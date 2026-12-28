@@ -39,14 +39,12 @@ export function findVisible(tx: ReadTx, member: Member, id: Id): RoomEvent | nul
   return event !== null && isVisible(event, member) ? event : null;
 }
 
-/** What the member can see of the log, newest first. Reads only as far back as it is asked for. */
-export function* newestVisible(tx: ReadTx, member: Member): Generator<RoomEvent, void> {
+/** The event log, newest first. Reads only as far back as it is asked for. */
+export function* newestEvents(tx: ReadTx): Generator<RoomEvent, void> {
   let before: Id | null = null;
   do {
     const batch: RoomEvent[] = tx.eventsBefore({ before, limit: LIMITS.pageSize }) ?? [];
-    for (const event of batch) {
-      if (isVisible(event, member)) yield event;
-    }
+    yield* batch;
     before = batch.at(-1)?.event_id ?? null;
   } while (before !== null);
 }
