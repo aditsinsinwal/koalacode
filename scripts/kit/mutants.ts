@@ -1,5 +1,5 @@
 /**
- * KC-123. KC-129. KC-135. I/O. Reads repository files, writes disposable copies and runs local tests offline.
+ * KC-123. KC-129. KC-135. Issue #140. I/O. Reads repository files, writes disposable copies and runs local tests offline.
  */
 import { spawn } from 'node:child_process';
 import {
@@ -208,6 +208,9 @@ function failedTests(tap: string): string {
     .join('\n')}${more}`;
 }
 
+/** Milliseconds for all tests together. GitHub's macOS machines need about three minutes. */
+const BASELINE_MS = 600_000;
+
 async function checkBaseline(root: string, signal: AbortSignal) {
   const command = 'npm test --silent';
   // A file and not a pipe, because a process that a test leaves behind would keep a pipe open.
@@ -219,7 +222,7 @@ async function checkBaseline(root: string, signal: AbortSignal) {
       root,
       'npm',
       ['test', '--silent'],
-      180000,
+      BASELINE_MS,
       signal,
       stdout,
     ).catch((error) => {
