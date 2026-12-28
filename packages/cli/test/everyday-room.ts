@@ -1,5 +1,5 @@
 /**
- * KC-233. I/O confined to temporary repositories and a loopback room.
+ * KC-233. KC-267. I/O confined to temporary repositories and a loopback room.
  * Reads synthetic CLI results and saved test connections.
  */
 import assert from 'node:assert/strict';
@@ -82,6 +82,7 @@ export async function room(t: TestContext) {
   return {
     ...owner,
     env: box.env,
+    repo: box.repo,
     memberId: saved.member.id,
     secondCall: other.call,
     secondExecute: other.execute,
