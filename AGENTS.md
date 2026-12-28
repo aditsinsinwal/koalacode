@@ -28,6 +28,10 @@ These come from Anthropic's and OpenAI's terms and are not negotiable.
 - **Validate** untrusted input once, strictly, without coercion.
 - **Stack.** Strict TypeScript on Node 22 LTS, run directly by Node, so use only erasable syntax and
   `.ts` import extensions. Few dependencies, each pinned exactly.
+- **Generated files.** Only the hooks start from generated JavaScript, because it starts faster. Never
+  edit those files: change the TypeScript, run `npm run build:hooks -w @koalacode/adapter-shared`, and
+  commit both. That includes changes to code in other packages that the hooks use
+  ([D-128](docs/decisions/D-128-generated-hooks.md)).
 - **Tests.** No network beyond loopback, no subscription, no model calls, synthetic data only.
 - **Every gate is shown to fail** against a broken build.
 - **Workflows** set `permissions: contents: read`, pin actions by SHA, set `timeout-minutes` and
