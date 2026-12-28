@@ -157,10 +157,11 @@ test('another order of a list is a change', async (t) => {
   const approvers = (list: ApprovalPolicy['destructive']['approvers']) => ({
     approvalPolicy: { ...POLICY, destructive: { ...POLICY.destructive, approvers: list } },
   });
-  for (const [first, second] of [
+  const pairs: [Partial<RoomSettings>, Partial<RoomSettings>][] = [
     [{ protectedPaths: ['a/**', 'b/**'] }, { protectedPaths: ['b/**', 'a/**'] }],
     [approvers(['owner', 'operator']), approvers(['operator', 'owner'])],
-  ] as const) {
+  ];
+  for (const [first, second] of pairs) {
     ok(await change(room, room.owner, first));
     const now = await did(room, room.owner, 'GET /v1/settings');
     const [event, ...more] = await changes(room, second, { ...now, ...second });
