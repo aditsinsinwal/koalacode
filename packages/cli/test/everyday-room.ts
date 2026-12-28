@@ -81,6 +81,7 @@ export async function room(t: TestContext) {
     env: box.env,
     memberId: saved.member.id,
     secondCall: other.call,
+    secondExecute: other.execute,
     secondName,
     secondMemberId: peer.member.id,
     client: createClient({ ...saved, client: 'cli' }),

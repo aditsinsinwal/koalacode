@@ -18,7 +18,7 @@ function change(
     test: `packages/cli/test/${module}.test.ts`,
   };
 }
-export const cliMutants = [
+export const commandMutants = [
   change(
     'everyday',
     'people',
@@ -58,5 +58,28 @@ export const cliMutants = [
     "action === 'add' && title === undefined && state === undefined",
     "action === 'add'",
     'Ignore unsupported create flags.',
+  ),
+  change(
+    'transfer',
+    'agent-handoff',
+    "if (action === 'send' && session?.kind === 'agent') {",
+    'if (false) {',
+    'Let an agent send a handoff as confirmed by the member.',
+  ),
+  change(
+    'everyday',
+    'indent',
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: the source text the mutant changes
+    'display(item, `${indent}  `).slice(indent.length + 2))',
+    'display(item))',
+    'Line later lines of a text up with the fields, so text can pass for a field.',
+  ),
+  change('everyday', 'escape-values', '.map(printable)', '', 'Print room values as they came.'),
+  change(
+    'everyday',
+    'escape-labels',
+    'printable(label)',
+    'label',
+    'Print room labels as they came.',
   ),
 ];

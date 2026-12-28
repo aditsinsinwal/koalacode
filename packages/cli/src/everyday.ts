@@ -20,7 +20,10 @@ function display(value: unknown, indent = ''): string {
             indent +
             printable(label) +
             ': ' +
-            (item && typeof item === 'object' ? `\n${display(item, `${indent}  `)}` : display(item))
+            (item && typeof item === 'object'
+              ? `\n${display(item, `${indent}  `)}`
+              : // Later lines go deeper than this item's fields, so text cannot pass for one.
+                display(item, `${indent}  `).slice(indent.length + 2))
           );
         })
         .join('\n') || 'Done.'

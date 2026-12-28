@@ -5,7 +5,7 @@
  * Reads: command arguments, flags, session and room responses.
  */
 import type { Command } from './cli.ts';
-import type { Client } from './client/index.ts';
+import { type Client, clientFailure } from './client/index.ts';
 import { everyday } from './everyday.ts';
 
 async function recipient(client: Client, target: string) {
@@ -30,12 +30,16 @@ export const transferCommands: Command[] = [
   ),
   everyday(
     'handoff',
-    'Use handoff list, handoff accept <id>, or handoff send <member> --done <text> --remaining <text> --questions <text> --confirm. Choose a unique name or id from koala status.',
+    'Use handoff list, handoff accept <id>, or handoff send <member> --done <text> --remaining <text> --questions <text> --confirm. Choose a unique name or id from koala status. Only a person in their own terminal can send one.',
     2,
     async (client, { args: [action, target], flags, session }) => {
       if (!action || action === 'list') {
         if (target !== undefined) return;
         return client.call('GET /v1/handoffs');
+      }
+      // The member must have read the handoff. An agent cannot confirm that for them (brief §3).
+      if (action === 'send' && session?.kind === 'agent') {
+        return clientFailure({ code: 'roleDenied', params: { reason: 'person-only' } });
       }
       if (!target) return;
       if (action === 'accept')
@@ -55,7 +59,7 @@ export const transferCommands: Command[] = [
       return client.call('POST /v1/handoffs', {
         body: {
           to: { memberId: member.id, client: toClient },
-          draftedBy: session?.kind === 'agent' ? 'agent' : 'member',
+          draftedBy: 'member',
           confirmedByMember: true,
           done,
           remaining,

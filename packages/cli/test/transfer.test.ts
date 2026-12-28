@@ -65,3 +65,33 @@ test('handoff needs confirmation before sharing and the recipient accepts it', a
   assert.equal(accepted.handoff.id, sent.id);
   assert.equal(accepted.handoff.state, 'accepted');
 });
+
+test('an agent cannot send a handoff, with or without --confirm', async (t) => {
+  const { execute, client, env, secondMemberId, secondCall, fail, call } = await room(t);
+  const sessionId = 'agent-session-01';
+  const registered = await client.call('POST /v1/sessions', {
+    body: { sessionId, client: 'claude-code', model: 'unknown', worktree: null, branch: null },
+  });
+  assert.ok(registered.ok, JSON.stringify(registered));
+  env['CLAUDE_CODE_SESSION_ID'] = sessionId;
+  const send = [
+    'handoff',
+    'send',
+    secondMemberId,
+    '--done',
+    'Added tests.',
+    '--remaining',
+    'Review them.',
+    '--questions',
+    'Which inputs?',
+  ];
+  for (const confirm of [['--confirm'], []]) {
+    const refusal = await fail(...send, ...confirm);
+    assert.equal(refusal['code'], 'roleDenied');
+    assert.deepEqual(refusal['params'], { reason: 'person-only' });
+  }
+  const listed = await secondCall<ResponseOf<'GET /v1/handoffs'>>('handoff', 'list');
+  assert.deepEqual(listed.items, []);
+  assert.deepEqual((await call<ResponseOf<'GET /v1/handoffs'>>('handoff', 'list')).items, []);
+  assert.equal((await execute('handoff', 'list')).exit, 0);
+});

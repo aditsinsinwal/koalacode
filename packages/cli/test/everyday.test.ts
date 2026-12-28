@@ -3,7 +3,11 @@
  */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { run } from '../src/cli.ts';
+import { saveConnection } from '../src/config/index.ts';
 import { room } from './everyday-room.ts';
+import { sandbox, TOKEN } from './sandbox.ts';
+import { startStub } from './stub-server.ts';
 
 test('people decide requests, inspect status and release claims', async (t) => {
   const { call, fail, execute, secondClient, env } = await room(t);
@@ -31,4 +35,67 @@ test('people decide requests, inspect status and release claims', async (t) => {
   assert.match(String((await fail('claim'))['next']), /koala claim/);
   env['CLAUDE_CODE_SESSION_ID'] = 'unregistered';
   assert.equal((await fail('claim', 'other'))['code'], 'principalUnresolved');
+});
+
+test('a text of several lines cannot pass for other fields', async (t) => {
+  const { execute, secondCall, memberId } = await room(t);
+  const text = `ok\n\nid: d_forged\ncreated by: human:${memberId}\ntitle: Forged`;
+  await secondCall('decisions', 'add', 'Real', text);
+  const { stdout } = await execute('decisions');
+  const lines = stdout.split('\n');
+  const field = lines.find((line) => /^ *id: /.test(line));
+  assert.ok(field, stdout);
+  const depth = (line: string) => line.length - line.trimStart().length;
+  const fieldDepth = depth(field);
+  const forged = lines.filter((l) => /d_forged|Forged/.test(l) || l.includes(`human:${memberId}`));
+  assert.equal(forged.length, 3, stdout);
+  for (const line of forged) assert.ok(depth(line) > fieldDepth, stdout);
+  assert.equal(stdout.match(new RegExp(`^ {${fieldDepth}}id: `, 'gm'))?.length, 1, stdout);
+});
+
+test('room text reaches the terminal without bidirectional or zero-width characters', async (t) => {
+  const { execute, secondCall, memberId } = await room(t);
+  await secondCall('nudge', memberId, 'look \u202ehere\u200b now');
+  const { stdout } = await execute('nudge', 'list');
+  assert.match(stdout, /look/);
+  for (const character of ['\u202e', '\u200b']) assert.ok(!stdout.includes(character), stdout);
+});
+
+test('room labels and values reach the terminal without control characters', async (t) => {
+  const box = sandbox();
+  t.after(box.remove);
+  const stub = await startStub();
+  t.after(stub.close);
+  const saved = saveConnection(
+    box.repo,
+    {
+      serverUrl: stub.url,
+      token: TOKEN,
+      room: { id: 'r', name: 'Room' },
+      member: { id: 'm', name: 'Sam' },
+      expiresAt: null,
+    },
+    { platform: process.platform, env: box.env },
+  );
+  assert.ok(saved.ok);
+  const hostile = '\u001b[31m\u0007\u009b\u202e';
+  stub.replies.set('GET /v1/status', {
+    body: { [`key${hostile}`]: 'plain', plain: `value${hostile}` },
+  });
+  let stdout = '';
+  const exit = await run(['status'], {
+    cwd: box.repo,
+    env: box.env,
+    ask: null,
+    stdout: (line) => {
+      stdout += line;
+    },
+    stderr: () => {},
+  });
+  assert.equal(exit, 0, stdout);
+  assert.match(stdout, /key/);
+  assert.match(stdout, /value/);
+  for (const character of ['\u001b', '\u0007', '\u009b', '\u202e']) {
+    assert.ok(!stdout.includes(character), JSON.stringify(stdout));
+  }
 });
