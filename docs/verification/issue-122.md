@@ -142,3 +142,35 @@ None.
 7. `runTests` cannot turn a failure into a pass: the status still comes from the exit code, and the new empty-file check only adds failures. `failureReport` catches read errors and still returns `failed`.
 
 **Verdict: passed.**
+
+## Check of 5770380..5f3a1d3 (#123, issue #122)
+
+**Verdict: passed by reading. The remaining checks are left to CI.** Head checked: `5f3a1d356c106fa0bc16048592eeb9f7951bb20c`. The checker is the Clients lead, who did not write this code.
+
+### What changed since 5770380
+
+1. `a667db4` adds only the second record to `docs/verification/issue-122.md`. It contains no local paths, tokens or emails.
+2. `a25f72e` merges main 541399d. The PR's own lines are byte-for-byte the same before and after the merge. Checked with a diff of the `+`/`-` lines of `mergebase..a667db4` against `541399d..a25f72e`.
+3. `5f3a1d3` is the readLog fix. It touches only `scripts/kit/checks.ts`, `excerpt.ts` and their tests. `main.ts`, the mutants and the packages are untouched.
+
+### Points read closely
+
+- **A line across two chunks.** `linesBetween` keeps the unfinished end of each chunk as a copy, because the chunk buffer is reused by the next read. The line is joined at the next line break. A line that hasn't ended at `to` is never yielded.
+- **The first cut.** The start ends at its last line break. Its unfinished last line is read again from `headBytes` by the middle, so the line is whole. If the start has no line break, the rest of that line is skipped (`middle.next()`). The start's lines also go through `tapDigest` with `skip`, so a failing test whose title is in the start keeps its detail from the middle.
+- **The second cut.** The middle reads to just past the first line break of the end buffer, and the tail starts there. The line that crosses the cut is in the middle only, so no line appears twice or goes missing. When the log is just over the limit, `endsAt ≥ start.length ≥ headBytes`, so the parts never overlap.
+- **A character of several bytes at a chunk edge.** The parts are joined as bytes before they are decoded, so a chunk edge never splits a character. Only a line over 4096 bytes is cut at a byte. Its shown text is then the first 400 characters of at least 1024 decoded ones, so a split character can't appear in it.
+- **A red run can never look green.** `passed` and `failed` come only from the exit code (`checks.ts` lines 221–226). `readLog` and `tapDigest` change only the excerpt. If failing tests go past the budget, they are counted (`unnamed`) and reported as "N more tests that failed there are not shown".
+- **Memory.** The middle is read 1 MiB at a time. The kept lines are bounded by the budget (a quarter of the limit). The comment window holds at most 40 lines, and a kept long line at most 4096 bytes.
+
+### Results
+
+| Check                                                  | Result                                                                                                                                                             |
+| ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Reading of every line since 5770380                    | passed                                                                                                                                                             |
+| Own lines unchanged by the merge a25f72e               | passed (git diff comparison)                                                                                                                                       |
+| Private data in the new record (paths, tokens, emails) | passed (grep, 0 hits)                                                                                                                                              |
+| Local tests, typecheck, lint, mutants                  | not_run: the owner asked for no local runs on this machine for now                                                                                                 |
+| GitHub Actions at 5f3a1d3                              | ubuntu typecheck, lint, no-credentials, no-model-calls, scenario, adapter-fixture and workflow-rules passed; unit, mutants and macOS pending when this was written |
+| Author's report                                        | scripts/kit tests (606 passed), typecheck, lint                                                                                                                    |
+
+Merge waits for the required checks.
