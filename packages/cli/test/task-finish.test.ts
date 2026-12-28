@@ -253,6 +253,7 @@ test("finish releases a claim handed over to the member, and never another membe
   const result = await r.koala(['task', 'finish', id, '--release-only']);
   assert.equal(result.exit, 0, result.stderr);
   assert.match(result.stdout, /Released: src\/api\/\*\*$/m);
+  assert.doesNotMatch(result.stdout, /already ended/, "the other member's claim is never tried");
   const left = await r.leases();
   assert.deepEqual(
     left.map(({ globs }) => globs),
