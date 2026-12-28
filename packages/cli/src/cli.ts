@@ -18,11 +18,14 @@ import {
   roomError,
   usageError,
 } from './errors.ts';
+import { everydayCommands } from './everyday.ts';
 import { initCommand } from './init.ts';
 import { joinCommand, uninstallCommand } from './join.ts';
+import { memoryCommands } from './memory.ts';
 import { type Ask, createPrompt, type Prompt } from './prompt.ts';
 import { detectSession, type Session } from './session.ts';
 import { taskCommand } from './task.ts';
+import { transferCommands } from './transfer.ts';
 
 export interface Io {
   env: NodeJS.ProcessEnv;
@@ -31,6 +34,8 @@ export interface Io {
   stderr: (text: string) => void;
   /** `null` when there is no terminal to ask at. */
   ask: Ask | null;
+  /** The terminal's width, when the output reaches one. */
+  columns?: number | undefined;
 }
 
 export interface Flag {
@@ -50,6 +55,8 @@ export interface Context {
   prompt: Prompt;
   /** Set for commands that talk to the room. */
   session: Session | null;
+  /** The terminal's width, when the output reaches one. */
+  columns?: number | undefined;
 }
 
 export type Outcome =
@@ -150,6 +157,9 @@ export const COMMANDS: readonly Command[] = [
   joinCommand,
   uninstallCommand,
   doctorCommand,
+  ...everydayCommands,
+  ...memoryCommands,
+  ...transferCommands,
   taskCommand,
 ];
 
@@ -226,6 +236,7 @@ async function dispatch(argv: string[], io: Io, commands: Command[]): Promise<Ou
     args,
     session,
     prompt: createPrompt(given, given['json'] ? null : io.ask),
+    columns: io.columns,
   });
 }
 
