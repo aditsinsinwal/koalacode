@@ -379,6 +379,37 @@ test("start leaves alone a claim the member's agent made without a task", async 
   assert.equal(taken.lease.taskId, next);
 });
 
+test('start never moves a plain claim another member handed over', async (t) => {
+  const r = await room(t);
+  const { id } = await r.newTask(['h/**']);
+  const given = await r.other.call('POST /v1/leases', { body: { globs: ['h/**'] } });
+  assert.ok(given.ok);
+  const handed = await r.other.call('POST /v1/handoffs', {
+    body: {
+      to: { memberId: r.me, client: null },
+      draftedBy: 'member',
+      confirmedByMember: true,
+      done: 'Half of it.',
+      remaining: 'The rest.',
+      openQuestions: '',
+      leaseIds: [given.value.id],
+    },
+  });
+  assert.ok(handed.ok, JSON.stringify(handed));
+  const [kept] = await r.leases();
+  assert.equal(kept?.reservedFor, r.me);
+  assert.equal(kept?.taskId, null);
+
+  const result = await r.koala(['task', 'start', id]);
+  assert.equal(result.exit, 1, result.stdout);
+  sentenceAndNext(result.stderr);
+  assert.match(result.stderr, /is not for task .*, and starting it would move that claim/);
+  assert.equal((await r.task(id)).assigneeId, null, 'the task is not taken');
+  const after = await r.leases();
+  assert.equal(after.length, 1);
+  assert.equal(after[0]?.taskId, null, 'the claim handed over is not moved');
+});
+
 test('a start cut off before it changes anything changes nothing', async (t) => {
   const r = await room(t);
   const { id } = await r.newTask();

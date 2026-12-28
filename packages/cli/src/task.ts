@@ -302,10 +302,11 @@ async function start(context: Context, taskId: string): Promise<Outcome> {
   }
 
   // A person's claim is kept for them, and the room renews such a claim with exactly the same paths
-  // in place of a new one, moving it to the task named. A claim for another task, or the member's
-  // own plain claim, would end with this task, so a start that would move one is refused before
-  // anything changes. Paths that only overlap get a claim of their own, and the room moves nothing.
-  // A claim the member's agent made without a task may well be for this task, so it is left alone.
+  // in place of a new one, moving it to the task named. A claim for another task, a plain claim, or
+  // one another member handed over, would end with this task, so a start that would move one is
+  // refused before anything changes. Paths that only overlap get a claim of their own, and the room
+  // moves nothing. Only a claim the member's own agent made without a task may well be for this
+  // task, so only that one is left alone.
   const held = await client.call('GET /v1/leases');
   if (!held.ok) return fromRoom(held.error);
   const claiming = new Set(globs.map((glob) => globKey(glob as RepoGlob)));
@@ -314,7 +315,7 @@ async function start(context: Context, taskId: string): Promise<Outcome> {
       lease.state === 'pending' &&
       lease.reservedFor === me &&
       lease.taskId !== task.id &&
-      (lease.taskId !== null || lease.holder === `human:${me}`) &&
+      (lease.taskId !== null || lease.memberId !== me || lease.holder === `human:${me}`) &&
       new Set(lease.globs.map(globKey)).size === claiming.size &&
       lease.globs.every((glob) => claiming.has(globKey(glob))),
   );
@@ -646,7 +647,7 @@ async function finish(context: Context, named: string | undefined): Promise<Outc
         return failure(
           'roomUnreachable',
           `The room's answer was lost, so the handoff for task ${shown(task.id)} may or may not be stored. No claim was released.`,
-          'See `koala status` or ask the recipient whether it arrived, then run the same command again to carry on.',
+          'Ask the recipient whether it arrived, then run the same command again to carry on.',
           EXIT.unreachable,
         );
       }

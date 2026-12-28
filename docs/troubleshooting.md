@@ -744,8 +744,8 @@ need.
 
 > is not for task {task}, and starting it would move that claim to this task, so nothing was changed.
 
-**Cause:** you hold a claim on exactly the task's paths, for another task or as a plain
-`koala claim`. The room renews such a claim instead of making a new one, and it would then belong
+**Cause:** you hold a claim on exactly the task's paths, for another task, as a plain
+`koala claim`, or handed to you by another member without this task. The room renews such a claim instead of making a new one, and it would then belong
 to this task. Paths that only overlap are not refused. **Fix:** if no one works under that claim any
 more, release it with the `koala release` the next step names. Otherwise finish the other task
 first.
@@ -762,11 +762,11 @@ next step says. Your work in a deleted folder is gone, but its commits are still
 
 > may or may not be stored. No claim was released.
 
-**Cause:** `koala task finish` sent the handoff, and the room's answer was lost. **Fix:** check
-`koala status`, or ask the recipient whether it arrived, then run the same command again. It looks
-through the newest open handoffs for one of yours with exactly the same parts and uses it. It
-stores a second one if the first was accepted since, was changed by the room's redaction of
-secrets, or is older than the first page.
+**Cause:** `koala task finish` sent the handoff, and the room's answer was lost. **Fix:** ask the
+recipient whether it arrived, then run the same command again. It looks through the newest open
+handoffs for one of yours with exactly the same parts and uses it. It stores a second one if the
+first was accepted since, was changed by the room's redaction of secrets, or is older than the first
+page.
 
 > The room's answer was lost for {count} of your claims for task {task}, so they may or may not be released.
 

@@ -336,7 +336,10 @@ test('finish says a handoff whose answer was lost may be stored, and finds it ag
   assert.equal(lost.exit, 3, lost.stdout);
   sentenceAndNext(lost.stderr);
   assert.match(lost.stderr, /may or may not be stored\. No claim was released\./);
-  assert.match(lost.stderr, /See `koala status` or ask the recipient whether it arrived/);
+  assert.match(
+    lost.stderr,
+    /^Ask the recipient whether it arrived, then run the same command again/m,
+  );
   assert.equal((await r.handoffs()).length, 1);
   assert.equal((await r.leases()).length, 1);
 

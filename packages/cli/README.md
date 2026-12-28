@@ -155,8 +155,9 @@ not collide.
   `git worktree unlock` first when it is locked.
 - The room renews a claim of yours with exactly the same paths instead of making a new one, and
   moves it to this task. So, before changing anything, start refuses when such a claim is for
-  another task or is a plain `koala claim`. Paths that only overlap get a claim of their own. A
-  claim your agent made without a task is left to the room.
+  another task, is a plain `koala claim`, or was handed to you by another member without this
+  task. Paths that only overlap get a claim of their own. Only a claim your own agent made without
+  a task is left to the room.
 - It takes the task before it claims, comparing the assignee as it sets it, so of two starts at once
   only one goes on, and a task handed to someone else since it was read is left alone.
 - When a step fails, it stops and undoes nothing, as someone else may have changed the task or
@@ -175,10 +176,10 @@ the branch, the commit checked out and the worktree's folder name. Then it relea
 the task, including one handed over to you, and never another member's. A claim that ended since it
 was read is counted as given up. `--release-only` releases them without a handoff. When the room's
 answer to storing the handoff is lost, it says the handoff may be stored, and keeps your claims and
-your draft. See `koala status`, or ask the recipient, before running the same command again. It
-looks through the newest open handoffs for one of yours with exactly the same parts and uses it, but
-it stores a second one if the first was accepted since, was changed by the room's redaction of
-secrets, or is older than the first page.
+your draft. Ask the recipient whether it arrived before running the same command again. It looks
+through the newest open handoffs for one of yours with exactly the same parts and uses it, but it
+stores a second one if the first was accepted since, was changed by the room's redaction of secrets,
+or is older than the first page.
 
 Neither ever commits, pushes or merges. They change what other members see, so an agent
 session is refused. Agents claim paths and post handoffs through their MCP tools instead.
