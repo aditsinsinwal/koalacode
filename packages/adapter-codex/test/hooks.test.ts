@@ -119,6 +119,27 @@ test('session, brief delta, delivered nudges and prompt attribution', async (t) 
   assert.doesNotMatch(JSON.stringify(s.calls), /synthetic-prompt|synthetic-cwd/);
 });
 
+for (const field of ['tool_use_id', 'turn_id']) {
+  test(`replace a refused ${field} without blocking the tool or losing its event`, async (t) => {
+    const s = setup(t);
+    const unsafe = ['k', 'c', '_', 'x'.repeat(43)].join('');
+    const ids = { [field]: unsafe };
+    const before = await s.run(pre, ids, { randomId: () => 'replacement' });
+    assert.equal(before.exitCode, 0);
+    assert.equal(before.stdout, '');
+    assert.equal(s.sent(decide).length, 1);
+    if (field === 'tool_use_id') assert.equal(s.bodies(decide)[0]?.callId, 'replacement');
+    else assert.equal(s.sent(decide)[0]?.options.correlationId, undefined);
+
+    const after = await s.run(post, { ...ids, tool_response: { exit_code: 0 } });
+    assert.equal(after.exitCode, 0);
+    const event = s.events().find((e) => e.kind === 'tool.completed');
+    assert.ok(event);
+    if (field === 'turn_id') assert.equal(event.correlationId, 'unknown');
+    assert.ok(!JSON.stringify([s.calls, before, after]).includes(unsafe));
+  });
+}
+
 test('gate retries the same id with Codex leases and keeps denials', async (t) => {
   const s = setup(t);
   s.replies.set(decide, [

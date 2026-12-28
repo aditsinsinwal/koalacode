@@ -16,6 +16,7 @@ import {
   type FailMode,
   type LeaseProof,
   LIMITS,
+  parseId,
   type ReportedEvent,
   type RequestOf,
   type ResponseOf,
@@ -28,7 +29,6 @@ import {
   type ClientResult,
   createClient,
   createSend,
-  ID_PATTERN,
 } from 'koalacode/client';
 import { type Classification, canonical, classify } from './classify.ts';
 import { describe, findRoot, placer } from './repo.ts';
@@ -81,8 +81,7 @@ const BLOCKED: HookResult = {
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
-const isId = (value: unknown): value is string =>
-  typeof value === 'string' && ID_PATTERN.test(value);
+const isId = (value: unknown): value is string => parseId('id', value).ok;
 interface Payload {
   sessionId: string;
   cwd: string;
