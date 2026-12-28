@@ -78,3 +78,11 @@ Checked by the Room lead at 7534e6a198ea1a9c5a9e89ed97f8be0638cca40e: passed.
 - It holds current main (ff76d2f), and both mutant lists are whole.
 - Apart from that, the PR's own changes are the same lines as before.
 - Typecheck and lint pass. 346 client tests pass, 0 fail, 1 is skipped. 271 unique mutants.
+
+## Merge with main after #101
+
+Checked by the Room lead at 8835667cf72a3483f47d34889efc1a3f248de81a: passed.
+
+- A clean merge of main at ec93430. The PR's own changes are the same before and after.
+- Typecheck, lint, no-credentials and no-model-calls pass. 350 client tests pass, 0 fail, 1 is
+  skipped. 275 unique mutants.
