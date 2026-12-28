@@ -18,7 +18,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { CHECKS, repositoryFiles } from './checks.ts';
+import { CHECKS, readLog, repositoryFiles } from './checks.ts';
 
 test('links are read as their target path and never followed', (t) => {
   const base = mkdtempSync(join(tmpdir(), 'kc-checks-'));
@@ -166,7 +166,7 @@ test('a passing command prints none of its output, and --verbose prints all of i
   assert.match(verbose.output, row('lint', 'passed'));
 });
 
-test('a failing command prints the end of its output and names the log that holds all of it', (t) => {
+test('a failing command prints the start and the end of its output and names the log that holds all of it', (t) => {
   const noise =
     'for n in 1 2 3 4 5 6 7 8 9; do for m in 0 1 2 3 4 5 6 7 8 9; do echo "noise $n$m"; done; done';
   const { kc } = sampleRepo(t, { typecheck: `${noise}; echo type-error-here; exit 3` });
@@ -174,14 +174,47 @@ test('a failing command prints the end of its output and names the log that hold
   assert.equal(result.status, 1, result.output);
   assert.match(result.output, row('typecheck', 'failed'));
   assert.match(result.output, /^type-error-here$/m);
-  assert.match(result.output, /^\(11 earlier lines\)$/m);
-  assert.doesNotMatch(result.output, /^noise 20$/m);
-  assert.match(result.output, /^noise 21$/m);
+  assert.match(result.output, /^noise 10\n[\s\S]*^noise 29\n\(11 lines left out\)\nnoise 41$/m);
+  assert.doesNotMatch(result.output, /^noise 30$/m);
+  assert.doesNotMatch(result.output, /^noise 40$/m);
   const log = /^Full output: (.+)$/m.exec(result.output)?.[1] ?? '';
   assert.match(
     readFileSync(log, 'utf8'),
-    /^noise 10\n[\s\S]*^noise 20\n[\s\S]*^type-error-here\n$/m,
+    /^noise 10\n[\s\S]*^noise 30\n[\s\S]*^type-error-here\n$/m,
   );
+});
+
+test('a log larger than the limit is read at its start and its end', (t) => {
+  const folder = mkdtempSync(join(tmpdir(), 'kc-log-'));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  const log = join(folder, 'check.log');
+  writeFileSync(log, `first line\n${'m'.repeat(1000)}\nlast line\n`);
+  assert.deepEqual(readLog(log, 2000), {
+    text: `first line\n${'m'.repeat(1000)}\nlast line\n`,
+    leftOut: 0,
+  });
+  const cut = readLog(log, 40);
+  assert.equal(cut.leftOut, 982);
+  assert.equal(
+    cut.text,
+    `first line\n(982 bytes of the log left out)\n${'m'.repeat(19)}\nlast line\n`,
+  );
+});
+
+test('a failing command with a huge log still ends with its table, and a huge line is cut', (t) => {
+  const { root, kc } = sampleRepo(t, { typecheck: 'node big.mjs' });
+  // 34 MB in lines of 1000 characters, then one line of 200 000, then the cause.
+  writeFileSync(
+    join(root, 'big.mjs'),
+    "import { writeSync } from 'node:fs';\nconst block = ('x'.repeat(999) + '\\n').repeat(1000);\nfor (let n = 0; n < 34; n++) writeSync(1, block);\nwriteSync(1, 'y'.repeat(200_000) + '\\ncause-at-the-end\\n');\nprocess.exit(3);\n",
+  );
+  const result = kc('verify', '--only', 'typecheck');
+  assert.equal(result.status, 1, result.output.slice(-2000));
+  assert.ok(result.output.length < 100_000, `${result.output.length} characters were printed`);
+  assert.match(result.output, /^cause-at-the-end$/m);
+  assert.match(result.output, /^y{500} \(199500 more characters\)$/m);
+  assert.match(result.output, /^\d+ bytes in the middle of the log were not read\.$/m);
+  assert.match(result.output, row('typecheck', 'failed'));
 });
 
 test('a failing test is named with its error, and a passing one is not', (t) => {
@@ -231,6 +264,7 @@ test('a record reuses a full verify of the same commit and nothing less', (t) =>
   assert.equal(runs(), 1, reused.output);
   assert.match(reused.output, /Using the full verify of this commit from \d{4}-/);
   assert.match(reused.output, /^# Verification record: issue-12$/m);
+  assert.match(reused.output, /^- \*\*Checks run:\*\* \d{4}-\S+, by an earlier full /m);
   assert.match(reused.output, row('lint', 'passed'));
   assert.match(reused.output, row('mutants', 'failed'));
   assert.equal(reused.status, 1, 'a failed check still fails the record');
@@ -238,6 +272,7 @@ test('a record reuses a full verify of the same commit and nothing less', (t) =>
   const fresh = record('--fresh');
   assert.equal(runs(), 2, fresh.output);
   assert.doesNotMatch(fresh.output, /Using the full verify/);
+  assert.match(fresh.output, /^- \*\*Checks run:\*\* for this record$/m);
 
   kc('verify', '--fast');
   assert.equal(runs(), 3);
@@ -301,6 +336,37 @@ test('kc test runs the files it is given and prints the totals and what failed',
   const empty = kc('test', 'area/*.none.ts');
   assert.equal(empty.status, 1, empty.output);
   assert.match(empty.output, /no tests ran/);
+});
+
+test('kc test fails a test file that holds no tests', (t) => {
+  const { root, kc } = sampleRepo(t, {});
+  mkdirSync(join(root, 'area'));
+  writeFileSync(
+    join(root, 'area/good.test.ts'),
+    "import { test } from 'node:test';\ntest('works', () => {});\n",
+  );
+  // The test is never registered, as when its file imports `test` from the wrong place.
+  writeFileSync(join(root, 'area/none.test.ts'), 'export const test = () => {};\n');
+
+  const alone = kc('test', 'area/none.test.ts');
+  assert.equal(alone.status, 1, alone.output);
+  assert.match(alone.output, /^no tests in: area\/none\.test\.ts$/m);
+  assert.match(alone.output, /^failed: 1 tests, /m);
+  assert.doesNotMatch(alone.output, /^passed/m);
+
+  const folder = kc('test', 'area');
+  assert.equal(folder.status, 1, folder.output);
+  assert.match(folder.output, /^no tests in: area\/none\.test\.ts$/m);
+  assert.match(folder.output, /^failed: 2 tests, /m);
+
+  // Only the path of a test file is read as that file. A test with another name ran as a test.
+  writeFileSync(
+    join(root, 'named.test.ts'),
+    "import { test } from 'node:test';\ntest('good.test.ts', () => {});\ntest('area', () => {});\n",
+  );
+  const named = kc('test', 'named.test.ts');
+  assert.equal(named.status, 0, named.output);
+  assert.match(named.output, /^passed: 2 tests, /m);
 });
 
 test('kc test blocks the network as the unit suite does', (t) => {

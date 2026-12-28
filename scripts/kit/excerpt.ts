@@ -1,6 +1,6 @@
 /**
  * Issue #122. Picks the lines worth reading out of a command's output: the tests that failed, or
- * the end of the output when no test is named.
+ * the start and the end of the output when no test is named.
  *
  * Purity: pure. Reads: only its arguments.
  */
@@ -24,6 +24,14 @@ const PARENT = /^\s*failureType: 'subtestsFailed'$/;
 const FILE = /^\s*exitCode: /;
 
 const DETAIL_LINES = 30;
+
+/** One line can be a whole built file. A longer line is cut, and says by how much. */
+const LINE_CHARS = 500;
+
+const cut = (line: string) =>
+  line.length <= LINE_CHARS
+    ? line
+    : `${line.slice(0, LINE_CHARS)} (${line.length - LINE_CHARS} more characters)`;
 
 export interface ExcerptOptions {
   maxLines: number;
@@ -83,8 +91,10 @@ function tapFailures(lines: readonly string[]): Failure[] {
 }
 
 /**
- * At most `maxLines` lines and one note. Every failing test is named before any detail is cut, as
- * far as the lines allow.
+ * At most `maxLines` lines and one note, each line cut to a fixed length. Every failing test is
+ * named before any detail is cut, as far as the lines allow. Output that names no failing test
+ * keeps its first quarter as well as its end: a compiler prints the cause first, and a script's
+ * closing lines can be long.
  */
 export function failureExcerpt(output: string, options: ExcerptOptions): string {
   const lines = output.replace(ANSI, '').split(/\r?\n/);
@@ -103,13 +113,27 @@ export function failureExcerpt(output: string, options: ExcerptOptions): string 
       }
     });
     if (unnamed > 0) out.push(`(${unnamed} more failing tests)`);
-    return out.join('\n');
+    return out.map(cut).join('\n');
   }
   const kept = lines.filter((line) => !options.drop?.test(line));
   while (kept.length > 0 && kept[kept.length - 1]?.trim() === '') kept.pop();
-  const earlier = kept.length - options.maxLines;
-  if (earlier <= 0) return kept.join('\n');
-  return [`(${earlier} earlier lines)`, ...kept.slice(-options.maxLines)].join('\n');
+  const leftOut = kept.length - options.maxLines;
+  if (leftOut <= 0) return kept.map(cut).join('\n');
+  const start = Math.floor(options.maxLines / 4);
+  return [...kept.slice(0, start), `(${leftOut} lines left out)`, ...kept.slice(start + leftOut)]
+    .map(cut)
+    .join('\n');
+}
+
+/**
+ * The names of the tests that passed at the top level. Node reports a test file that registered
+ * no test as one passing test named after the file, so the caller looks for file paths in these.
+ */
+export function topLevelPasses(output: string): string[] {
+  return output.split(/\r?\n/).flatMap((line) => {
+    const name = /^ok \d+ - (.*)$/.exec(line)?.[1];
+    return name === undefined || / # (?:TODO|SKIP)\b/.test(name) ? [] : [name];
+  });
 }
 
 export interface TestSummary {

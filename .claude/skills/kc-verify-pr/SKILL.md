@@ -35,8 +35,9 @@ You verify only what another lane wrote. If any of the code is yours, stop and s
    scripts/kc record <task> --stdout --verifier <lane> --evidence <file> --findings <file>
    ```
 
-   It uses the run from step 3 and does not run the checks again. It runs them itself when the commit
-   or the tree has changed since, or with `--fresh`.
+   It uses the run from step 3 and does not run the checks again, and the record's "Checks run" line
+   gives the time of that run. It runs them itself when the commit or the tree has changed since, or
+   with `--fresh`.
 8. Post the record as a comment on the pull request. The author's lane adds it to its branch as
    `docs/verification/<task>.md`. Never push to another lane's branch, and never merge.
 

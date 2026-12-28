@@ -18,6 +18,8 @@ import {
   readdirSync,
   readFileSync,
   readlinkSync,
+  readSync,
+  statSync,
 } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { failureExcerpt } from './excerpt.ts';
@@ -57,6 +59,44 @@ export interface RunOptions {
 /** How much of a failed command's output is printed. The log file holds the rest. */
 const EXCERPT_LINES = 80;
 
+/**
+ * How much of a log is read to find what failed. A larger log may not fit in one string, and
+ * reading it would throw before the results are printed.
+ */
+const LOG_BYTES = 32 * 1024 * 1024;
+
+/**
+ * The text of a log. Of a log larger than `limit` bytes, the first quarter of the limit and the
+ * rest from the end, with a line between them that says how much is missing.
+ */
+export function readLog(path: string, limit = LOG_BYTES): { text: string; leftOut: number } {
+  const size = statSync(path).size;
+  if (size <= limit) return { text: readFileSync(path, 'utf8'), leftOut: 0 };
+  const start = Buffer.alloc(Math.floor(limit / 4));
+  const end = Buffer.alloc(limit - start.length);
+  const fd = openSync(path, 'r');
+  try {
+    const first = start.subarray(0, readSync(fd, start, 0, start.length, 0));
+    const last = end.subarray(0, readSync(fd, end, 0, end.length, size - end.length));
+    const leftOut = size - first.length - last.length;
+    return { text: `${first}\n(${leftOut} bytes of the log left out)\n${last}`, leftOut };
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** What to print about a failed command: the lines worth reading, and where the rest is. */
+function failureReport(log: string, drop: RegExp | undefined): string {
+  try {
+    const { text, leftOut } = readLog(log);
+    const excerpt = failureExcerpt(text, { maxLines: EXCERPT_LINES, drop });
+    const note = leftOut > 0 ? `${leftOut} bytes in the middle of the log were not read.\n` : '';
+    return `${excerpt}\n${note}Full output: ${log}\n`;
+  } catch (error) {
+    return `Could not read the output (${error instanceof Error ? error.message : error}).\nFull output: ${log}\n`;
+  }
+}
+
 /** A file and not a pipe: the output can be large, and a process left behind keeps a pipe open. */
 function openLog(log: string | undefined): number | undefined {
   if (log === undefined) return undefined;
@@ -70,7 +110,7 @@ function openLog(log: string | undefined): number | undefined {
 
 /**
  * Runs a command. With a log, nothing the command writes is printed unless it fails, and then only
- * the failing tests or the end of the output, less the lines `drop` matches.
+ * the failing tests, or the start and the end of the output less the lines `drop` matches.
  */
 export function runCommand(
   root: string,
@@ -90,10 +130,7 @@ export function runCommand(
     return { status: 'failed', command: shown, reason: `could not start: ${result.error.message}` };
   }
   if (result.status === 0) return { status: 'passed', command: shown, reason: 'exit code 0' };
-  if (fd !== undefined && log !== undefined) {
-    const excerpt = failureExcerpt(readFileSync(log, 'utf8'), { maxLines: EXCERPT_LINES, drop });
-    process.stderr.write(`${excerpt}\nFull output: ${log}\n`);
-  }
+  if (fd !== undefined && log !== undefined) process.stderr.write(failureReport(log, drop));
   return {
     status: 'failed',
     command: shown,

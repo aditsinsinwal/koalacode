@@ -37,8 +37,9 @@ cd <folder> && npm ci
 
 1. Write the failing test, then the code.
 2. `scripts/kc test <file or folder>` runs just those tests. It prints one line of totals and only
-   the tests that failed. `scripts/kc verify --only typecheck` and `--only lint` take seconds;
-   `npm run format` fixes formatting.
+   the tests that failed, and it fails a test file that holds no tests.
+   `scripts/kc verify --only typecheck` and `--only lint` take seconds; `npm run format` fixes
+   formatting.
 3. Commit as `KC-nnn: <summary>` or `Issue #N: <summary>`.
 4. `scripts/kc verify --fast` on the commit. It leaves out only `mutants`.
 5. If you added or touched a gate, `scripts/kc mutants --only <pattern>` runs the breaks for it.

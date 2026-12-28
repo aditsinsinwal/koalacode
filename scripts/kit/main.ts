@@ -7,8 +7,15 @@
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { BENCH_PENDING, CHECKS, type CheckResult, runChecks, runCommand } from './checks.ts';
-import { testSummary } from './excerpt.ts';
+import {
+  BENCH_PENDING,
+  CHECKS,
+  type CheckResult,
+  readLog,
+  runChecks,
+  runCommand,
+} from './checks.ts';
+import { testSummary, topLevelPasses } from './excerpt.ts';
 import { renderNext, TASK_ID } from './flow.ts';
 import { git } from './git.ts';
 import { mutants } from './mutants.ts';
@@ -206,6 +213,7 @@ function record(args: string[]): void {
     date: new Date().toISOString(),
     platform: `${process.platform} ${process.arch}, Node ${process.versions.node}`,
     verifier: values.verifier,
+    checksRunAt: reused ? (reused.at ?? 'at an unknown time') : undefined,
     results,
     evidence,
     findings,
@@ -257,15 +265,25 @@ function runTests(args: string[]): void {
   if (!folder) fail('could not find the git directory for the test log.');
   const log = join(folder, 'test.log');
   const result = runCommand(root as string, program as string, rest, log);
-  const summary = existsSync(log) ? testSummary(readFileSync(log, 'utf8')) : undefined;
+  const output = existsSync(log) ? readLog(log).text : '';
+  const summary = testSummary(output);
   const totals = summary
     ? `${summary.tests} tests, ${summary.pass} passed, ${summary.fail} failed, ${summary.skipped} skipped`
     : 'no test totals in the output';
   if (result.status === 'passed' && (summary?.tests ?? 0) === 0) {
     fail(`no tests ran: ${result.command}\nFull output: ${log}`);
   }
-  process.stdout.write(`${result.status}: ${totals} (${result.command})\n`);
-  if (result.status !== 'passed') process.exitCode = 1;
+  // Node counts a test file that registered no test as one passing test, named after the file.
+  // A test that passed under the path of a test file is read as that file.
+  const empty = topLevelPasses(output).filter(
+    (name) =>
+      /\.test\.ts$/.test(name) &&
+      statSync(join(root as string, name), { throwIfNoEntry: false })?.isFile(),
+  );
+  if (empty.length > 0) process.stdout.write(`no tests in: ${empty.join(', ')}\n`);
+  const status = empty.length > 0 ? 'failed' : result.status;
+  process.stdout.write(`${status}: ${totals} (${result.command})\n`);
+  if (status !== 'passed') process.exitCode = 1;
 }
 
 function next(): void {

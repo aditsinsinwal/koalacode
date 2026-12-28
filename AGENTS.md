@@ -38,7 +38,8 @@ These come from Anthropic's and OpenAI's terms and are not negotiable.
 ## Work rules (brief §14)
 
 - One task per pull request. Task ids are `KC-nnn`, branches are `<lane>/KC-nnn-short-name`, and
-  commit subjects are `KC-nnn: <summary>`.
+  commit subjects are `KC-nnn: <summary>`. Work that starts from a GitHub issue and has no `KC-nnn`
+  uses `issue-N`, `<lane>/issue-N-short-name` and `Issue #N: <summary>`.
 - Always open pull requests against `main`, as drafts. Never stack them.
 - Never push to `main` and never merge a pull request. Only the owner merges.
 - Update a branch that is already pushed by merging `origin/main` into it. Rebasing would need a
@@ -88,7 +89,8 @@ Every command an agent runs and every file it reads is paid for, by its own sess
 whoever verifies it. No gate is skipped to save: each one still runs, once, in the right place.
 
 - **Output.** `scripts/kc verify` and `scripts/kc test` print only what failed, and name a log that
-  holds the rest. Search that log. `--verbose` prints everything.
+  holds the rest. Search that log. `--verbose` prints everything. CI does not use `--verbose`: when
+  a check fails or is stopped at its time limit, the next step of the job prints its whole log.
 - **Who runs what.** The author runs `scripts/kc test <file>` while working and
   `scripts/kc verify --fast` before a push, plus `scripts/kc mutants --only <pattern>` when the
   change adds or touches a gate. CI runs every check on every push. The verifier runs the full
