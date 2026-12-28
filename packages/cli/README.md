@@ -116,12 +116,19 @@ not collide.
   is recorded on the task, and the task becomes yours and `in-progress`.
 - The worktree goes next to the repository as `<repository>-<task>`, or where `--worktree <path>`
   says. An existing branch is reused, and a branch that is already checked out is used where it is.
-  A folder that is in the way is never written into, and a worktree whose folder was deleted is
-  reported, with `git worktree prune` as the fix.
-- It takes the task before it claims, so of two starts at once only one goes on. When a later step
-  fails, it undoes only what this run made: the claim, the task change, and a new branch with
-  `git branch -d`. Whatever it cannot undo is named, with how to deal with it. When git fails after
-  making the worktree, as when a hook fails, the worktree, claim and task are kept and named.
+  A folder that is in the way is never written into, and a worktree whose folder was deleted, or
+  that lost its `.git`, is reported with `git worktree prune` as the fix, and
+  `git worktree unlock` first when it is locked.
+- It takes the task before it claims, comparing the assignee as it sets it, so of two starts at once
+  only one goes on, and a task handed to someone else since it was read is left alone.
+- When a step fails, it stops and undoes nothing, as someone else may have changed the task or used
+  the claim meanwhile. It says what it had done (the task, the claim, the worktree or branch), shows
+  what git printed as plain text, and gives two ways on: the same `koala task start` again, which
+  carries on, or the commands that give it back. When the room's answer was lost, it says the change
+  may have been made.
+
+`koala task give-back <task>` releases your claims for the task and, if the task is yours, makes it
+unassigned and open again. It leaves a task someone else has, and never touches git.
 
 `koala task finish`, run in the task's worktree, finds the task from the branch, or takes
 `koala task finish <task>`. You write the handoff: in `$VISUAL` or `$EDITOR` on a prepared draft
@@ -131,5 +138,5 @@ yourself unless `--to <member>` says otherwise, and `--client` picks claude-code
 the branch, the commit checked out and the worktree's folder name. Then it releases your claims for
 the task, including one handed over to you, and never another member's. `--release-only` releases them without a handoff.
 
-Neither command ever commits, pushes or merges. Both change what other members see, so an agent
+None of them ever commits, pushes or merges. They change what other members see, so an agent
 session is refused. Agents claim paths and post handoffs through their MCP tools instead.

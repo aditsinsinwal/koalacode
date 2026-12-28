@@ -4,16 +4,15 @@
  * Purity: I/O. Runs local git. No network.
  * Reads: the repository the folder belongs to, and nothing else.
  *
- * It creates a branch and a worktree, and never commits, pushes, merges, fetches or resets. The only
- * thing it deletes is a branch it made a moment before, when git then failed to make the worktree,
- * and only with `git branch -d`, which refuses a branch with commits HEAD does not have.
+ * It creates a branch and a worktree, and never commits, pushes, merges, fetches, resets or deletes.
  */
 import { basename, dirname, join, resolve } from 'node:path';
+import { cleanLine } from '@koalacode/core';
 import { findProgram, runProgram } from './config/tool.ts';
 
 export interface Git {
-  /** Runs git in `cwd`. `ok` is false when git fails or cannot be started. */
-  run: (args: readonly string[], cwd: string) => { ok: boolean; out: string };
+  /** Runs git in `cwd`. `ok` is false when git fails or cannot be started. `err` is its stderr. */
+  run: (args: readonly string[], cwd: string) => { ok: boolean; out: string; err: string };
 }
 
 export function findGit(env: NodeJS.ProcessEnv): Git | undefined {
@@ -22,7 +21,7 @@ export function findGit(env: NodeJS.ProcessEnv): Git | undefined {
   return {
     run: (args, cwd) => {
       const ran = runProgram(program, args, env, { cwd });
-      return { ok: ran.status === 0, out: ran.stdout.replace(/\n$/, '') };
+      return { ok: ran.status === 0, out: ran.stdout.replace(/\n$/, ''), err: ran.stderr };
     },
   };
 }
@@ -31,8 +30,10 @@ export interface Worktree {
   path: string;
   /** `null` when its HEAD is detached. */
   branch: string | null;
-  /** Git still lists it, but its folder is gone. */
+  /** Git still lists it, but its folder, or the folder's `.git`, is gone. Git does not say so for a locked one. */
   prunable: boolean;
+  /** Locked, so `git worktree prune` leaves it. */
+  locked: boolean;
 }
 
 /** Every worktree of the repository. The main one comes first, as git lists it. */
@@ -42,11 +43,12 @@ export function listWorktrees(git: Git, cwd: string): Worktree[] | undefined {
   const found: Worktree[] = [];
   for (const line of listed.out.split('\0')) {
     if (line.startsWith('worktree ')) {
-      found.push({ path: line.slice(9), branch: null, prunable: false });
+      found.push({ path: line.slice(9), branch: null, prunable: false, locked: false });
     }
     const last = found.at(-1);
     if (last && line.startsWith('branch refs/heads/')) last.branch = line.slice(18);
     if (last && (line === 'prunable' || line.startsWith('prunable '))) last.prunable = true;
+    if (last && (line === 'locked' || line.startsWith('locked '))) last.locked = true;
   }
   return found;
 }
@@ -67,12 +69,13 @@ export type Placement =
   | { kind: 'create'; path: string; newBranch: boolean }
   | { kind: 'elsewhere'; path: string }
   | { kind: 'taken'; path: string }
-  | { kind: 'missing'; path: string };
+  | { kind: 'missing'; path: string; locked: boolean };
 
 /**
  * Decides, without changing anything, where the task's branch is or will be checked out.
  * A branch already checked out is used where it is. A folder that exists is never written into.
  * A worktree git still lists after its folder was deleted is reported, never taken for one there.
+ * The folder is checked as well as git's `prunable`, which git leaves out for a locked worktree.
  */
 export function placeWorktree(
   git: Git,
@@ -84,10 +87,16 @@ export function placeWorktree(
   exists: (path: string) => boolean,
 ): Placement {
   const target = wanted === undefined ? fallback : resolve(cwd, wanted);
+  const gone = (tree: Worktree) => tree.prunable || !exists(tree.path);
+  const missing = (tree: Worktree) => ({
+    kind: 'missing' as const,
+    path: tree.path,
+    locked: tree.locked,
+  });
   const current = worktrees.find((tree) => tree.branch === branch);
-  if (current?.prunable) return { kind: 'missing', path: current.path };
-  const stale = worktrees.find((tree) => tree.prunable && resolve(tree.path) === target);
-  if (stale) return { kind: 'missing', path: stale.path };
+  if (current && gone(current)) return missing(current);
+  const stale = worktrees.find((tree) => gone(tree) && resolve(tree.path) === target);
+  if (stale) return missing(stale);
   if (current) {
     if (wanted === undefined || resolve(current.path) === target) {
       return { kind: 'reuse', path: current.path };
@@ -98,25 +107,31 @@ export function placeWorktree(
   return { kind: 'create', path: target, newBranch: !branchExists(git, cwd, branch) };
 }
 
-/** `git worktree add`. A new branch starts at the commit `cwd` has checked out. */
+/**
+ * `git worktree add`. A new branch starts at the commit `cwd` has checked out. On failure, `said` is
+ * what git wrote to stderr, made safe to show.
+ */
 export function addWorktree(
   git: Git,
   cwd: string,
   placement: Extract<Placement, { kind: 'create' }>,
   branch: string,
-): boolean {
+): { ok: true } | { ok: false; said: string } {
   const args = placement.newBranch
     ? ['worktree', 'add', '--quiet', '-b', branch, placement.path, 'HEAD']
     : ['worktree', 'add', '--quiet', placement.path, branch];
-  return git.run(args, cwd).ok;
+  const ran = git.run(args, cwd);
+  return ran.ok ? { ok: true } : { ok: false, said: safeOutput(ran.err) };
 }
 
+/** At most this many characters of git's output are shown. */
+const SHOWN = 400;
+
 /**
- * Deletes a branch `addWorktree` made before git failed. `-d` refuses one with commits HEAD
- * does not have, so a branch someone else made in the meantime keeps their work. False when it is left.
+ * Output of git, or of a hook git ran, as one line of plain text: escape sequences and control
+ * characters removed, lines joined, and cut to `SHOWN` characters.
  */
-export const removeBranch = (git: Git, cwd: string, branch: string) =>
-  git.run(['branch', '-d', branch], cwd).ok;
+export const safeOutput = (text: string): string => cleanLine(text, SHOWN);
 
 export interface Here {
   /** The top folder of the worktree `cwd` is in. */
