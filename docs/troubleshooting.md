@@ -274,10 +274,14 @@ Tell the room owner at once. The owner runs, in their own terminal:
 koala revoke <member>
 ```
 
-It cancels every token and unused invite link of that member, ends their sessions and frees their
-leases. Then it prints a new invite link for the same member, and says:
+It names the member and asks first. `--yes` answers the question, and is needed with `--json` or
+without a terminal. Then it cancels every token and unused invite link of that member, ends their
+sessions and frees their leases. It prints a new invite link for the same member, and says what was
+revoked:
 
-> {name}'s old token is revoked and no longer works, and so is any unused invite link for {name}.
+> {name}'s old token no longer works: {n tokens were} revoked, and so was any unused invite link for {name}.
+
+> {name} had no token to revoke, and any unused invite link for {name} no longer works.
 
 Send the link privately. The member runs `koala uninstall`, then `koala join '<new-invite-link>'`.
 Add `--network <https-url>` for a link that works on other computers, as with `koala init`. Each
@@ -288,21 +292,41 @@ cannot revoke their own token, because the command needs it to ask for the new l
 
 > You cannot revoke your own token with it.
 
-> Ask another owner to run `koala revoke` for you.
+> Ask another owner to run `koala revoke {name}` for you.
+
+> You are the only owner. On the server's computer, add another with `koala init --resume --members <new-name>:owner`, then ask them to run `koala revoke {name}` for you.
 
 > No member of the room is called {name} or has that id.
 
 > Check the name. `koala status` shows each active member’s name and id.
 
-**Cause:** the name or id matches no member, or the member was forgotten. **Fix:** use the exact
-name or id.
+**Cause:** the name or id matches no member, or the member was forgotten. A name must match
+exactly. **Fix:** use the exact name or id.
 
-> {name}'s old token is revoked and no longer works, but the new invite link could not be issued. {message}
+> More than one member is called {name}.
 
-> Check the server, then run `koala revoke {name}` again. It issues a new invite link, and {name} has nothing left to revoke.
+> Run `koala revoke` with the member id instead: {ids}.
 
-**Cause:** the revoke worked, but the room did not give a usable invite. The old token is cancelled
-either way. **Fix:** as the next step says. Running it again is safe.
+> The room sent a member name that koala cannot show safely. Nothing was changed.
+
+> Check that the server is a koalacode room server and is up to date.
+
+**Cause:** the server is faulty or not a koalacode server. **Fix:** as the next step says.
+
+> The room server did not answer, so koala cannot tell whether {name}'s tokens were revoked. {message}
+
+**Cause:** the connection failed or timed out during the revoke. The revoke may or may not have
+happened.
+
+> {revoked} The new invite link could not be issued. {message}
+
+> {revoked} The room server did not answer the request for a new invite link, so koala cannot tell whether one was issued. {message}
+
+**Cause:** the revoke worked, but the room gave no usable invite, or its answer was lost. The old
+token is cancelled either way. **Fix:** for all three, the next step names the command to run
+again, with the same `--network`. A rate-limited request first says how long to wait.
+
+> Check the server, then run `{command}`. It is safe to run again: it issues a new invite link, and revokes anything {name} still has.
 
 ## Typing a command
 

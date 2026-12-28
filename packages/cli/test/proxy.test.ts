@@ -150,7 +150,7 @@ test('koala revoke sends the owner token to the room, never to a proxy', async (
   stub.replies.set('GET /v1/members', { body: { items: [pat] } });
   const before = stub.seen.length;
   try {
-    const revoked = await koala(['revoke', 'pat', '--json'], fileBox);
+    const revoked = await koala(['revoke', 'pat', '--yes', '--json'], fileBox);
     assert.equal(revoked.exit, 0, revoked.stdout);
   } finally {
     stub.replies.delete('GET /v1/members');

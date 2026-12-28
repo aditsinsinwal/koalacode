@@ -62,17 +62,21 @@ folders stay.
 ## Revoking a member's token
 
 When a member's token is lost or exposed, an owner runs `koala revoke <member>` in their own
-terminal, with the member's name or id. It cancels every token and unused invite link of that
-member, then prints a new single-use invite link for the same member and says that the old token no
-longer works. The member runs `koala uninstall`, then `koala join` with the new link. `--network`
-works as it does for `koala init`.
+terminal, with the member's name or id. It names the member and asks first; `--yes` answers, and is
+required with `--json` or without a terminal. It cancels every token and unused invite link of that
+member, then prints a new single-use invite link for the same member and says what was revoked,
+from the room's `tokensRevoked`. The member runs `koala uninstall`, then `koala join` with the new
+link. `--network` works as it does for `koala init`.
 
 - Agent shells are refused, as for `koala init`. Only owners may revoke, and not their own token.
+  A sole owner first adds another with `koala init --resume --members <new-name>:owner`.
+- An id is matched first, then an exact name. Two members with the same name are refused: use the
+  id. A member name that is not a valid member name is never printed, and nothing changes.
 - With `--json`, the result is the same shape as `koala init`'s, plus `revoked`: the `memberId`,
-  `name` and `tokensRevoked`.
-- If the token was revoked but the new invite failed, the error says so, and its `params` include
-  `revoked: true` and the `memberId`. Running `koala revoke <member>` again is safe: it issues the
-  link.
+  `name` and `tokensRevoked` (`null` when the room did not give a count).
+- If the revoke answer is lost, the error says the outcome is unknown. If the invite fails after
+  the revoke, its `params` include `revoked: true` and the `memberId`. Either way `next` gives the
+  command to run again, with the same `--network`. Running it again is safe.
 
 ## Output
 
