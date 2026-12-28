@@ -106,6 +106,41 @@ test("a goal that someone else set stays, and so does a task that is only the me
   assert.deepEqual([goal, tasks], ['Second.', ['Theirs']]);
 });
 
+test("a decision that the member replaced doesn't count again", async (t) => {
+  const room = await newTeam(t);
+  const { ana, ben, owner } = room;
+  const decided = async (person: typeof ana, title: string, supersedes?: string) => {
+    const body = { title, text: title, ...(supersedes === undefined ? {} : { supersedes }) };
+    return (await did(room, person, 'POST /v1/decisions', { body })).id;
+  };
+  const old = await decided(ben, 'Use tabs');
+  const next = await decided(ana, WORD, old);
+  // Hers alone, so nothing of these has to stay.
+  await decided(ana, 'hers 2', await decided(ana, 'hers 1'));
+  const chain = await decided(ben, 'First');
+  const middle = await decided(ana, WORD, chain);
+  await decided(ben, 'Last', middle);
+
+  ok(await forget(room, ana.id));
+  const { items } = await did(room, owner, 'GET /v1/decisions');
+  assert.deepEqual(
+    items.map(({ id, title, supersedes }) => [title, supersedes, id === next || id === middle]),
+    [
+      ['Last', middle, false],
+      ['Deleted decision', chain, true],
+      ['First', null, false],
+      ['Deleted decision', old, true],
+      ['Use tabs', null, false],
+    ],
+  );
+  assert.equal(events(room).at(-1)?.kind, 'member.forgotten');
+  assert.deepEqual(events(room).at(-1)?.data, { memberId: ana.id, itemsDeleted: 4 });
+  const { text } = await did(room, owner, 'GET /v1/brief');
+  assert.match(text, /Deleted decision/);
+  assert.match(text, /Last/);
+  assert.doesNotMatch(text, /Use tabs|First|hers|wombat/);
+});
+
 test('a handoff that was accepted goes too', async (t) => {
   const room = await newTeam(t);
   const { id } = ok(await handOff(room, room.ana, room.ben));

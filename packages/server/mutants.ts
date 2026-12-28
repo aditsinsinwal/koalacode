@@ -1347,4 +1347,22 @@ export const serverMutants = [
     'Export claims that ran out as if they counted.',
     'http-export',
   ),
+  change(
+    'forget.replaced',
+    'forgetting deletes what the member wrote, and nothing else',
+    'store/memory',
+    'of replacing) {',
+    'of replacing.slice(0, 0)) {',
+    'Let a decision count again when the member who replaced it is forgotten.',
+    'http-forget',
+  ),
+  change(
+    'export.salt',
+    'the export is whole and holds no secret',
+    'routes/export',
+    'name: settings.roomName }',
+    "name: tx.key('member_salt') ?? settings.roomName }",
+    'Export the salt.',
+    'http-export',
+  ),
 ];

@@ -77,8 +77,8 @@ agent session. This guards against mistakes. It is not a security boundary.
 - Within `/v1` the contract only grows. We add endpoints, optional request fields, response fields,
   event kinds, error codes and enum values. We never remove, rename or change the meaning of one.
   Each addition raises the minor version.
-  One exception: since 1.5, `checkpointId` in a `retention.pruned` event can be `null`. No server before
-  1.5 ever sent that event.
+  Two exceptions: since 1.5, `checkpointId` in a `retention.pruned` event can be `null`, and since 1.6,
+  so can `checkpointPublicKey` in an export. No server before those versions ever sent either.
 - **Clients must accept what they don't know.** Ignore unknown response fields and event kinds.
   Treat a denial with an unknown code as a denial, and show its `message` and `next`.
 - **Treat an enum value you don't know as unknown.** Show the server's `message` and `next` instead of
@@ -1627,10 +1627,11 @@ Response:
 Does everything `revoke` does, deletes what the member wrote, and replaces their name with
 `forgotten-` and a number. That covers their decisions, the tasks they made, the handoffs and nudges
 they sent, and the current goal if they set it. What others wrote stays, also when it was for them.
-Events stay, because they hold no text. The last owner can't be forgotten: `invalidInput`,
+If they replaced someone else's decision, theirs stays without its text, so that the old one doesn't
+count again. Events stay, because they hold no text. The last owner can't be forgotten: `invalidInput`,
 `last-owner`. A member who is forgotten already is `notFound`.
 
-Errors: `notFound`.
+Errors: `notFound`, `invalidInput`.
 
 Request:
 

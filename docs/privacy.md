@@ -147,8 +147,11 @@ tasks they made, the handoffs and nudges they sent, and the current goal if they
 their access and replaces their name with one such as `forgotten-1`.
 
 - **What stays:** what others wrote, also to them or about them, and changes they made to someone
-  else's task. Events, claims and approvals stay for as long as events are kept, with the member's
+  else's task. If they replaced someone else's decision, a note without their text stays in its
+  place. Events, claims and approvals stay for as long as events are kept, with the member's
   id, file paths and times.
+- **If another program is reading the room's file at that moment**, the text can stay in the file
+  beside it until the next daily deletion.
 - **Copies stay too:** backups, exports, and what other members' agents have read already.
 - **Test:** `packages/server/test/http-forget.test.ts`
 

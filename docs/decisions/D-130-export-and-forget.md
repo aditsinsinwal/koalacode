@@ -11,7 +11,8 @@ what happens to the rest that names them, and what the export says in a room wit
 
 1. **What a member wrote is every item made on their behalf**, by them or by their agent: decisions, tasks, handoffs, nudges and the current goal.
    Done, accepted and read ones go too. Whoever a task is assigned to, or a handoff is for, makes no difference.
-2. **What others wrote stays**, also when it is for the member. It is not theirs to take away.
+2. **What others wrote stays**, also when it is for the member. It is not theirs to take away. If the member replaced someone else's decision,
+   theirs keeps its id, time and `supersedes`, and says only that it was deleted. Without it, the old decision would count again in every brief.
 3. **The member's row stays, with the state `forgotten`.** The log and items of others name the id. The name becomes `forgotten-` and the lowest free
    number. The role, caps and time of joining stay, as the contract's example shows. The old name is free again.
 4. **It does all that a revoke does first, with the same events**, `member.revoked` included. So a reader of the log who
@@ -36,6 +37,8 @@ what happens to the rest that names them, and what the export says in a room wit
 
 ## Considered
 
+- Deleting the replaced decision too: someone else wrote it.
+- Letting it count again: agents would follow what the team has given up.
 - Deleting the member's row: the log would name an id that nobody knows, and the database refuses it.
 - Taking the member's name out of texts by others: the server would change what people wrote, and miss other spellings.
 - Making the key for the first export: a request that only reads would write.

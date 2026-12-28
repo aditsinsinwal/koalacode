@@ -122,9 +122,22 @@ test('approvals and claims that ran out are not shown as if they still counted',
 test('it holds no token, invite, hash of one, salt or private key', async (t) => {
   const room = await newTeam(t);
   await invite(room, room.kim.id);
+  // The first session makes the salt.
+  const body = {
+    sessionId: 's_new',
+    client: 'codex',
+    model: 'unknown',
+    worktree: null,
+    branch: null,
+  };
+  await did(room, room.ana, 'POST /v1/sessions', { body: body as never });
   keep(room.store(), { events: days(7), content: FOREVER });
   moveTo(room, 8 * DAY);
   pruneAll(room.store());
+  assert.notEqual(
+    room.store().read((tx) => tx.key('member_salt')),
+    null,
+  );
   const text = JSON.stringify(await did(room, room.owner, 'GET /v1/export'));
   const secrets = [
     'select hash as value from tokens',
