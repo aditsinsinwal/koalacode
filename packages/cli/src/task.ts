@@ -28,7 +28,15 @@ import {
 import type { Command, Context, Outcome } from './cli.ts';
 import { type Client, type ClientResult, createClient } from './client/index.ts';
 import { type Connection, loadConnection } from './config/index.ts';
-import { type CliError, EXIT, localError, printable, roomError, usageError } from './errors.ts';
+import {
+  type CliError,
+  EXIT,
+  localError,
+  printable,
+  printableText,
+  roomError,
+  usageError,
+} from './errors.ts';
 import {
   addWorktree,
   branchExists,
@@ -405,7 +413,7 @@ async function start(context: Context, taskId: string): Promise<Outcome> {
     lease,
   };
   const text = [
-    `Started task ${printable(task.id)}: ${printable(task.title)}`,
+    `Started task ${printable(task.id)}: ${printableText(task.title)}`,
     `Branch: ${printable(branch)}${value.branchCreated ? ' (new)' : ''}`,
     `Worktree: ${printable(placement.path)}${created ? ' (new)' : ' (already there)'}`,
     `Claimed: ${globs.map(printable).join(', ')} until ${printable(lease.expiresAt)}${
@@ -807,7 +815,7 @@ async function writeParts(
   const editor = env['VISUAL'] || env['EDITOR'];
   if (!complete(given) && prompt.interactive && editor) {
     const header = [
-      `Handoff for task ${printable(task.id)}: ${printable(task.title)}`,
+      `Handoff for task ${printable(task.id)}: ${printableText(task.title)}`,
       `To: ${to}`,
       `Branch: ${printable(here.branch ?? '(none)')}  Commit: ${here.commit ?? '(none)'}  Worktree: ${printable(basename(here.top))}`,
       `Claims released after: ${
@@ -818,7 +826,7 @@ async function writeParts(
       }`,
       `Files with changes that are not committed: ${here.uncommitted}. koala does not commit them.`,
       ...(here.commits.length > 0
-        ? ['Commits on this branch:', ...here.commits.map((line) => `  ${printable(line)}`)]
+        ? ['Commits on this branch:', ...here.commits.map((line) => `  ${printableText(line)}`)]
         : []),
     ];
     const fresh = draftText(header, given);

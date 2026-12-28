@@ -10,6 +10,7 @@
 import { readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import { dashboardCommand } from './dashboard.ts';
+import { decideCommands } from './decide.ts';
 import { doctorCommand } from './doctor.ts';
 import {
   type CliError,
@@ -62,6 +63,11 @@ export interface Context {
   lists?: Record<string, string[]>;
   args: string[];
   prompt: Prompt;
+  /**
+   * The terminal, `--json` or not, or `null` when there is none. Only `koala approve` and
+   * `koala deny` use it: they ask a person even for `--json`, with the question on stderr.
+   */
+  terminal?: Ask | null;
   /** Set for commands that talk to the room. */
   session: Session | null;
   /** The terminal's width, when the output reaches one. */
@@ -191,6 +197,7 @@ export const COMMANDS: readonly Command[] = [
   dashboardCommand,
   settingsCommand,
   ...everydayCommands,
+  ...decideCommands,
   ...memoryCommands,
   ...transferCommands,
   taskCommand,
@@ -270,6 +277,7 @@ async function dispatch(argv: string[], io: Io, commands: Command[]): Promise<Ou
     args,
     session,
     prompt: createPrompt(given, given['json'] ? null : io.ask),
+    terminal: io.ask,
     columns: io.columns,
     stdout: (text) => io.stdout(redact(text)),
     stderr: (text) => io.stderr(redact(text)),

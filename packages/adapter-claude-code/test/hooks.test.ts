@@ -595,13 +595,33 @@ test('callHash covers the folder a command runs in, from the repository root', a
   mkdirSync(join(clone, '.git'), { recursive: true });
   mkdirSync(join(clone, 'src'));
   writeFileSync(join(clone, '.git', 'HEAD'), 'ref: refs/heads/main\n');
-  const tool_input = { command: 'rm -r *' };
+  const tool_input = { command: 'npm test' };
   for (const cwd of [s.repo, join(s.repo, 'src'), join(clone, 'src')]) {
     await s.run('PreToolUse/bash', { cwd, tool_input });
   }
   const [root, src, elsewhere] = s.bodies('POST /v1/decide').map((body) => body.callHash);
   assert.notEqual(root, src);
   assert.equal(src, elsewhere, 'where the clone is on disk makes no difference');
+});
+
+test('callHash of a destructive command covers the worktree it runs in', async (t) => {
+  const s = await setup(t);
+  // Another worktree of the same repository: the same folders, other work in them.
+  const other = join(s.base, 'other-worktree');
+  mkdirSync(join(other, 'src'), { recursive: true });
+  writeFileSync(join(other, '.git'), `gitdir: ${join(s.repo, '.git')}\n`);
+  const tool_input = { command: 'rm -r *' };
+  for (const cwd of [join(s.repo, 'src'), join(s.repo, 'src'), join(other, 'src')]) {
+    await s.run('PreToolUse/bash', { cwd, tool_input });
+  }
+  const bodies = s.bodies('POST /v1/decide');
+  assert.deepEqual(
+    bodies.map((body) => body.destructive),
+    ['recursive-delete', 'recursive-delete', 'recursive-delete'],
+  );
+  const [here, again, there] = bodies.map((body) => body.callHash);
+  assert.equal(here, again);
+  assert.notEqual(here, there, 'an approval in one worktree does not fit another');
 });
 
 test('room text in a denial is cleaned and marked as information from members', async (t) => {

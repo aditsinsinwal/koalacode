@@ -188,8 +188,10 @@ The [hooks][H] and [environment variables][E] pages document no variable that gi
 command or an MCP server the Codex session id (**Unknown**). `env` and `env_vars` in MCP config
 only set or forward values that already exist. [MCP][M] So an agent-run `koala` command that would
 talk to the room as an agent **must refuse**, and the agent uses the MCP tools instead. The adapter's
-PreToolUse denies shell commands that run `koala` and names the MCP tool to use. Matching command
-text is a guardrail that an alias or script can get around.
+PreToolUse denies shell commands that run `koala` and names the MCP tool to use. A people-only
+command such as `koala approve` is denied first, as in Claude Code, with a sentence saying a person
+must run it in their own terminal, also behind `env`, `timeout`, `sh -c` and other wrappers
+(issue #131). Matching command text is a guardrail that an alias or script can get around.
 
 Unverified lead from source code, not from documentation:
 [`exec_env.rs` at `rust-v0.180.0`](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/core/src/exec_env.rs)

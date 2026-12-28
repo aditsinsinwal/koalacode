@@ -14,7 +14,7 @@ import { startStub } from './stub-server.ts';
 const MAIN = fileURLToPath(new URL('../src/main.ts', import.meta.url));
 
 test('people decide requests, inspect status and release claims', async (t) => {
-  const { call, fail, execute, secondClient, env } = await room(t);
+  const { call, fail, execute, atTerminal, secondClient, env } = await room(t);
   for (const name of ['approve', 'deny']) {
     const lease = await call<{ id: string; state: string }>('claim', `src/${name}/**`);
     assert.equal(lease.state, 'pending');
@@ -32,7 +32,10 @@ test('people decide requests, inspect status and release claims', async (t) => {
       assert.deepEqual(refusal['params'], { reason: 'person-only' });
       delete env[key];
     }
-    assert.equal((await call(name, id))['state'], name === 'approve' ? 'approved' : 'denied');
+    const decided = await atTerminal('y', name, id, '--json');
+    assert.equal(decided.exit, 0, decided.stderr);
+    const state = JSON.parse(decided.stdout)['state'];
+    assert.equal(state, name === 'approve' ? 'approved' : 'denied');
     await call('release', lease.id);
     assert.deepEqual((await call('status'))['leases'], []);
   }
@@ -158,6 +161,42 @@ test('room labels and values reach the terminal without control characters', asy
   for (const character of ['\u001b', '\u0007', '\u009b', '\u202e']) {
     assert.ok(!stdout.includes(character), JSON.stringify(stdout));
   }
+});
+
+test('notes keep their emoji, and names to claim or approve show every hidden character', async (t) => {
+  const box = sandbox();
+  t.after(box.remove);
+  const stub = await startStub();
+  t.after(stub.close);
+  const connection = {
+    serverUrl: stub.url,
+    token: TOKEN,
+    room: { id: 'r', name: 'Room' },
+    member: { id: 'm', name: 'Sam' },
+    expiresAt: null,
+  };
+  assert.ok(saveConnection(box.repo, connection, { platform: process.platform, env: box.env }).ok);
+  const emoji = '\u2764\ufe0f \u{1f469}\u200d\u{1f4bb}';
+  stub.replies.set('GET /v1/status', {
+    body: {
+      text: `${emoji} \u202eevil\u0007`,
+      leases: [{ globs: [`src/${emoji}.ts`], holderName: 'sa\u200dm' }],
+    },
+  });
+  let stdout = '';
+  const exit = await run(['status'], {
+    cwd: box.repo,
+    env: box.env,
+    ask: null,
+    stdout: (line) => {
+      stdout += line;
+    },
+    stderr: () => {},
+  });
+  assert.equal(exit, 0, stdout);
+  assert.ok(stdout.includes(`text: ${emoji} \\u{202e}evil\\u{7}`), stdout);
+  assert.ok(stdout.includes('src/\u2764\\u{fe0f} \u{1f469}\\u{200d}\u{1f4bb}.ts'), stdout);
+  assert.ok(stdout.includes('sa\\u{200d}m'), stdout);
 });
 
 test('the executable passes on the width of the terminal its output reaches', async (t) => {

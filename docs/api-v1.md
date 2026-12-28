@@ -1,6 +1,6 @@
 # Server API v1
 
-Contract version: **1.7**. The exact shapes are the types in `packages/core/src/api.ts`. This page
+Contract version: **1.8**. The exact shapes are the types in `packages/core/src/api.ts`. This page
 explains how they behave. A test keeps the examples here equal to the type-checked ones.
 
 All example data is made up.
@@ -1511,6 +1511,10 @@ Response:
 
 Adds a member and returns a single-use invite that lasts 72 hours.
 
+When the policy asks you for an approval of a role change, you can't add an owner or operator directly:
+`approvalRequired`. Nobody can approve a role for someone who isn't in the room yet. Add them with another role, then
+ask for an approval and change it with `PATCH /v1/members/{id}`.
+
 Request:
 
 ```json
@@ -1605,7 +1609,8 @@ Response:
 
 **Who:** owner; people only.
 
-Cancels all of a member's tokens and unused invites, ends their sessions, and frees their leases.
+Cancels all of a member's tokens and unused invites, ends their sessions, and frees their leases. Approvals
+they gave that nobody has used yet become `expired`.
 
 Errors: `notFound`.
 
