@@ -1,52 +1,47 @@
 /**
- * KC-112. POST /v1/decide: checks one tool call with core's rules, and records the answer.
+ * KC-112. KC-127. POST /v1/decide: asks core about one tool call, and writes what it says (D-120).
  *
  * Reads and writes: the store, through the transaction it is given.
  */
 import {
-  type Approval,
-  checkApproval,
-  checkCap,
-  checkToolAction,
-  checkWrite,
+  type DecideRequest,
+  decideCall,
   type Failure,
-  type Id,
-  type Lease,
+  type LeaseTable,
   type ResponseOf,
-  type Result,
 } from '@koalacode/core';
 
 import { record } from '../record.ts';
 import { errorBody } from '../refusal.ts';
-import { approvalsFor, claimantOf, guardsOf, settingsOf, useApproval } from '../rules.ts';
+import { claimantOf, settingsOf, useApproval } from '../rules.ts';
 import type { ReadTx, WriteTx } from '../store/store.ts';
 import type { Call } from './route.ts';
 
-type DecideCall = Call<'POST /v1/decide'>;
 type Answer = ResponseOf<'POST /v1/decide'>;
-
-/** What an allowed call relies on. */
-interface Grounds {
-  leases: Pick<Lease, 'id' | 'expiresAt'>[];
-  approvalId: Id | null;
-  /** The approvals that this call is the first to use. */
-  toUse: Approval[];
-}
 
 export const deny = (failure: Failure): Answer => ({
   decision: 'deny',
   error: errorBody(failure),
 });
 
-export function decide(call: DecideCall, tx: WriteTx): Answer {
-  const { callId, callHash, toolName, action, paths, outsideRepo, destructive } = call.body;
-  const judged = judge(call, tx);
-  const { leases, approvalId, toUse }: Grounds = judged.ok
-    ? judged.value
-    : { leases: [], approvalId: null, toUse: [] };
-  for (const approval of toUse) {
-    useApproval(tx, call, approval, callId, callHash);
-  }
+export function decide(call: Call<'POST /v1/decide'>, tx: WriteTx): Answer {
+  const { actor, body, member } = call;
+  const { callId, callHash, toolName, action, paths, outsideRepo, destructive } = body;
+  const counting = { memberId: member.id, callId, callHash };
+  const { answer, approvalsToUse, counts } = decideCall({
+    call: body,
+    member,
+    claimant: claimantOf(tx, actor),
+    settings: settingsOf(tx),
+    leaseTable: leaseTableFor(tx, action),
+    approvals: tx.approvals(),
+    usage: { used: tx.callsToday(member.id), counted: tx.isCounted(counting) },
+    now: tx.now,
+  });
+
+  if (counts) tx.countCall(counting);
+  for (const approval of approvalsToUse) useApproval(tx, call, approval, callId, callHash);
+  const { leases, approvalId } = answer.ok ? answer.value : { leases: [], approvalId: null };
   record(tx, call, 'tool.decided', {
     callId,
     callHash,
@@ -55,62 +50,16 @@ export function decide(call: DecideCall, tx: WriteTx): Answer {
     paths,
     outsideRepo,
     destructive,
-    decision: judged.ok ? 'allow' : 'deny',
-    code: judged.ok ? null : judged.code,
+    decision: answer.ok ? 'allow' : 'deny',
+    code: answer.ok ? null : answer.code,
     leaseIds: leases.map(({ id }) => id),
     approvalId,
   });
-  return judged.ok ? { decision: 'allow', leases, approvalId } : deny(judged);
+  return answer.ok ? { decision: 'allow', leases, approvalId } : deny(answer);
 }
 
-/** The checks in the order of the contract. The first that fails is the answer. */
-function judge(call: DecideCall, tx: WriteTx): Result<Grounds> {
-  const { actor, body, member } = call;
-  const role = checkToolAction(member.role, body.action);
-  const cap = countOnce(call, tx, role.ok);
-  if (!role.ok) return role;
-  if (!cap.ok) return cap;
-
-  const leases =
-    body.action === 'write'
-      ? checkWrite(tx.leaseTable(), claimantOf(tx, actor), body.paths ?? [], body.leases)
-      : { ok: true as const, value: [] };
-  if (!leases.ok) return leases;
-
-  const approvals = checkApprovals(call, tx);
-  if (!approvals.ok) return approvals;
-  return { ok: true, value: { leases: leases.value, ...approvals.value } };
-}
-
-/** Counts a new call, unless only the cap refuses it. One refused for its role counts too (D-108). */
-function countOnce({ body, member }: DecideCall, tx: WriteTx, roleAllows: boolean) {
-  const counting = { memberId: member.id, callId: body.callId, callHash: body.callHash };
-  const counted = tx.isCounted(counting);
-  const used = tx.callsToday(member.id);
-  const cap = checkCap(member.caps, 'toolCallsPerDay', { used, counted }, tx.now);
-  if (!counted && (cap.ok || !roleAllows)) tx.countCall(counting);
-  return cap;
-}
-
-/** One approval for the protected paths, and one for what is destructive. */
-function checkApprovals(
-  { actor, body, member }: DecideCall,
-  tx: ReadTx,
-): Result<Omit<Grounds, 'leases'>> {
-  const { approvalPolicy, protectedPaths } = settingsOf(tx);
-  const grounds: Omit<Grounds, 'leases'> = { approvalId: null, toUse: [] };
-  const guards = guardsOf(body, protectedPaths);
-  if (guards.length === 0) return { ok: true, value: grounds };
-  const records = approvalsFor(tx, body.callHash);
-  const requester = { person: actor.onBehalfOf, role: member.role };
-  for (const { action } of guards) {
-    const checked = checkApproval(approvalPolicy, action, requester, records, tx.now);
-    if (!checked.ok) return checked;
-    const { approvalId, firstUse } = checked.value;
-    const found = records.find(({ approval }) => approval.id === approvalId);
-    if (firstUse && found !== undefined) grounds.toUse.push(found.approval);
-    // The destructive one comes last, and is the one that the answer names (D-106).
-    grounds.approvalId = approvalId ?? grounds.approvalId;
-  }
-  return { ok: true, value: grounds };
-}
+/** Only a write needs the leases, so they are not read for another call. */
+const leaseTableFor = (tx: ReadTx, action: DecideRequest['action']): LeaseTable =>
+  action === 'write'
+    ? tx.leaseTable()
+    : { leases: [], lastFence: 0, names: new Map(), now: tx.now };

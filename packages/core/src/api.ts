@@ -69,10 +69,10 @@ export const LIMITS = {
   pathParts: 64,
   paths: 200,
   leaseGlobs: 50,
-  /** All globs of one claim together (D-113). */
-  claimGlobs: 4_096,
-  /** All globs of the leases a member holds (D-113). */
-  memberGlobs: 16_384,
+  /** All globs of one claim together (D-120). */
+  claimGlobs: 2_048,
+  /** All globs of the leases a member holds (D-120). */
+  memberGlobs: 8_192,
   eventsPerBatch: 100,
   pageSize: 100,
   leaseMinutes: { default: 60, max: 480 },

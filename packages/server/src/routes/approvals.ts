@@ -1,5 +1,5 @@
 /**
- * KC-113. Approvals: reading them, asking for one, and deciding (D-106, D-113).
+ * KC-113. KC-127. Approvals: reading them, asking for one, and deciding (D-106, D-113).
  *
  * Reads and writes: the store, through the transaction it is given.
  */
@@ -10,7 +10,7 @@ import * as core from '@koalacode/core';
 import { newId } from '../access.ts';
 import { record } from '../record.ts';
 import { need, refuseItem } from '../refusal.ts';
-import { approvalsFor, currentApprovals, guardsOf, pageOf, settingsOf } from '../rules.ts';
+import { currentApprovals, pageOf, settingsOf } from '../rules.ts';
 import type { ReadTx, WriteTx } from '../store/store.ts';
 import type { Call } from './route.ts';
 
@@ -72,10 +72,12 @@ function wanted(
   const { callHash } = decided;
   const { approvalPolicy, protectedPaths } = settingsOf(tx);
   const requester = { person: actor.onBehalfOf, role: member.role };
-  const records = approvalsFor(tx, callHash);
-  const lacking = guardsOf(decided, protectedPaths).find(
-    ({ action }) => !core.checkApproval(approvalPolicy, action, requester, records, tx.now).ok,
-  );
+  const records = core.approvalsFor(tx.approvals(), callHash);
+  const lacking = core
+    .guardsOf(decided, protectedPaths)
+    .find(
+      ({ action }) => !core.checkApproval(approvalPolicy, action, requester, records, tx.now).ok,
+    );
   return lacking === undefined ? refuseItem() : { subject: lacking.subject, callHash };
 }
 
