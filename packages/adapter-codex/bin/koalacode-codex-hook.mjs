@@ -20,7 +20,7 @@ const __kc_m0 = (() => {
  */
 
 /** `major.minor`. Adding to the contract raises the minor. The major is the `/v1` in every path. */
-const API_VERSION = '1.2';
+const API_VERSION = '1.4';
 
 /** Request headers, besides `Authorization` and `Content-Type`. */
 const HEADERS = {
@@ -87,6 +87,7 @@ const LIMITS = {
 
 
 
+
 /** One client event. Its attribution is its own, because an offline batch can span prompts. */
 
 
@@ -117,6 +118,7 @@ const OWNER = ['owner']         ;
 
 const open               = { roles: null, agents: false };
 const everyone               = { roles: EVERYONE, agents: true };
+const people               = { roles: EVERYONE, agents: false };
 const editors               = { roles: EDITORS, agents: true };
 const owner               = { roles: OWNER, agents: false };
 
@@ -125,6 +127,7 @@ const ENDPOINTS                                           = {
   'GET /v1/health': open,
   'POST /v1/room': open,
   'POST /v1/join': open,
+  'POST /v1/dashboard/links': people,
   'GET /v1/status': everyone,
   'POST /v1/sessions': everyone,
   'POST /v1/sessions/{id}/subagents': everyone,
@@ -1689,7 +1692,7 @@ return {
 // packages/core/src/policy.ts
 const __kc_m13 = (() => {
 /**
- * KC-105. The approval policy: what needs an approval, which one counts, and who may decide it.
+ * KC-105. KC-130. The approval policy: what needs an approval, which one counts, and who may decide it.
  *
  * Purity: pure.
  * Reads: only its arguments. The caller passes the time as `now`.
@@ -1873,12 +1876,7 @@ function checkDecider(
   }
 
   if (approval.onBehalfOf === principal) {
-    const active = members.filter(({ state }) => state === 'active');
-    const alone = active.length === 1 && `human:${active[0]?.id}` === principal;
-    if (!alone || role === 'viewer') {
-      return { ok: false, code: 'roleDenied', params: { reason: 'own-request' } };
-    }
-    return { ok: true, value: { soleHumanSelfApproval: decision === 'approved' } };
+    return checkOwnRequest(decider, decision, members);
   }
 
   // A viewer never decides, even if the policy lists them.
@@ -1888,6 +1886,36 @@ function checkDecider(
     return { ok: false, code: 'roleDenied', params: { reason: 'role', role, needs } };
   }
   return { ok: true, value: { soleHumanSelfApproval: false } };
+}
+
+/** Nobody decides their own request, unless they are the only active member. */
+function checkOwnRequest(
+  { principal, role }                                      ,
+  decision                       ,
+  members                                         ,
+)                                                                    {
+  const active = members.filter(({ state }) => state === 'active');
+  const alone = active.length === 1 && `human:${active[0]?.id}` === principal;
+  if (!alone || role === 'viewer') {
+    return { ok: false, code: 'roleDenied', params: { reason: 'own-request' } };
+  }
+  return { ok: true, value: { soleHumanSelfApproval: decision === 'approved' } };
+}
+
+/**
+ * The approvals in a member's status that they may decide themselves. The others are their own requests:
+ * a status has only those and what the policy lets the member decide.
+ */
+function decidableIn({
+  me,
+  members,
+  approvals,
+}                                                      )             {
+  const decider = { principal: `human:${me.id}`, role: me.role }         ;
+  // A status names only the active members.
+  const active = members.map(({ id }) => ({ id, state: 'active'          }));
+  const mayDecideOwn = checkOwnRequest(decider, 'approved', active).ok;
+  return approvals.filter(({ onBehalfOf }) => onBehalfOf !== decider.principal || mayDecideOwn);
 }
 
 /** Copies, marked `expired`, of the approvals that have run out. The others are left out. */
@@ -1906,6 +1934,7 @@ return {
   checkApproval,
   requestApproval,
   checkDecider,
+  decidableIn,
   expireApprovals,
 };
 })();
@@ -2140,6 +2169,7 @@ const MORE_TOKENS = [
   SENDGRID,
   'inv_[\\w-]{32,}',
   'setup_[\\w-]{32,}',
+  'dash_[\\w-]{32,}',
 ];
 /** Also right after the `n` of an escaped line break. The older kinds run twice, before and after the names. */
 const LATER_TOKEN = new RegExp(
@@ -2653,7 +2683,11 @@ function isCount(value         )                  {
   return Number.isSafeInteger(value) && Number(value) >= 0;
 }
 
-const CLIENT_NAMES                              = { 'claude-code': 'Claude Code', codex: 'Codex' };
+/** What people call each agent. */
+const CLIENT_NAMES                              = {
+  'claude-code': 'Claude Code',
+  codex: 'Codex',
+};
 
 const DOCTOR = 'Run `koala doctor` to find the problem.';
 const COMPARE = 'Run `koala doctor` to compare versions.';
@@ -3006,6 +3040,7 @@ function describeFailure(failure         , options                 = {})        
   }
 }
 return {
+  CLIENT_NAMES,
   describeFailure,
 };
 })();
@@ -4160,6 +4195,7 @@ const REQUESTS
   'GET /v1/health': null,
   'POST /v1/room': object({ setupCode: code, ownerName: memberName, settings: object(SETTINGS) }),
   'POST /v1/join': object({ inviteCode: code }),
+  'POST /v1/dashboard/links': nothing,
   'GET /v1/status': null,
 
   'POST /v1/sessions': object                                ({
@@ -4341,7 +4377,11 @@ const page = {
 /** The parameters of every endpoint that takes any. */
 const QUERIES
   = {
-  'GET /v1/events': { after: param(id), limit: page.limit },
+  'GET /v1/events': {
+    after: param(id),
+    limit: page.limit,
+    order: param(oneOf('oldest', 'newest')),
+  },
   'GET /v1/approvals': {
     ...page,
     state: param(oneOf(...APPROVAL_STATES)),
@@ -4650,10 +4690,12 @@ return {
   LEASE_STATES: __kc_m19.LEASE_STATES,
   TASK_STATES: __kc_m20.TASK_STATES,
   HANDOFF_STATES: __kc_m20.HANDOFF_STATES,
+  CLIENT_NAMES: __kc_m21.CLIENT_NAMES,
   describeFailure: __kc_m21.describeFailure,
   checkApproval: __kc_m13.checkApproval,
   requestApproval: __kc_m13.requestApproval,
   checkDecider: __kc_m13.checkDecider,
+  decidableIn: __kc_m13.decidableIn,
   expireApprovals: __kc_m13.expireApprovals,
   AGENT_CLIENTS: __kc_m3.AGENT_CLIENTS,
   EVENT_CLIENTS: __kc_m3.EVENT_CLIENTS,
