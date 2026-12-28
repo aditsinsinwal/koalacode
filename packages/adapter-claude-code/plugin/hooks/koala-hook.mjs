@@ -6099,6 +6099,73 @@ function destructiveIn(command        , powershell         )                    
   return SEVERITY.find((operation) => found.has(operation)) ?? null;
 }
 
+/**
+ * Issue #131. The `koala` commands the CLI marks `peopleOnly`. An agent never runs them, so a
+ * person decides as themselves. A test in this package checks the list against the CLI.
+ */
+const PEOPLE_ONLY                    = [
+  'approve',
+  'dashboard',
+  'deny',
+  'init',
+  'join',
+  'revoke',
+  'settings',
+  'task',
+  'uninstall',
+  'watch',
+];
+
+/** The `koala` executable, its Windows forms, or the CLI's own entry file. */
+const KOALA = /^(koala|koalacode)(@[^@/\\\s]*)?(\.(exe|cmd|ps1))?$/i;
+const KOALA_ENTRY = /(^|[/\\])(koalacode|cli)[/\\]src[/\\]main\.[cm]?[jt]s$/i;
+
+/**
+ * Issue #131. The people-only `koala` command a shell line runs: its name, `''` when part of the line
+ * was not read and it mentions koala, or `null`. Any word may be the executable, so a wrapper such
+ * as `env`, `command`, `exec`, `sudo`, `npx` or `xargs` hides nothing, and the quoted line of a
+ * runner such as `sh -c` is read as a command of its own. Like the rest of this file, it reads
+ * command text and is not a security boundary.
+ */
+function peopleOnlyIn(command        , powershell         )                {
+  const mentions = /koala/i.test(command);
+  if (command.length > MAX_COMMAND_CHARS) return mentions ? '' : null;
+  let found                = null;
+  let unread = false;
+  const tooDeep = () => {
+    unread = true;
+  };
+  const inspect = (words                   ) => {
+    for (const [index, word] of words.entries()) {
+      const name = word.slice(Math.max(word.lastIndexOf('/'), word.lastIndexOf('\\')) + 1);
+      const args = words.slice(index + 1);
+      if (KOALA.test(name) || KOALA_ENTRY.test(word)) {
+        // As the CLI reads it: the first word that is not a flag names the command.
+        const sub = args.find((arg) => !arg.startsWith('-'));
+        if (sub !== undefined && PEOPLE_ONLY.includes(sub)) found ??= sub;
+      } else if (RUNNERS.includes(name.toLowerCase()) || name === 'env') {
+        // `env -S 'koala approve p_1'` splits its string into a command, as a runner does.
+        for (const arg of args.filter((arg) => /\s/.test(arg))) {
+          const line = name === 'env' ? arg.replace(/^(-S|--split-string=)/, '') : arg;
+          quoted(line, powershell, tooDeep).forEach(inspect);
+        }
+      }
+    }
+  };
+  quoted(command, powershell, tooDeep).forEach(inspect);
+  return found ?? (unread && mentions ? '' : null);
+}
+
+/** Issue #131. The people-only `koala` command a shell tool call runs, as `peopleOnlyIn` says. */
+function peopleOnlyCall(
+  toolName        ,
+  input                                   ,
+)                {
+  const command = input['command'];
+  if (!SHELL_TOOLS.includes(toolName) || typeof command !== 'string') return null;
+  return peopleOnlyIn(command, toolName === 'PowerShell');
+}
+
 /** The files of a command that is one plain `rm` or `rmdir`, with nothing for a shell to expand. */
 function removed(command        )                       {
   if (!/^[A-Za-z0-9_.,@%+=:/ -]+$/.test(command)) return undefined;
@@ -6175,6 +6242,9 @@ return {
   toolPath,
   quoted,
   destructiveIn,
+  PEOPLE_ONLY,
+  peopleOnlyIn,
+  peopleOnlyCall,
   located,
   classify,
   canonical,
@@ -6453,7 +6523,7 @@ const { join } = __kc_node_path;
 const { describeFailure, FAIL_MODES, LIMITS, parseId } = __kc_m32;
 const { block, oneLine } = __kc_m38;
 const { createClient, createSend } = __kc_m35;
-const { canonical, classify } = __kc_m39;
+const { canonical, classify, peopleOnlyCall } = __kc_m39;
 const { describe, findRoot, placer } = __kc_m40;
 const { fileName, openStore } = __kc_m41;
 
@@ -7040,6 +7110,27 @@ async function sessionEnd(run     )                      {
   return silent();
 }
 
+/** Issue #131. The people-only `koala` command a `PreToolUse` payload runs, as `peopleOnlyIn` says. */
+function peopleOnly(stdinText        )                {
+  try {
+    const raw          = JSON.parse(stdinText);
+    if (!isObject(raw)) return null;
+    const { tool_name: toolName, tool_input: input } = raw;
+    return typeof toolName === 'string' && isObject(input) ? peopleOnlyCall(toolName, input) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** What the agent is told. It names no room, member or approval. */
+function peopleOnlyReason(name        )         {
+  const what =
+    name === ''
+      ? 'This may run a people-only `koala` command'
+      : `\`koala ${name}\` is for people only`;
+  return `${what}, so koalacode blocked it. A person must run it themselves, in their own terminal. An agent never runs it, also not through env, sh -c or another wrapper. Tell your person what you need instead.`;
+}
+
 async function dispatch(
   event        ,
   stdinText        ,
@@ -7054,6 +7145,9 @@ async function dispatch(
   locate
                      ,
 )                      {
+  // Before the room is looked up: it is refused in any repository, the room's or not.
+  const people = event === 'PreToolUse' ? peopleOnly(stdinText) : null;
+  if (people !== null) return deny(peopleOnlyReason(people));
   const deadline = new AbortController();
   const timer = setTimeout(() => deadline.abort(), deps.timeoutMs ?? DEFAULT_TIMEOUT_MS);
   try {
@@ -7088,10 +7182,14 @@ async function dispatch(
 return {
   identified,
   gate,
+  peopleOnlyReason,
   dispatch,
   destructiveIn: __kc_m39.destructiveIn,
   isReadTool: __kc_m39.isReadTool,
   located: __kc_m39.located,
+  PEOPLE_ONLY: __kc_m39.PEOPLE_ONLY,
+  peopleOnlyCall: __kc_m39.peopleOnlyCall,
+  peopleOnlyIn: __kc_m39.peopleOnlyIn,
   quoted: __kc_m39.quoted,
   toolPath: __kc_m39.toolPath,
   findRoot: __kc_m40.findRoot,

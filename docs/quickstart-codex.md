@@ -151,3 +151,9 @@ Run these in your own terminal, in the project. Add `--json` for scripts and `--
 | `koala handoff list`, `koala handoff accept <id>`                            | see and take over handoffs                            |
 | `koala goal`, `koala decisions`, `koala tasks`, `koala brief`                | read or add to project memory                         |
 | `koala doctor`, `koala uninstall`                                            | check this setup, or remove it from this repository   |
+
+`koala approve` and `koala deny` show the request, with characters that could hide text written
+out, and ask before they decide. The answer defaults to no. They need your terminal: without one
+they refuse, and no flag answers for you, so a script or an agent cannot decide. With `--json` the
+question goes to the terminal and only the result to stdout. The koalacode hooks also stop an agent
+from running them, behind `env`, `sh -c` and other wrappers too.
