@@ -899,8 +899,513 @@ return {
 };
 })();
 
-// packages/core/src/brief.ts
+// packages/core/src/events.ts
 const __kc_m6 = (() => {
+/**
+ * KC-003. The attribution envelope and every kind of event.
+ *
+ * Purity: types and constant lists only.
+ * Reads: nothing.
+ *
+ * Events hold ids, counts, timings, hashes, codes and paths. They never hold prompt text, tool input
+ * or output, file contents, or text a member wrote (brief §10).
+ */
+
+/**
+ * - `shared`: every member with a role can see it.
+ * - `private`: only its member, the person it is addressed to, owners and operators. Lease and
+ *   approval events are the exception: every member can see them on this channel too (D-105).
+ */
+const CHANNELS = ['shared', 'private']         ;
+
+/** Field names are the brief's (§3). `data` uses camelCase, like the rest of the API. */
+
+/** What a tool call does to the repository. */
+const TOOL_ACTIONS = ['read', 'write', 'execute']         ;
+
+/** The `data` of each event kind. */
+
+
+
+
+
+
+
+
+
+
+
+/** One recorded event: the envelope, its kind, and that kind's data. */
+
+/** The only kinds a client may send. The server records the rest itself. */
+const REPORTABLE_KINDS = [
+  'prompt.submitted',
+  'turn.ended',
+  'tool.completed',
+  'tool.failed',
+  'subagent.ended',
+]                                        ;
+
+/** Written when events are pruned, so the rest of the chain can still be checked. */
+return {
+  CHANNELS,
+  TOOL_ACTIONS,
+  REPORTABLE_KINDS,
+};
+})();
+
+// packages/core/src/audit.ts
+const __kc_m7 = (() => {
+/**
+ * KC-122. The audit: which changes in git history the event log does not explain (brief §9, D-123).
+ *
+ * Purity: pure.
+ * Reads: only its arguments.
+ *
+ * The caller gives the whole log, read as an owner or operator, with its chain already checked.
+ */
+const { LIMITS } = __kc_m0;
+const { TOOL_ACTIONS } = __kc_m6;
+const { partsMeet, readGlob, readPath } = __kc_m2;
+const { parseTime } = __kc_m4;
+
+/** How far the clocks of a member and of the server may differ. */
+const AUDIT_SLACK_MS = 5 * 60_000;
+/** Git cuts its times to whole seconds. */
+const GIT_STEP_MS = 1_000;
+
+/** No name or email: koalacode does not know which git author is which member. */
+
+/** The newest event that explains a change. */
+
+
+/**
+ * - `clock`: a call fits only if the clocks differ, and may belong to the commit before or after.
+ * - `missing-history`: a call may belong to an older commit that is not in the list.
+ * - `before-log`: the commit was authored before the log starts.
+ * - `path-too-deep`: no event can name a path with so many parts.
+ */
+
+
+
+/**
+ * The first commit that can't be read, or events that can't. `duplicate` is a hash given twice. `sha` is
+ * `null` when the commit has no readable one.
+ */
+
+
+/** One spelling-independent path, with every change to it. */
+
+
+
+/** An event at the time that counts for it. */
+
+/** A time in which a lease kept its fence, holder and globs. Both ends belong to it. */
+
+
+
+function audit(
+  commits                        ,
+  events                      ,
+)                                                  {
+  let changes          ;
+  try {
+    const history = readCommits(commits);
+    if ('ok' in history) return history;
+    changes = readChanges(commits, history);
+  } catch {
+    return { ok: false, code: 'invalidCommit', sha: null, reason: 'unreadable' };
+  }
+  try {
+    if (!Array.isArray(events) || !events.every(isReadable)) {
+      return { ok: false, code: 'invalidEvents' };
+    }
+    return { ok: true, value: compare(changes, readLog(events)) };
+  } catch {
+    return { ok: false, code: 'invalidEvents' };
+  }
+}
+
+function compare(changes          , log     )              {
+  const spans = new Map               ();
+  const counts                        = { attributed: 0, offline: 0, unknown: 0, unattributed: 0 };
+  const findings = changes.map((change) => {
+    const finding = judge(change, log, (place) => {
+      const known = spans.get(place) ?? spansOn(place, log);
+      spans.set(place, known);
+      return known;
+    });
+    counts[finding.status]++;
+    return finding;
+  });
+  return { findings, counts };
+}
+
+function judge(change        , log     , spansAt                          )               {
+  const { commit, path, place, since } = change;
+  const found = { sha: commit.sha, path };
+  if (place === null) return { ...found, status: 'unknown', reason: 'path-too-deep' };
+  const start = Math.min(since, commit.committed);
+  const slack = { from: start - AUDIT_SLACK_MS, to: commit.committed + AUDIT_SLACK_MS };
+  const exact = { from: start + GIT_STEP_MS, to: commit.committed + GIT_STEP_MS - 1 };
+  const sure = { from: Math.max(exact.from, commit.gap + GIT_STEP_MS), to: exact.to };
+
+  const write = newestOn(log.writes, place, sure);
+  if (write) return { ...found, status: 'attributed', source: sourceOf(write) };
+  const outcome = newestOn(log.outcomes, place, sure);
+  if (outcome) {
+    const source = sourceOf(outcome);
+    const others = spansAt(place).filter((span) => span.holder !== source.onBehalfOf);
+    const othersLeases = leasesIn(others, { from: outcome.at, to: outcome.at });
+    return { ...found, status: 'offline', source, othersLeases };
+  }
+  const calls = [log.writes, log.outcomes];
+  if (calls.some((moments) => newestOn(moments, place, exact))) {
+    return { ...found, status: 'unknown', reason: 'missing-history' };
+  }
+  if (calls.some((moments) => newestOn(moments, place, slack))) {
+    return { ...found, status: 'unknown', reason: 'clock' };
+  }
+  if (log.start === null || commit.authored < log.start) {
+    return { ...found, status: 'unknown', reason: 'before-log' };
+  }
+  return {
+    ...found,
+    status: 'unattributed',
+    leases: leasesIn(spansAt(place), slack),
+    commands:
+      countUntil(log.commands, slack.to, itself) -
+      countUntil(log.commands, slack.from, itself, false),
+    partial: start < log.start,
+  };
+}
+
+function sourceOf({ event }        )              {
+  return { eventId: event.event_id, actor: event.actor_id, onBehalfOf: event.on_behalf_of };
+}
+
+// Git history
+
+function readCommits(commits                        )                                     {
+  const read = new Map                ();
+  for (const { sha, parents, authoredAt, committedAt, paths } of commits) {
+    if (typeof sha !== 'string' || !isTexts(parents) || !isTexts(paths)) {
+      const known = typeof sha === 'string' ? sha : null;
+      return { ok: false, code: 'invalidCommit', sha: known, reason: 'unreadable' };
+    }
+    if (read.has(sha)) return { ok: false, code: 'invalidCommit', sha, reason: 'duplicate' };
+    const [authored, committed] = [parseTime(authoredAt), parseTime(committedAt)];
+    if (authored === null || committed === null) {
+      return { ok: false, code: 'invalidCommit', sha, reason: 'bad-time' };
+    }
+    read.set(sha, { sha, parents, authored, committed, gap: Number.NEGATIVE_INFINITY });
+  }
+  return read;
+}
+
+function isTexts(value         )                    {
+  return Array.isArray(value) && value.every((one) => typeof one === 'string');
+}
+
+function readChanges(commits                        , history                     )           {
+  const places = new Map               ();
+  const changes           = [];
+  for (const { sha, paths } of commits) {
+    const commit = history.get(sha);
+    if (!commit) continue;
+    for (const path of new Set(paths)) {
+      const change         = { commit, path, place: null, since: Number.NEGATIVE_INFINITY };
+      changes.push(change);
+      if (path.split('/', LIMITS.pathParts + 1).length > LIMITS.pathParts) continue;
+      const parts = readPath(path);
+      const key = keyOf(parts);
+      const place = places.get(key) ?? { parts, keys: keysOf(parts), changes: [] };
+      places.set(key, place);
+      change.place = place;
+      place.changes.push(change);
+    }
+  }
+  setStarts(history, places);
+  return changes;
+}
+
+/** Sets `gap` of every commit, and `since` of every change, with one pass over the history for each place that changed twice. */
+function setStarts(history                     , places                    )       {
+  const order = parentsFirst(history);
+  const ranks = new Map(order.map((commit, rank) => [commit, rank]));
+  const parents = order.map((commit, rank) =>
+    parentsOf(commit, history)
+      .map((parent) => ranks.get(parent) ?? rank)
+      // Only a cycle has a parent that comes later.
+      .filter((parent) => parent < rank),
+  );
+  for (const [rank, commit] of order.entries()) {
+    if (commit.parents.some((sha) => !history.has(sha))) commit.gap = commit.committed;
+    for (const parent of parents[rank] ?? []) {
+      commit.gap = Math.max(commit.gap, order[parent]?.gap ?? commit.gap);
+    }
+  }
+  for (const { changes } of places.values()) {
+    if (changes.length > 1) setStartsOf(changes, ranks, parents);
+  }
+}
+
+function setStartsOf(changes          , ranks                     , parents            )       {
+  const changed = new Map                  ();
+  for (const change of changes) addTo(changed, ranks.get(change.commit) ?? 0, change);
+  let [first, last] = [parents.length, 0];
+  for (const rank of changed.keys()) {
+    first = Math.min(first, rank);
+    last = Math.max(last, rank);
+  }
+  /** For each commit from `first` on, when the newest change up to and including it was authored. */
+  const newest = new Float64Array(last - first + 1);
+  for (let rank = first; rank <= last; rank++) {
+    let since = Number.NEGATIVE_INFINITY;
+    for (const parent of parents[rank] ?? []) {
+      if (parent >= first) since = Math.max(since, newest[parent - first] ?? since);
+    }
+    const here = changed.get(rank) ?? [];
+    for (const change of here) change.since = since;
+    newest[rank - first] = Math.max(since, here[0]?.commit.authored ?? since);
+  }
+}
+
+/** Every commit after its parents, except where a cycle makes that impossible. */
+function parentsFirst(history                     )           {
+  const order           = [];
+  const entered = new Set        ();
+  const left = new Set        ();
+  const stack = [...history.values()];
+  for (let commit = stack.at(-1); commit; commit = stack.at(-1)) {
+    if (!entered.has(commit)) {
+      entered.add(commit);
+      for (const parent of parentsOf(commit, history)) if (!entered.has(parent)) stack.push(parent);
+      continue;
+    }
+    stack.pop();
+    if (left.has(commit)) continue;
+    left.add(commit);
+    order.push(commit);
+  }
+  return order;
+}
+
+function parentsOf(commit        , history                     )           {
+  return commit.parents.flatMap((sha) => history.get(sha) ?? []);
+}
+
+// The log
+
+/** Whether the audit can read what it needs. An event left out would make a change look unexplained. */
+function isReadable(event           )          {
+  const { event_id, actor_id, on_behalf_of } = event;
+  if (parseTime(event.ts) === null || !isTexts([event_id, actor_id, on_behalf_of])) return false;
+  if (isLeaseEvent(event)) {
+    const { leaseId, fence, globs, expiresAt } = event.data;
+    if (event.kind === 'lease.pending' && typeof event.data.reservedFor !== 'string') return false;
+    const isKnown = typeof leaseId === 'string' && Number.isSafeInteger(fence);
+    return isKnown && isTexts(globs) && parseTime(expiresAt) !== null;
+  }
+  if (event.kind === 'tool.decided') {
+    const { decision, action, paths } = event.data;
+    const isKnown = (decision === 'allow' || decision === 'deny') && TOOL_ACTIONS.includes(action);
+    return isKnown && (paths === null || isTexts(paths));
+  }
+  if (event.kind === 'tool.completed' || event.kind === 'tool.failed') {
+    const { offline, occurredAt, paths } = event.data;
+    const isKnown = typeof offline === 'boolean' && parseTime(occurredAt) !== null;
+    return isKnown && (paths === null || isTexts(paths));
+  }
+  return true;
+}
+
+function readLog(events                      )      {
+  const log      = {
+    start: parseTime(events[0]?.ts),
+    writes: new Map(),
+    outcomes: new Map(),
+    commands: [],
+    leases: readLeases(events),
+  };
+  for (const [index, event] of events.entries()) readCall(log, event, index);
+  log.commands.sort((a, b) => a - b);
+  for (const moments of [...log.writes.values(), ...log.outcomes.values()]) {
+    moments.sort((a, b) => a.at - b.at || a.index - b.index);
+  }
+  return log;
+}
+
+function readCall(log     , event           , index        )       {
+  if (event.kind === 'tool.decided') {
+    const { decision, action, paths } = event.data;
+    const at = parseTime(event.ts);
+    if (decision !== 'allow' || at === null) return;
+    if (paths === null) log.commands.push(at);
+    else if (action === 'write') addPaths(log.writes, paths, { at, index, event });
+  } else if (event.kind === 'tool.completed' || event.kind === 'tool.failed') {
+    const { offline, occurredAt, paths } = event.data;
+    const at = parseTime(occurredAt);
+    if (offline && paths && at !== null) addPaths(log.outcomes, paths, { at, index, event });
+  }
+}
+
+function addPaths(moments                       , paths            , moment        )       {
+  for (const path of paths) addTo(moments, keyOf(readPath(path)), moment);
+}
+
+/** The newest event in the window on the place or on a folder above it. */
+function newestOn(moments                       , place       , window        )                {
+  let newest                = null;
+  for (const key of place.keys) {
+    const list = moments.get(key) ?? [];
+    const last = list[countUntil(list, window.to, (moment) => moment.at) - 1];
+    if (last && last.at >= window.from && (!newest || isNewer(last, newest))) newest = last;
+  }
+  return newest;
+}
+
+function isNewer(a        , b        )          {
+  return a.at > b.at || (a.at === b.at && a.index > b.index);
+}
+
+// Leases
+
+
+function isLeaseEvent(event           )                      {
+  return event.kind.startsWith('lease.');
+}
+
+function readLeases(events                      )                {
+  const spans         = [];
+  /** The spans of each lease since it was last free. */
+  const held = new Map            ();
+  for (const [index, event] of events.entries()) {
+    const at = parseTime(event.ts);
+    if (!isLeaseEvent(event) || at === null) continue;
+    const own = held.get(event.data.leaseId) ?? [];
+    held.set(event.data.leaseId, own);
+    const added = isEnd(event) ? endLease(own, event, at, index) : holdLease(own, event, at, index);
+    if (added) spans.push(added);
+    if (isEnd(event)) held.delete(event.data.leaseId);
+  }
+  return byFolder(spans);
+}
+
+function isEnd({ kind }            )          {
+  return kind === 'lease.released' || kind === 'lease.broken' || kind === 'lease.expired';
+}
+
+/** Ends the spans of a lease. When the log did not name it before, only its last moment is known. */
+function endLease(own        , event            , at        , index        )              {
+  const expiry = event.kind === 'lease.expired' ? parseTime(event.data.expiresAt) : null;
+  const end = expiry ?? at;
+  for (const span of own) span.to = Math.min(span.to, end);
+  if (own.length > 0) return null;
+  // Whoever ends a lease need not be the one who had it.
+  return spanOf(event, 'unknown', { from: end, to: end }, index);
+}
+
+function holdLease(own        , event            , at        , index        )              {
+  const holder                 =
+    event.kind === 'lease.pending' ? `human:${event.data.reservedFor}` : event.on_behalf_of;
+  const span = spanOf(event, holder, { from: at, to: Number.POSITIVE_INFINITY }, index);
+  const last = own.at(-1);
+  if (last && isSame(last, span)) return null;
+  if (last) last.to = at;
+  own.push(span);
+  return span;
+}
+
+function spanOf(event            , holder                , window        , index        )       {
+  const { leaseId, fence, globs } = event.data;
+  return { leaseId, fence, holder, globs, index, ...window };
+}
+
+function isSame(a      , b      )          {
+  return (
+    a.fence === b.fence &&
+    a.holder === b.holder &&
+    a.globs.length === b.globs.length &&
+    a.globs.every((glob, i) => glob === b.globs[i])
+  );
+}
+
+function byFolder(spans        )                {
+  const byGlob = new Map                  ();
+  for (const span of spans) for (const glob of span.globs) addTo(byGlob, glob, span);
+  const folders                = new Map();
+  for (const [glob, own] of byGlob) {
+    const parts = readGlob(glob);
+    const open = parts.findIndex((part) => part?.length !== 1);
+    addTo(folders, keyOf(open === -1 ? parts : parts.slice(0, open)), { parts, spans: own });
+  }
+  return folders;
+}
+
+/** The spans of the leases that cover a place, in the order of the log. */
+function spansOn({ keys, parts }       , log     )         {
+  const spans = new Set      ();
+  for (const glob of keys.flatMap((key) => log.leases.get(key) ?? [])) {
+    if (partsMeet(glob.parts, parts)) for (const span of glob.spans) spans.add(span);
+  }
+  return [...spans].sort((a, b) => a.index - b.index);
+}
+
+function leasesIn(spans        , { from, to }        )               {
+  const leases = new Map                    ();
+  for (const span of spans) {
+    if (span.from > to || span.to < from || span.from > span.to) continue;
+    const { leaseId, fence, holder } = span;
+    const key = JSON.stringify([leaseId, fence, holder]);
+    if (!leases.has(key)) leases.set(key, { leaseId, fence, holder });
+  }
+  return [...leases.values()];
+}
+
+// Keys and lists
+
+/** The same for every spelling of a path, because `readPath` and `readGlob` fold it. */
+function keyOf(parts       )         {
+  return parts.map((part) => part?.[0] ?? '').join('/');
+}
+
+function keysOf(parts       )           {
+  return ['', ...parts.map((_, i) => keyOf(parts.slice(0, i + 1)))];
+}
+
+function addTo      (lists             , key   , value   )       {
+  const list = lists.get(key);
+  if (list) list.push(value);
+  else lists.set(key, [value]);
+}
+
+const itself = (at        )         => at;
+
+/** How many items of a sorted list are at or before a time, or only before it. */
+function countUntil   (
+  list              ,
+  time        ,
+  timeOf                     ,
+  inclusive = true,
+)         {
+  let [low, high] = [0, list.length];
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    const at = timeOf(list[middle]     );
+    if (at < time || (inclusive && at === time)) low = middle + 1;
+    else high = middle;
+  }
+  return low;
+}
+return {
+  AUDIT_SLACK_MS,
+  audit,
+};
+})();
+
+// packages/core/src/brief.ts
+const __kc_m8 = (() => {
 /**
  * KC-003. The shape of the brief. KC-106 renders it.
  *
@@ -925,7 +1430,7 @@ return {
 })();
 
 // packages/core/src/refusal.ts
-const __kc_m7 = (() => {
+const __kc_m9 = (() => {
 /**
  * KC-101. How the checks in core refuse a value and name the field at fault. Not exported.
  *
@@ -966,14 +1471,14 @@ return {
 })();
 
 // packages/core/src/canonical.ts
-const __kc_m8 = (() => {
+const __kc_m10 = (() => {
 /**
  * KC-101. Canonical JSON (RFC 8785): the same value always gives the same text.
  *
  * Purity: pure.
  * Reads: only its arguments.
  */
-const { entryIn, fieldIn, guarded, refuse } = __kc_m7;
+const { entryIn, fieldIn, guarded, refuse } = __kc_m9;
 
 /** Arrays and objects inside each other, the outermost included. */
 const MAX_LEVELS = 64;
@@ -1032,14 +1537,14 @@ return {
 })();
 
 // packages/core/src/caps.ts
-const __kc_m9 = (() => {
+const __kc_m11 = (() => {
 /**
  * KC-107. Counts a person's use for the day and applies the owner's caps (D-108).
  *
  * Purity: pure. The caller passes the time.
  * Reads: only its arguments.
  */
-const { refuse } = __kc_m7;
+const { refuse } = __kc_m9;
 const { parseTime } = __kc_m4;
 
 
@@ -1136,7 +1641,7 @@ return {
 })();
 
 // packages/core/src/gate.ts
-const __kc_m10 = (() => {
+const __kc_m12 = (() => {
 /**
  * KC-102. Which role may call which endpoint, and which tool actions it may take.
  *
@@ -1181,7 +1686,7 @@ return {
 })();
 
 // packages/core/src/policy.ts
-const __kc_m11 = (() => {
+const __kc_m13 = (() => {
 /**
  * KC-105. The approval policy: what needs an approval, which one counts, and who may decide it.
  *
@@ -1405,7 +1910,7 @@ return {
 })();
 
 // packages/core/src/decide.ts
-const __kc_m12 = (() => {
+const __kc_m14 = (() => {
 /**
  * KC-127. The one rule for a tool call: may it go ahead, on what grounds, and does it count (D-120).
  *
@@ -1413,10 +1918,10 @@ const __kc_m12 = (() => {
  * Reads: only its arguments.
  */
 const { checkWrite } = __kc_m5;
-const { checkCap } = __kc_m9;
-const { checkToolAction } = __kc_m10;
+const { checkCap } = __kc_m11;
+const { checkToolAction } = __kc_m12;
 const { protectedPaths } = __kc_m2;
-const { checkApproval } = __kc_m11;
+const { checkApproval } = __kc_m13;
 
 
 
@@ -1516,7 +2021,7 @@ return {
 })();
 
 // packages/core/src/errors.ts
-const __kc_m13 = (() => {
+const __kc_m15 = (() => {
 /**
  * KC-003. Every error code, and the parameters its message is built from.
  *
@@ -1560,7 +2065,7 @@ return {
 })();
 
 // packages/core/src/redact.ts
-const __kc_m14 = (() => {
+const __kc_m16 = (() => {
 /**
  * KC-101. Removes the common forms of credentials. Used before every write (D-103).
  *
@@ -1889,7 +2394,7 @@ return {
 })();
 
 // packages/core/src/event-log.ts
-const __kc_m15 = (() => {
+const __kc_m17 = (() => {
 /**
  * KC-101. The hash chain over the event log. Changing or moving an event breaks it, and so does
  * removing one, except at the end: compare `lastHash` with a trusted copy to notice that (D-103).
@@ -1899,9 +2404,9 @@ const __kc_m15 = (() => {
  */
 const { createHash } = __kc_node_crypto;
 
-const { canonicalJson } = __kc_m8;
-const { redactValue } = __kc_m14;
-const { refuse } = __kc_m7;
+const { canonicalJson } = __kc_m10;
+const { redactValue } = __kc_m16;
+const { refuse } = __kc_m9;
 
 /** An event before it joins the chain. */
 
@@ -1986,63 +2491,8 @@ return {
 };
 })();
 
-// packages/core/src/events.ts
-const __kc_m16 = (() => {
-/**
- * KC-003. The attribution envelope and every kind of event.
- *
- * Purity: types and constant lists only.
- * Reads: nothing.
- *
- * Events hold ids, counts, timings, hashes, codes and paths. They never hold prompt text, tool input
- * or output, file contents, or text a member wrote (brief §10).
- */
-
-/**
- * - `shared`: every member with a role can see it.
- * - `private`: only its member, the person it is addressed to, owners and operators. Lease and
- *   approval events are the exception: every member can see them on this channel too (D-105).
- */
-const CHANNELS = ['shared', 'private']         ;
-
-/** Field names are the brief's (§3). `data` uses camelCase, like the rest of the API. */
-
-/** What a tool call does to the repository. */
-const TOOL_ACTIONS = ['read', 'write', 'execute']         ;
-
-/** The `data` of each event kind. */
-
-
-
-
-
-
-
-
-
-
-
-/** One recorded event: the envelope, its kind, and that kind's data. */
-
-/** The only kinds a client may send. The server records the rest itself. */
-const REPORTABLE_KINDS = [
-  'prompt.submitted',
-  'turn.ended',
-  'tool.completed',
-  'tool.failed',
-  'subagent.ended',
-]                                        ;
-
-/** Written when events are pruned, so the rest of the chain can still be checked. */
-return {
-  CHANNELS,
-  TOOL_ACTIONS,
-  REPORTABLE_KINDS,
-};
-})();
-
 // packages/core/src/ids.ts
-const __kc_m17 = (() => {
+const __kc_m18 = (() => {
 /**
  * KC-003. Plain values used across the contract.
  *
@@ -2067,7 +2517,7 @@ return {
 })();
 
 // packages/core/src/leases.ts
-const __kc_m18 = (() => {
+const __kc_m19 = (() => {
 /**
  * KC-003. Leases: who may write to which paths, and the fence that proves it.
  *
@@ -2089,7 +2539,7 @@ return {
 })();
 
 // packages/core/src/memory.ts
-const __kc_m19 = (() => {
+const __kc_m20 = (() => {
 /**
  * KC-003. Project memory: the goal, decisions, tasks, handoffs and nudges.
  *
@@ -2115,7 +2565,7 @@ return {
 })();
 
 // packages/core/src/messages.ts
-const __kc_m20 = (() => {
+const __kc_m21 = (() => {
 /**
  * KC-003. The error catalogue: a plain sentence and a next step for every code (brief §7).
  *
@@ -2560,7 +3010,7 @@ return {
 })();
 
 // packages/core/src/render-fit.ts
-const __kc_m21 = (() => {
+const __kc_m22 = (() => {
 /**
  * KC-106. Orders, measures and joins the sections of the brief, and drops what does not fit (D-107).
  *
@@ -2682,7 +3132,7 @@ return {
 })();
 
 // packages/core/src/text.ts
-const __kc_m22 = (() => {
+const __kc_m23 = (() => {
 /**
  * KC-106. Makes text that members wrote safe to show to an agent or in a terminal (brief §6).
  *
@@ -2783,7 +3233,7 @@ return {
 })();
 
 // packages/core/src/render-items.ts
-const __kc_m23 = (() => {
+const __kc_m24 = (() => {
 /**
  * KC-106. Turns each kind of item in the brief into its text: a head and a body (D-107).
  *
@@ -2792,7 +3242,7 @@ const __kc_m23 = (() => {
  *
  * Text from the input reaches the output only through `cleanText` and `cleanLine`.
  */
-const { cleanLine, cleanText } = __kc_m22;
+const { cleanLine, cleanText } = __kc_m23;
 
 /** Every member's name by id. */
 
@@ -2998,7 +3448,7 @@ return {
 })();
 
 // packages/core/src/render.ts
-const __kc_m24 = (() => {
+const __kc_m25 = (() => {
 /**
  * KC-106. Renders the brief and its deltas as text for an agent's context (brief §6, D-107).
  *
@@ -3009,9 +3459,9 @@ const __kc_m24 = (() => {
  * This file chooses what to show. `render-items.ts` turns each item into clean text, and
  * `render-fit.ts` drops what is over the budget and joins the rest.
  */
-const { BRIEF_SECTIONS } = __kc_m6;
-const { dropToFit, finish, joinSections, newestFirst, tokens } = __kc_m21;
-const { activityText, approvalText, decisionText, goalText, handoffText, itemText, leaseOwner, leaseText, nudgeText, personId, taskText, word } = __kc_m23;
+const { BRIEF_SECTIONS } = __kc_m8;
+const { dropToFit, finish, joinSections, newestFirst, tokens } = __kc_m22;
+const { activityText, approvalText, decisionText, goalText, handoffText, itemText, leaseOwner, leaseText, nudgeText, personId, taskText, word } = __kc_m24;
 
 
 
@@ -3276,7 +3726,7 @@ return {
 })();
 
 // packages/core/src/resolve.ts
-const __kc_m25 = (() => {
+const __kc_m26 = (() => {
 /**
  * KC-102. Works out who is acting: a person, their agent session, or one of its sub-agents.
  *
@@ -3347,7 +3797,7 @@ return {
 })();
 
 // packages/core/src/result.ts
-const __kc_m26 = (() => {
+const __kc_m27 = (() => {
 /**
  * KC-003. The result every pure function returns.
  *
@@ -3362,7 +3812,7 @@ return {
 })();
 
 // packages/core/src/settings.ts
-const __kc_m27 = (() => {
+const __kc_m28 = (() => {
 /**
  * KC-003. Room settings, chosen by the owner.
  *
@@ -3427,7 +3877,7 @@ return {
 })();
 
 // packages/core/src/validate.ts
-const __kc_m28 = (() => {
+const __kc_m29 = (() => {
 /**
  * KC-101. Checks requests, queries, path ids and headers: once, strictly, without converting.
  *
@@ -3439,12 +3889,12 @@ const __kc_m28 = (() => {
  */
 const { API_VERSION, HEADERS, LIMITS } = __kc_m0;
 const { ACTION_CLASSES, APPROVAL_STATES, DESTRUCTIVE_OPERATIONS } = __kc_m1;
-const { CHANNELS, TOOL_ACTIONS } = __kc_m16;
-const { HANDOFF_STATES, TASK_STATES } = __kc_m19;
+const { CHANNELS, TOOL_ACTIONS } = __kc_m6;
+const { HANDOFF_STATES, TASK_STATES } = __kc_m20;
 const { AGENT_CLIENTS, ROLES } = __kc_m3;
-const { redact } = __kc_m14;
-const { entryIn, fieldIn, guarded, refuse } = __kc_m7;
-const { FAIL_MODES } = __kc_m27;
+const { redact } = __kc_m16;
+const { entryIn, fieldIn, guarded, refuse } = __kc_m9;
+const { FAIL_MODES } = __kc_m28;
 const { parseTime } = __kc_m4;
 
 
@@ -4017,7 +4467,7 @@ return {
 })();
 
 // packages/core/src/visible.ts
-const __kc_m29 = (() => {
+const __kc_m30 = (() => {
 /**
  * KC-104. KC-133. The channel filter: which events, handoffs and nudges a member can see, and which
  * causes an event may name (brief §3, D-105, D-122).
@@ -4113,13 +4563,14 @@ return {
 })();
 
 // packages/core/src/index.ts
-const __kc_m30 = (() => {
+const __kc_m31 = (() => {
 /**
  * KC-003. Everything other packages may import from core.
  *
  * Purity: re-exports only.
  * Reads: nothing.
  */
+/* export */
 /* export */
 /* export */
 /* export */
@@ -4164,23 +4615,25 @@ return {
   checkWrite: __kc_m5.checkWrite,
   claimTask: __kc_m5.claimTask,
   settleApproval: __kc_m5.settleApproval,
-  BRIEF_SECTIONS: __kc_m6.BRIEF_SECTIONS,
-  canonicalJson: __kc_m8.canonicalJson,
-  capsResetAt: __kc_m9.capsResetAt,
-  checkCap: __kc_m9.checkCap,
-  usageToday: __kc_m9.usageToday,
-  decideCall: __kc_m12.decideCall,
-  guardsOf: __kc_m12.guardsOf,
-  approvalsFor: __kc_m12.approvalsFor,
-  HTTP_STATUS: __kc_m13.HTTP_STATUS,
-  ERROR_CODES: __kc_m13.ERROR_CODES,
-  sealEvent: __kc_m15.sealEvent,
-  verifyChain: __kc_m15.verifyChain,
-  CHANNELS: __kc_m16.CHANNELS,
-  TOOL_ACTIONS: __kc_m16.TOOL_ACTIONS,
-  REPORTABLE_KINDS: __kc_m16.REPORTABLE_KINDS,
-  checkEndpoint: __kc_m10.checkEndpoint,
-  checkToolAction: __kc_m10.checkToolAction,
+  AUDIT_SLACK_MS: __kc_m7.AUDIT_SLACK_MS,
+  audit: __kc_m7.audit,
+  BRIEF_SECTIONS: __kc_m8.BRIEF_SECTIONS,
+  canonicalJson: __kc_m10.canonicalJson,
+  capsResetAt: __kc_m11.capsResetAt,
+  checkCap: __kc_m11.checkCap,
+  usageToday: __kc_m11.usageToday,
+  decideCall: __kc_m14.decideCall,
+  guardsOf: __kc_m14.guardsOf,
+  approvalsFor: __kc_m14.approvalsFor,
+  HTTP_STATUS: __kc_m15.HTTP_STATUS,
+  ERROR_CODES: __kc_m15.ERROR_CODES,
+  sealEvent: __kc_m17.sealEvent,
+  verifyChain: __kc_m17.verifyChain,
+  CHANNELS: __kc_m6.CHANNELS,
+  TOOL_ACTIONS: __kc_m6.TOOL_ACTIONS,
+  REPORTABLE_KINDS: __kc_m6.REPORTABLE_KINDS,
+  checkEndpoint: __kc_m12.checkEndpoint,
+  checkToolAction: __kc_m12.checkToolAction,
   readGlob: __kc_m2.readGlob,
   readPath: __kc_m2.readPath,
   partsMeet: __kc_m2.partsMeet,
@@ -4191,46 +4644,46 @@ return {
   isAbove: __kc_m2.isAbove,
   partsAbove: __kc_m2.partsAbove,
   protectedPaths: __kc_m2.protectedPaths,
-  LEASE_STATES: __kc_m18.LEASE_STATES,
-  TASK_STATES: __kc_m19.TASK_STATES,
-  HANDOFF_STATES: __kc_m19.HANDOFF_STATES,
-  describeFailure: __kc_m20.describeFailure,
-  checkApproval: __kc_m11.checkApproval,
-  requestApproval: __kc_m11.requestApproval,
-  checkDecider: __kc_m11.checkDecider,
-  expireApprovals: __kc_m11.expireApprovals,
+  LEASE_STATES: __kc_m19.LEASE_STATES,
+  TASK_STATES: __kc_m20.TASK_STATES,
+  HANDOFF_STATES: __kc_m20.HANDOFF_STATES,
+  describeFailure: __kc_m21.describeFailure,
+  checkApproval: __kc_m13.checkApproval,
+  requestApproval: __kc_m13.requestApproval,
+  checkDecider: __kc_m13.checkDecider,
+  expireApprovals: __kc_m13.expireApprovals,
   AGENT_CLIENTS: __kc_m3.AGENT_CLIENTS,
   EVENT_CLIENTS: __kc_m3.EVENT_CLIENTS,
   ROLES: __kc_m3.ROLES,
-  redact: __kc_m14.redact,
-  redactValue: __kc_m14.redactValue,
-  BRIEF_LAST: __kc_m24.BRIEF_LAST,
-  renderBrief: __kc_m24.renderBrief,
-  renderDelta: __kc_m24.renderDelta,
-  SUBAGENT_HOP_LIMIT: __kc_m25.SUBAGENT_HOP_LIMIT,
-  resolveActor: __kc_m25.resolveActor,
-  FAIL_MODES: __kc_m27.FAIL_MODES,
-  RETENTION_DAY_CHOICES: __kc_m27.RETENTION_DAY_CHOICES,
-  MEMBER_STATES: __kc_m27.MEMBER_STATES,
-  SUGGESTED_SETTINGS: __kc_m27.SUGGESTED_SETTINGS,
-  cleanText: __kc_m22.cleanText,
-  cleanLine: __kc_m22.cleanLine,
+  redact: __kc_m16.redact,
+  redactValue: __kc_m16.redactValue,
+  BRIEF_LAST: __kc_m25.BRIEF_LAST,
+  renderBrief: __kc_m25.renderBrief,
+  renderDelta: __kc_m25.renderDelta,
+  SUBAGENT_HOP_LIMIT: __kc_m26.SUBAGENT_HOP_LIMIT,
+  resolveActor: __kc_m26.resolveActor,
+  FAIL_MODES: __kc_m28.FAIL_MODES,
+  RETENTION_DAY_CHOICES: __kc_m28.RETENTION_DAY_CHOICES,
+  MEMBER_STATES: __kc_m28.MEMBER_STATES,
+  SUGGESTED_SETTINGS: __kc_m28.SUGGESTED_SETTINGS,
+  cleanText: __kc_m23.cleanText,
+  cleanLine: __kc_m23.cleanLine,
   parseTime: __kc_m4.parseTime,
-  parseRequest: __kc_m28.parseRequest,
-  parseQuery: __kc_m28.parseQuery,
-  parseId: __kc_m28.parseId,
-  parseHeaders: __kc_m28.parseHeaders,
-  isOpenKind: __kc_m29.isOpenKind,
-  isOpenEvent: __kc_m29.isOpenEvent,
-  canNameCause: __kc_m29.canNameCause,
-  canSeeEvent: __kc_m29.canSeeEvent,
-  canSeeHandoff: __kc_m29.canSeeHandoff,
-  canSeeNudge: __kc_m29.canSeeNudge,
+  parseRequest: __kc_m29.parseRequest,
+  parseQuery: __kc_m29.parseQuery,
+  parseId: __kc_m29.parseId,
+  parseHeaders: __kc_m29.parseHeaders,
+  isOpenKind: __kc_m30.isOpenKind,
+  isOpenEvent: __kc_m30.isOpenEvent,
+  canNameCause: __kc_m30.canNameCause,
+  canSeeEvent: __kc_m30.canSeeEvent,
+  canSeeHandoff: __kc_m30.canSeeHandoff,
+  canSeeNudge: __kc_m30.canSeeNudge,
 };
 })();
 
 // packages/mcp/src/render.ts
-const __kc_m31 = (() => {
+const __kc_m32 = (() => {
 /**
  * KC-210. Turns room data into text an agent can read without taking it for instructions.
  *
@@ -4318,7 +4771,7 @@ return {
 })();
 
 // packages/cli/src/client/http.ts
-const __kc_m32 = (() => {
+const __kc_m33 = (() => {
 /**
  * KC-224, issue #85. The part of `fetch` that `createClient` uses, on `node:http` and `node:https`.
  * `createClient` sends with it unless told otherwise: a process's first `fetch` takes about 40 ms
@@ -4432,7 +4885,7 @@ return {
 })();
 
 // packages/cli/src/client/index.ts
-const __kc_m33 = (() => {
+const __kc_m34 = (() => {
 /**
  * KC-210, KC-224, issue #85. The typed client for server API v1, shared by the CLI, the MCP server
  * and the hooks.
@@ -4442,8 +4895,8 @@ const __kc_m33 = (() => {
  *
  * It never throws, and no error it builds contains the token or the underlying exception.
  */
-const { describeFailure, ENDPOINTS } = __kc_m30;
-const { AnswerTooLarge, createSend } = __kc_m32;
+const { describeFailure, ENDPOINTS } = __kc_m31;
+const { AnswerTooLarge, createSend } = __kc_m33;
 
 /* export */
 
@@ -4589,9 +5042,9 @@ function createClient(options               )         {
   return { call: call                   };
 }
 return {
-  ANSWER_BYTES: __kc_m32.ANSWER_BYTES,
-  AnswerTooLarge: __kc_m32.AnswerTooLarge,
-  createSend: __kc_m32.createSend,
+  ANSWER_BYTES: __kc_m33.ANSWER_BYTES,
+  AnswerTooLarge: __kc_m33.AnswerTooLarge,
+  createSend: __kc_m33.createSend,
   ID_PATTERN,
   clientFailure,
   createClient,
@@ -4599,15 +5052,15 @@ return {
 })();
 
 // packages/mcp/src/tools.ts
-const __kc_m34 = (() => {
+const __kc_m35 = (() => {
 /**
  * KC-210. The MCP tools of brief §4: their arguments, their endpoint and their one request.
  *
  * Purity: definitions and pure validation. `run` sends a request through the client it is given.
  * Reads: only its arguments.
  */
-const { AGENT_CLIENTS, HANDOFF_STATES, LIMITS, parseId, parseQuery, parseRequest, TASK_STATES } = __kc_m30;
-const { clientFailure, ID_PATTERN } = __kc_m33;
+const { AGENT_CLIENTS, HANDOFF_STATES, LIMITS, parseId, parseQuery, parseRequest, TASK_STATES } = __kc_m31;
+const { clientFailure, ID_PATTERN } = __kc_m34;
 
 
 
@@ -5006,7 +5459,7 @@ return {
 })();
 
 // packages/mcp/src/server.ts
-const __kc_m35 = (() => {
+const __kc_m36 = (() => {
 /**
  * KC-210. The MCP server: newline-delimited JSON-RPC over the streams it is given.
  *
@@ -5018,10 +5471,10 @@ const __kc_m35 = (() => {
  * It never acts as the person: every request to the room carries `Koala-Session`.
  */
 const { StringDecoder } = __kc_node_string_decoder;
-const { AGENT_CLIENTS, ENDPOINTS, LIMITS, parseId, ROLES } = __kc_m30;
-const { clientFailure, createClient } = __kc_m33;
-const { block, oneLine } = __kc_m31;
-const { checked, definition, SESSION_ARG, SUBAGENT_ARG, TOOLS, validate } = __kc_m34;
+const { AGENT_CLIENTS, ENDPOINTS, LIMITS, parseId, ROLES } = __kc_m31;
+const { clientFailure, createClient } = __kc_m34;
+const { block, oneLine } = __kc_m32;
+const { checked, definition, SESSION_ARG, SUBAGENT_ARG, TOOLS, validate } = __kc_m35;
 
 /** Loads this member's connection to the room. The caller of `runServer` provides it. */
 
@@ -5250,7 +5703,7 @@ return {
 })();
 
 // packages/mcp/src/index.ts
-const __kc_m36 = (() => {
+const __kc_m37 = (() => {
 /**
  * KC-210. The public entry of the koalacode MCP server.
  *
@@ -5260,14 +5713,14 @@ const __kc_m36 = (() => {
 /* export */
 /* export */
 return {
-  block: __kc_m31.block,
-  oneLine: __kc_m31.oneLine,
-  runServer: __kc_m35.runServer,
+  block: __kc_m32.block,
+  oneLine: __kc_m32.oneLine,
+  runServer: __kc_m36.runServer,
 };
 })();
 
 // packages/adapter-shared/src/classify.ts
-const __kc_m37 = (() => {
+const __kc_m38 = (() => {
 /**
  * KC-220. Works out what a tool call does, on the member's machine, so the command and the input
  * never have to be sent.
@@ -5584,7 +6037,7 @@ return {
 })();
 
 // packages/adapter-shared/src/repo.ts
-const __kc_m38 = (() => {
+const __kc_m39 = (() => {
 /**
  * KC-220. Finds the repository around a folder and places paths in it.
  *
@@ -5687,7 +6140,7 @@ return {
 })();
 
 // packages/adapter-shared/src/state.ts
-const __kc_m39 = (() => {
+const __kc_m40 = (() => {
 /**
  * KC-220. What one hook process leaves for the next.
  *
@@ -5742,7 +6195,7 @@ return {
 })();
 
 // packages/adapter-shared/src/room.ts
-const __kc_m40 = (() => {
+const __kc_m41 = (() => {
 /**
  * KC-220. Which room a hook call belongs to.
  *
@@ -5754,8 +6207,8 @@ const __kc_m40 = (() => {
  */
 const { lstatSync } = __kc_node_fs;
 const { dirname, isAbsolute, resolve } = __kc_node_path;
-const { toolPath } = __kc_m37;
-const { findRoot, real } = __kc_m38;
+const { toolPath } = __kc_m38;
+const { findRoot, real } = __kc_m39;
 
 /** What a lookup says about one repository. `notConnected` means it has no room. */
 
@@ -5839,7 +6292,7 @@ return {
 })();
 
 // packages/adapter-shared/src/hook.ts
-const __kc_m41 = (() => {
+const __kc_m42 = (() => {
 /**
  * KC-220, KC-221, KC-224. Shared room hook handling.
  *
@@ -5852,12 +6305,12 @@ const __kc_m41 = (() => {
 const { createHmac } = __kc_node_crypto;
 const { existsSync } = __kc_node_fs;
 const { join } = __kc_node_path;
-const { describeFailure, FAIL_MODES, LIMITS, parseId } = __kc_m30;
-const { block, oneLine } = __kc_m36;
-const { createClient, createSend } = __kc_m33;
-const { canonical, classify } = __kc_m37;
-const { describe, findRoot, placer } = __kc_m38;
-const { fileName, openStore } = __kc_m39;
+const { describeFailure, FAIL_MODES, LIMITS, parseId } = __kc_m31;
+const { block, oneLine } = __kc_m37;
+const { createClient, createSend } = __kc_m34;
+const { canonical, classify } = __kc_m38;
+const { describe, findRoot, placer } = __kc_m39;
+const { fileName, openStore } = __kc_m40;
 
 
 
@@ -6484,15 +6937,15 @@ return {
   identified,
   gate,
   dispatch,
-  destructiveIn: __kc_m37.destructiveIn,
-  isReadTool: __kc_m37.isReadTool,
-  located: __kc_m37.located,
-  quoted: __kc_m37.quoted,
-  toolPath: __kc_m37.toolPath,
-  findRoot: __kc_m38.findRoot,
-  real: __kc_m38.real,
-  findRoom: __kc_m40.findRoom,
-  fileName: __kc_m39.fileName,
+  destructiveIn: __kc_m38.destructiveIn,
+  isReadTool: __kc_m38.isReadTool,
+  located: __kc_m38.located,
+  quoted: __kc_m38.quoted,
+  toolPath: __kc_m38.toolPath,
+  findRoot: __kc_m39.findRoot,
+  real: __kc_m39.real,
+  findRoom: __kc_m41.findRoom,
+  fileName: __kc_m40.fileName,
   answer,
   BLOCKED,
   classify,
@@ -6515,12 +6968,12 @@ return {
 })();
 
 // packages/adapter-codex/src/tools.ts
-const __kc_m42 = (() => {
+const __kc_m43 = (() => {
 /**
  * KC-221. Codex tool classification and confirmed outcomes.
  * Purity: pure. Reads only arguments and uses the supplied path resolver.
  */
-const { classify, isObject, located, quoted } = __kc_m41;
+const { classify, isObject, located, quoted } = __kc_m42;
 
 const own = 'mcp__koalacode__';
 const reads = [
@@ -6603,7 +7056,7 @@ return {
 })();
 
 // packages/adapter-codex/src/index.ts
-const __kc_m43 = (() => {
+const __kc_m44 = (() => {
 /**
  * KC-221. Local Codex hooks.
  * Purity: I/O through the shared adapter.
@@ -6611,8 +7064,8 @@ const __kc_m43 = (() => {
  */
 const { existsSync } = __kc_node_fs;
 const { isAbsolute, join, relative, resolve } = __kc_node_path;
-const { answer, BLOCKED, deny, dispatch, fileName, findRoom, gate, identified, isId, isObject, offline, placer, reasonOf, refuse, report, sessionEnd, sessionStart, silent, toolCall, toolDone, toolPath, userPrompt } = __kc_m41;
-const { describeTool, outcome, own, runsCli } = __kc_m42;
+const { answer, BLOCKED, deny, dispatch, fileName, findRoom, gate, identified, isId, isObject, offline, placer, reasonOf, refuse, report, sessionEnd, sessionStart, silent, toolCall, toolDone, toolPath, userPrompt } = __kc_m42;
+const { describeTool, outcome, own, runsCli } = __kc_m43;
 
 
 function validate(event        , run     ) {
@@ -6810,7 +7263,7 @@ return {
 })();
 
 // packages/cli/src/config/files.ts
-const __kc_m44 = (() => {
+const __kc_m45 = (() => {
 /**
  * KC-211. The user's koalacode config directory, which must never be inside a repository.
  *
@@ -6908,7 +7361,7 @@ return {
 })();
 
 // packages/cli/src/config/tool.ts
-const __kc_m45 = (() => {
+const __kc_m46 = (() => {
 /**
  * KC-211. Runs a local program found on an absolute PATH entry.
  *
@@ -6962,7 +7415,7 @@ return {
 })();
 
 // packages/cli/src/config/keychain.ts
-const __kc_m46 = (() => {
+const __kc_m47 = (() => {
 /**
  * KC-211. koalacode's own entries in the OS keychain: macOS `security`, Linux `secret-tool`.
  *
@@ -6972,7 +7425,7 @@ const __kc_m46 = (() => {
  * The account is a hex digest and the token has passed `isToken`, so neither can add a word or a
  * line to the command that `security -i` reads.
  */
-const { findProgram, runProgram } = __kc_m45;
+const { findProgram, runProgram } = __kc_m46;
 
 const SERVICE = 'koalacode';
 /** `security` exits with this when there is no such item. */
@@ -7054,7 +7507,7 @@ return {
 })();
 
 // packages/cli/src/config/record.ts
-const __kc_m47 = (() => {
+const __kc_m48 = (() => {
 /**
  * KC-211. The stored form of a room connection, without its token.
  *
@@ -7127,7 +7580,7 @@ return {
 })();
 
 // packages/cli/src/config/index.ts
-const __kc_m48 = (() => {
+const __kc_m49 = (() => {
 /**
  * KC-211. Which room a repository belongs to, and the token for it.
  *
@@ -7140,10 +7593,10 @@ const __kc_m48 = (() => {
 const { createHash } = __kc_node_crypto;
 const { realpathSync } = __kc_node_fs;
 const { join } = __kc_node_path;
-const { locateConfig, readPrivateFile, removeFile, writePrivateFile } = __kc_m44;
-const { findKeychain, isToken } = __kc_m46;
-const { isRoomRecord } = __kc_m47;
-const { findProgram, runProgram } = __kc_m45;
+const { locateConfig, readPrivateFile, removeFile, writePrivateFile } = __kc_m45;
+const { findKeychain, isToken } = __kc_m47;
+const { isRoomRecord } = __kc_m48;
+const { findProgram, runProgram } = __kc_m46;
 
 
 
@@ -7346,14 +7799,14 @@ return {
 })();
 
 // packages/adapter-codex/src/lookup.ts
-const __kc_m49 = (() => {
+const __kc_m50 = (() => {
 /**
  * Issue #60. I/O. Reads the room connection and git markers under one lookup deadline.
  */
 const { existsSync } = __kc_node_fs;
 const { join } = __kc_node_path;
-const { findRoot } = __kc_m41;
-const { loadConnection } = __kc_m48;
+const { findRoot } = __kc_m42;
+const { loadConnection } = __kc_m49;
 
 function roomLookup(now = Date.now, load = loadConnection)                  {
   const lookupEnd = now() + 2000;
@@ -7386,8 +7839,8 @@ return {
 const { randomUUID } = __kc_node_crypto;
 const { homedir } = __kc_node_os;
 const { join } = __kc_node_path;
-const { runHook } = __kc_m43;
-const { roomLookup } = __kc_m49;
+const { runHook } = __kc_m44;
+const { roomLookup } = __kc_m50;
 
 let input = '';
 for await (const chunk of process.stdin.setEncoding('utf8')) input += chunk;
