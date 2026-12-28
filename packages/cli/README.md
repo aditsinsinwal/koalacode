@@ -36,6 +36,7 @@ Neither question has a default. The remaining flags have suggestions.
   This sets the invite address and leaves the server configuration unchanged. If the server
   uses a private certificate authority, set `NODE_EXTRA_CA_CERTS` to the path of its PEM
   certificate bundle before starting the CLI on each computer that connects over HTTPS.
+  `NODE_TLS_REJECT_UNAUTHORIZED=0` does not turn the certificate check off.
 
 With `--json`, `tokenStore` identifies the owner token storage, `invites` lists each member's `name` and `link`, `notice` explains the link limits,
 and `remaining` lists names still to invite. If an invitation fails, the command exits nonzero
@@ -51,7 +52,9 @@ Clear any incomplete local connection with `koala uninstall` and run `koala init
 
 ## Joining a room
 
-`koala join <invite-link>`, run inside your repository, shows what it will store, asks, and trades
+`koala join`, run inside your repository at a terminal, asks for the invite link without showing
+it, so the link stays out of the shell history and the process list. `koala join <invite-link>`
+also works, and is the only way without a terminal. It shows what it will store, asks, and trades
 the link for your room token. `--yes` answers the question. The link must be
 `https://.../join#<code>`, or `http://` to this computer only. It works once.
 

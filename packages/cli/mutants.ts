@@ -1,6 +1,6 @@
 /**
- * KC-224. KC-226. KC-233. KC-240. KC-265. KC-267. Issue #81. Issue #85. Issue #131. Pure data.
- * Reads only the literal changes below, one per fresh copy.
+ * KC-224. KC-226. KC-233. KC-240. KC-265. KC-267. Issue #81. Issue #85. Issue #131. Issue #132.
+ * Pure data. Reads only the literal changes below, one per fresh copy.
  */
 import type { Mutant } from '../../scripts/kit/mutants.ts';
 
@@ -47,8 +47,8 @@ export const sendMutants = [
     'send.certificate',
     'certificate check',
     'http',
-    'request(target, { method: init.method, headers, agent })',
-    'request(target, { method: init.method, headers, agent, rejectUnauthorized: false })',
+    'request(target, { method: init.method, headers, agent, ...tls })',
+    'request(target, { method: init.method, headers, agent, ...tls, rejectUnauthorized: false })',
     'Accept any certificate.',
     'http',
   ),
@@ -92,8 +92,8 @@ export const sendMutants = [
     'send.proxy',
     'no proxy',
     'http',
-    'request(target, { method: init.method, headers, agent })',
-    'request(target, { method: init.method, headers })',
+    'request(target, { method: init.method, headers, agent, ...tls })',
+    'request(target, { method: init.method, headers, ...tls })',
     "Use Node's default agent, which follows a proxy named in the environment.",
     'http',
   ),
@@ -101,8 +101,8 @@ export const sendMutants = [
     'send.hostname',
     'certificate check',
     'http',
-    'request(target, { method: init.method, headers, agent })',
-    'request(target, { method: init.method, headers, agent, checkServerIdentity: () => undefined })',
+    'request(target, { method: init.method, headers, agent, ...tls })',
+    'request(target, { method: init.method, headers, agent, ...tls, checkServerIdentity: () => undefined })',
     'Accept a trusted certificate for another name.',
     'http',
   ),
@@ -960,11 +960,17 @@ export const commandMutants = [
     'everyday',
     'indent',
     // biome-ignore lint/suspicious/noTemplateCurlyInString: the source text the mutant changes
-    'display(item, `${indent}  `).slice(indent.length + 2))',
-    'display(item))',
+    'display(item, `${indent}  `, exact).slice(indent.length + 2))',
+    "display(item, '', exact))",
     'Line later lines of a text up with the fields, so text can pass for a field.',
   ),
-  command('everyday', 'escape-values', '.map(printable)', '', 'Print room values as they came.'),
+  command(
+    'everyday',
+    'escape-values',
+    '.map(strict ? printable : printableText)',
+    '',
+    'Print room values as they came.',
+  ),
   command(
     'everyday',
     'escape-labels',
@@ -1569,6 +1575,82 @@ export const revokeMutants = [
     '      timeoutMs: context.timeoutMs ?? 10_000,\n      fetch: globalThis.fetch,\n',
     'Send the revoke requests with fetch, which can follow a proxy (issue #85).',
   ),
+];
+
+/** Issue #132. Hidden characters written out, certificate checks kept, and the link asked for. */
+export const securityMutants: Mutant[] = [
+  {
+    id: 'cli.printable.drop',
+    gate: 'hidden characters written out',
+    file: 'packages/cli/src/errors.ts',
+    search: 'text.replace(HIDDEN, spelled)',
+    replacement: "text.replace(HIDDEN, '')",
+    description: 'Leave hidden characters out of a path instead of writing them out.',
+    test: 'packages/cli/test/framework.test.ts',
+  },
+  {
+    id: 'cli.printable.ignorable',
+    gate: 'hidden characters written out',
+    file: 'packages/cli/src/errors.ts',
+    search: '\\p{Zp}\\p{Default_Ignorable_Code_Point}]',
+    replacement: '\\p{Zp}]',
+    description: 'Print a Hangul filler and other invisible letters as they are.',
+    test: 'packages/cli/test/framework.test.ts',
+  },
+  {
+    id: 'cli.printable.text-emoji',
+    gate: 'hidden characters written out',
+    file: 'packages/cli/src/errors.ts',
+    search: 'EMOJI_PARTS.test(character) ? character : spelled(character)',
+    replacement: 'spelled(character)',
+    description: 'Write out the joiners and variation selectors of emoji in a note.',
+    test: 'packages/cli/test/everyday.test.ts',
+  },
+  {
+    id: 'cli.printable.text-bidi',
+    gate: 'hidden characters written out',
+    file: 'packages/cli/src/errors.ts',
+    search: 'EMOJI_PARTS.test(character) ? character : spelled(character)',
+    replacement: 'character',
+    description: 'Print bidirectional and control characters in a note as they are.',
+    test: 'packages/cli/test/everyday.test.ts',
+  },
+  {
+    id: 'cli.printable.strict-keys',
+    gate: 'hidden characters written out',
+    file: 'packages/cli/src/everyday.ts',
+    search: 'strict || STRICT_KEYS.test(key)',
+    replacement: 'strict',
+    description: 'Keep the joiners of emoji in a claimed glob, where they could hide a change.',
+    test: 'packages/cli/test/everyday.test.ts',
+  },
+  {
+    id: 'cli.tls.reject',
+    gate: 'certificate check kept',
+    file: 'packages/cli/src/client/http.ts',
+    search: "target.protocol === 'https:' ? { rejectUnauthorized: true } : {}",
+    replacement: '{}',
+    description: 'Let NODE_TLS_REJECT_UNAUTHORIZED=0 turn the certificate check off.',
+    test: 'packages/cli/test/http.test.ts',
+  },
+  {
+    id: 'cli.join.hidden',
+    gate: 'invite link asked for',
+    file: 'packages/cli/src/prompt.ts',
+    search: 'ask(question, true)',
+    replacement: 'ask(question)',
+    description: 'Show the invite link as it is typed.',
+    test: 'packages/cli/test/join.test.ts',
+  },
+  {
+    id: 'cli.join.no-terminal',
+    gate: 'invite link asked for',
+    file: 'packages/cli/src/join.ts',
+    search: 'if (args[0] === undefined && !prompt.interactive) {',
+    replacement: 'if (false) {',
+    description: 'Without a terminal or a link, fail without saying why.',
+    test: 'packages/cli/test/join.test.ts',
+  },
 ];
 
 /** Issue #131. `koala approve` and `koala deny` need a person at a terminal. */

@@ -1,9 +1,10 @@
 /**
- * KC-231. Issue #68. `koala join <invite-link>`, and `koala uninstall`, which removes what `join` added.
+ * KC-231. Issue #68. Issue #132. `koala join [<invite-link>]`, and `koala uninstall`, which removes
+ * what `join` added. Without the link, `join` asks for it at a terminal without showing it.
  *
  * Purity: I/O. Calls the server named in the link, and saves through `./config`.
- * Reads: the link, and koalacode's own files and keychain entries. Never anything of Claude Code's
- * or Codex's.
+ * Reads: the link, as an argument or typed, and koalacode's own files and keychain entries. Never
+ * anything of Claude Code's or Codex's.
  *
  * The invite code and the token are never put in output or errors.
  */
@@ -35,21 +36,33 @@ const unchanged = (value: object): Outcome => ({ ok: true, value, text: 'Nothing
 
 export const joinCommand: Command = {
   name: 'join',
-  summary: 'Join a room: koala join <invite-link>.',
+  summary: 'Join a room: koala join, which asks for the invite link, or koala join <invite-link>.',
   flags: { yes },
   maxArgs: 1,
   secretArgs: true,
   talksToRoom: true,
   peopleOnly: true,
   run: async ({ env, cwd, args, prompt, timeoutMs }) => {
-    const [link] = args;
-    const invite = link === undefined ? undefined : parseInvite(link);
+    if (args[0] === undefined && !prompt.interactive) {
+      return {
+        ok: false,
+        error: usageError(
+          'No invite link was given, and there is no terminal to ask for it.',
+          'Run `koala join` at a terminal, which asks for the link without showing it, or run `koala join <invite-link>`.',
+        ),
+      };
+    }
+    // Asked for, the link stays out of the process list and the shell history.
+    const link = args[0] ?? (await prompt.secret('Invite link (not shown as you type): '))?.trim();
+    const invite = link === undefined || link === '' ? undefined : parseInvite(link);
     if (!invite) {
       return {
         ok: false,
         error: usageError(
-          link === undefined ? 'No invite link was given.' : 'That is not an invite link.',
-          'Run `koala join <invite-link>` with the whole link, which starts with https:// and has `/join#` in it.',
+          link === undefined || link === ''
+            ? 'No invite link was given.'
+            : 'That is not an invite link.',
+          'Run `koala join` and paste the whole link, which starts with https:// and has `/join#` in it. `koala join <invite-link>` also works.',
         ),
       };
     }
