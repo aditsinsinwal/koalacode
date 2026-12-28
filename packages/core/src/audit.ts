@@ -9,7 +9,6 @@
 import type { RoomEvent } from './events.ts';
 import type { Id, RepoPath, Timestamp } from './ids.ts';
 import type { HumanPrincipal, Principal } from './principals.ts';
-import type { Result } from './result.ts';
 
 /** How far the clocks of a member and of the server may differ. */
 export const AUDIT_SLACK_MS = 5 * 60_000;
@@ -25,7 +24,7 @@ export interface AuditCommit {
   paths: RepoPath[];
 }
 
-/** An event that explains a change. */
+/** The newest event that explains a change. */
 export interface AuditSource {
   eventId: Id;
   actor: Principal;
@@ -35,7 +34,7 @@ export interface AuditSource {
 export interface AuditLease {
   leaseId: Id;
   fence: number;
-  /** Who held it, from the newest event about it at that time. */
+  /** From the newest event about it at that time: who it was kept for if it was pending, else on whose behalf it was held. */
   holder: HumanPrincipal;
 }
 
@@ -60,16 +59,17 @@ export interface AuditReport {
 }
 
 /** The first commit that can't be read: a time that is not one, or a hash given twice. */
-export type AuditRefusal = {
+export interface AuditRefusal {
+  ok: false;
   code: 'invalidCommit';
   sha: string;
   reason: 'bad-time' | 'duplicate';
-};
+}
 
 export function audit(
   _commits: readonly AuditCommit[],
   _events: readonly RoomEvent[],
-): Result<AuditReport, AuditRefusal> {
+): { ok: true; value: AuditReport } | AuditRefusal {
   return {
     ok: true,
     value: { findings: [], counts: { attributed: 0, offline: 0, unknown: 0, unattributed: 0 } },
