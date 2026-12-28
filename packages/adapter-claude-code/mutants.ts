@@ -2,6 +2,7 @@
  * KC-223. Pure data. Reads only the literal hook changes below.
  */
 import type { Mutant } from '../../scripts/kit/mutants.ts';
+import { cliMutants } from '../cli/mutants.ts';
 
 function change(
   id: string,
@@ -22,6 +23,7 @@ function change(
 }
 
 export const claudeCodeMutants = [
+  ...cliMutants,
   change(
     'deny',
     'deny',

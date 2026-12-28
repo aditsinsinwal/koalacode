@@ -18,10 +18,13 @@ import {
   roomError,
   usageError,
 } from './errors.ts';
+import { everydayCommands } from './everyday.ts';
 import { initCommand } from './init.ts';
 import { joinCommand, uninstallCommand } from './join.ts';
+import { memoryCommands } from './memory.ts';
 import { type Ask, createPrompt, type Prompt } from './prompt.ts';
 import { detectSession, type Session } from './session.ts';
+import { transferCommands } from './transfer.ts';
 
 export interface Io {
   env: NodeJS.ProcessEnv;
@@ -145,6 +148,9 @@ export const COMMANDS: readonly Command[] = [
   joinCommand,
   uninstallCommand,
   doctorCommand,
+  ...everydayCommands,
+  ...memoryCommands,
+  ...transferCommands,
 ];
 
 async function dispatch(argv: string[], io: Io, commands: Command[]): Promise<Outcome> {

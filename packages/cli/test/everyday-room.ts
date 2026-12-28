@@ -1,0 +1,89 @@
+/**
+ * KC-233. I/O confined to temporary repositories and a loopback room.
+ * Reads synthetic CLI results and saved test connections.
+ */
+import assert from 'node:assert/strict';
+import { join } from 'node:path';
+import type { TestContext } from 'node:test';
+import { startServer } from '../../server/src/index.ts';
+import { run } from '../src/cli.ts';
+import { createClient } from '../src/client/index.ts';
+import { loadConnection } from '../src/config/index.ts';
+import { type Sandbox, sandbox } from './sandbox.ts';
+
+function commands(box: Sandbox) {
+  async function execute(...args: string[]) {
+    let stdout = '';
+    let stderr = '';
+    const exit = await run(args, {
+      cwd: box.repo,
+      env: box.env,
+      ask: null,
+      stdout: (line) => {
+        stdout += line;
+      },
+      stderr: (line) => {
+        stderr += line;
+      },
+    });
+    return { exit, stdout, stderr };
+  }
+  function check(success: boolean) {
+    return async <T = Record<string, unknown>>(...args: string[]): Promise<T> => {
+      const result = await execute(...args, '--json');
+      assert.equal(result.exit === 0, success, result.stdout);
+      return JSON.parse(result.stdout) as T;
+    };
+  }
+  return { execute, call: check(true), fail: check(false) };
+}
+
+export async function room(t: TestContext) {
+  const box = sandbox();
+  const second = sandbox();
+  t.after(() => {
+    box.remove();
+    second.remove();
+  });
+  const started = await startServer({ file: join(box.root, 'room.db') });
+  assert.ok(started.ok);
+  const server = started.value;
+  t.after(() => server.close());
+  assert.ok(server.setupCode);
+  const owner = commands(box);
+  const secondName = 'member-two';
+  const created = await owner.call<{ invites: [{ link: string }] }>(
+    'init',
+    '--server',
+    server.url,
+    '--setup-code',
+    server.setupCode,
+    '--name',
+    'sample',
+    '--owner',
+    'member-one',
+    '--members',
+    `${secondName}:operator`,
+    '--retention',
+    '7,30',
+  );
+  const other = commands(second);
+  await other.call('join', created.invites[0].link, '--yes');
+  function connection(s: Sandbox) {
+    const saved = loadConnection(s.repo, { env: s.env, platform: process.platform });
+    assert.ok(saved.ok);
+    return saved.value;
+  }
+  const saved = connection(box);
+  const peer = connection(second);
+  return {
+    ...owner,
+    env: box.env,
+    memberId: saved.member.id,
+    secondCall: other.call,
+    secondName,
+    secondMemberId: peer.member.id,
+    client: createClient({ ...saved, client: 'cli' }),
+    secondClient: createClient({ ...peer, client: 'cli' }),
+  };
+}
