@@ -33,3 +33,13 @@ test('a closed room blocks reads during an outage', async (t) => {
   s.outage();
   assert.equal(output(await s.run('PreToolUse/read'))?.permissionDecision, 'deny');
 });
+
+test('an unlinked child cannot ask for a decision as the root', async (t) => {
+  const s = await setup(t);
+  s.script('POST /v1/sessions/{id}/subagents', {
+    status: 403,
+    body: { error: { code: 'principalUnresolved', params: { reason: 'unknown-subagent' } } },
+  });
+  assert.equal(output(await s.run('PreToolUse/subagent-read'))?.permissionDecision, 'deny');
+  assert.equal(s.sent('POST /v1/decide').length, 0);
+});

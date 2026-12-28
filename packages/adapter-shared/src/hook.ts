@@ -592,6 +592,18 @@ export async function gate(
     const started = await run.register();
     if (!started.ok) return stopped(started.error);
   }
+  if (run.agentId && !run.registered(run.agentId)) {
+    const result = await run.registerSubagent(run.agentId);
+    if (!result.ok) {
+      const reason = reasonOf(result.error);
+      if (reason) return offline(run, reason, read, allowed);
+      const { message, next } = describeFailure({
+        code: 'principalUnresolved',
+        params: { reason: 'unknown-subagent' },
+      });
+      return deny(`${message} ${next}`);
+    }
+  }
   const folder = placer(run.root, run.cwd)('.', true);
   /** Built for each question: registering again can change the salt, and leases change. */
   const request = () => {
