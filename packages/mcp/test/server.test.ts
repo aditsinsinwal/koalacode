@@ -1,5 +1,5 @@
 /**
- * KC-210. The MCP server over its stdio streams, against the stub room server.
+ * KC-210. The MCP server over its stdio streams, against stub and real room servers.
  *
  * Purity: I/O. Loopback only.
  * Reads: only its fixtures.
@@ -10,6 +10,7 @@ import { after, beforeEach, describe, test } from 'node:test';
 import { type Connect, runServer } from '@koalacode/mcp';
 import { startStub } from '../../cli/test/stub-server.ts';
 import { EXAMPLES } from '../../core/test/api-examples.ts';
+import { call, joined, newRoom, ok } from '../../server/test/http-helpers.ts';
 
 // Assembled, so the credential scanner does not take it for a real token.
 const TOKEN = `kc_${'canary'.repeat(6)}`;
@@ -581,6 +582,50 @@ describe('token canary', () => {
     assert.ok(!written.includes(TOKEN));
     assert.ok(!printed.includes(TOKEN));
   });
+});
+
+test('a viewer pages through the real room decisions newest first', async (t) => {
+  const room = await newRoom(t);
+  const viewer = await joined(room, 'reader', 'viewer');
+  for (const title of ['Earlier decision', 'Later decision']) {
+    ok(
+      await call(room, 'POST /v1/decisions', {
+        token: room.owner.token,
+        body: { title, text: 'Sample note' },
+      }),
+    );
+  }
+  ok(
+    await call(room, 'POST /v1/sessions', {
+      token: viewer.token,
+      body: {
+        sessionId: ENV.CLAUDE_CODE_SESSION_ID,
+        worktree: 'demo',
+        branch: 'sample',
+        client: 'claude-code',
+        model: 'unknown',
+      },
+    }),
+  );
+  const server = start(ENV, async () => ({
+    ok: true,
+    value: { serverUrl: room.server.url, token: viewer.token },
+  }));
+  t.after(async () => {
+    server.input.end();
+    await server.done;
+  });
+  const first = await server.call('list_decisions', { limit: 1 });
+  assert.equal(first.isError, false, first.text);
+  assert.match(first.text, /Later decision/);
+  assert.doesNotMatch(first.text, /Earlier decision/);
+  const cursor = /nextCursor: (\S+)/.exec(first.text)?.[1];
+  assert.ok(cursor && cursor !== 'null', first.text);
+  const last = await server.call('list_decisions', { cursor, limit: 1 });
+  assert.equal(last.isError, false, last.text);
+  assert.match(last.text, /Earlier decision/);
+  assert.doesNotMatch(last.text, /Later decision/);
+  assert.match(last.text, /nextCursor: null/);
 });
 
 test('ids changed by redaction never reach the room', async () => {
