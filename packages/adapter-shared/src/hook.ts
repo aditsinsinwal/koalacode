@@ -1,5 +1,5 @@
 /**
- * KC-220, KC-221. Shared room hook handling.
+ * KC-220, KC-221, KC-224. Shared room hook handling.
  *
  * Purity: I/O. Calls the room server through `koalacode/client`, and reads and writes `stateDir`.
  * Reads: the payload it is given, the repository of its room (the one `locate` gives, else the one
@@ -27,6 +27,7 @@ import {
   type ClientOptions,
   type ClientResult,
   createClient,
+  createSend,
   ID_PATTERN,
 } from 'koalacode/client';
 import { type Classification, canonical, classify } from './classify.ts';
@@ -61,6 +62,7 @@ export interface HookResult {
 }
 
 const DEFAULT_TIMEOUT_MS = 800;
+const send = createSend();
 /** Claude Code cuts `additionalContext` here, so we stay under it. */
 const CONTEXT_CHARS = 10_000;
 const NOTE_CHARS = 500;
@@ -190,10 +192,11 @@ function open(
         ? { model: undefined }
         : {}),
       timeoutMs: deps.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+      // Not `fetch`: a process's first `fetch` takes about 40 ms longer (KC-224).
       fetch: (url, init) =>
-        fetch(url, {
+        send(url, {
           ...init,
-          signal: AbortSignal.any([deadline, ...(init?.signal ? [init.signal] : [])]),
+          signal: AbortSignal.any([deadline, init.signal]),
         }),
     });
     return {
