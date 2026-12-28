@@ -6,7 +6,7 @@
           {
             "type": "command",
             "command": "node",
-            "args": ["${CLAUDE_PLUGIN_ROOT}/../src/main.ts", "SessionStart"],
+            "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/koala-hook.mjs", "SessionStart"],
             "timeout": 5
           }
         ]
@@ -18,7 +18,7 @@
           {
             "type": "command",
             "command": "node",
-            "args": ["${CLAUDE_PLUGIN_ROOT}/../src/main.ts", "UserPromptSubmit"],
+            "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/koala-hook.mjs", "UserPromptSubmit"],
             "timeout": 5
           }
         ]
@@ -31,7 +31,7 @@
           {
             "type": "command",
             "command": "node",
-            "args": ["${CLAUDE_PLUGIN_ROOT}/../src/main.ts", "PreToolUse"],
+            "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/koala-hook.mjs", "PreToolUse"],
             "timeout": 5
           }
         ]
@@ -42,7 +42,7 @@
           {
             "type": "command",
             "command": "node",
-            "args": ["${CLAUDE_PLUGIN_ROOT}/../src/main.ts", "PreToolUse"],
+            "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/koala-hook.mjs", "PreToolUse"],
             "timeout": 5,
             "onFailure": "block"
           }
@@ -55,7 +55,7 @@
           {
             "type": "command",
             "command": "node",
-            "args": ["${CLAUDE_PLUGIN_ROOT}/../src/main.ts", "PostToolUse"],
+            "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/koala-hook.mjs", "PostToolUse"],
             "timeout": 5
           }
         ]
@@ -67,7 +67,7 @@
           {
             "type": "command",
             "command": "node",
-            "args": ["${CLAUDE_PLUGIN_ROOT}/../src/main.ts", "PostToolUseFailure"],
+            "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/koala-hook.mjs", "PostToolUseFailure"],
             "timeout": 5
           }
         ]
@@ -79,7 +79,7 @@
           {
             "type": "command",
             "command": "node",
-            "args": ["${CLAUDE_PLUGIN_ROOT}/../src/main.ts", "SubagentStart"],
+            "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/koala-hook.mjs", "SubagentStart"],
             "timeout": 5
           }
         ]
@@ -91,7 +91,7 @@
           {
             "type": "command",
             "command": "node",
-            "args": ["${CLAUDE_PLUGIN_ROOT}/../src/main.ts", "SubagentStop"],
+            "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/koala-hook.mjs", "SubagentStop"],
             "timeout": 5
           }
         ]
@@ -103,7 +103,7 @@
           {
             "type": "command",
             "command": "node",
-            "args": ["${CLAUDE_PLUGIN_ROOT}/../src/main.ts", "Stop"],
+            "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/koala-hook.mjs", "Stop"],
             "timeout": 5
           }
         ]
@@ -115,7 +115,7 @@
           {
             "type": "command",
             "command": "node",
-            "args": ["${CLAUDE_PLUGIN_ROOT}/../src/main.ts", "SessionEnd"],
+            "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/koala-hook.mjs", "SessionEnd"],
             "timeout": 5
           }
         ]

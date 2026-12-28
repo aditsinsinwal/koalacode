@@ -22,6 +22,14 @@ The plugin runs from the clone, which must stay where it is. Do not copy the `pl
 install it through a marketplace: it uses code outside that folder, and Node does not run `.ts` files
 under `node_modules`.
 
+## Changing the hooks
+
+The hooks run `plugin/hooks/koala-hook.mjs`, one JavaScript file generated from `src/main.ts` and
+every module it imports, so that Node starts faster (issue #63). The TypeScript is the source of
+truth: never edit the generated file. After changing any module a hook uses, run
+`npm run build:hooks -w @koalacode/adapter-shared` and commit the result. A test in
+`packages/adapter-shared/test/bundle.test.ts` fails while the file is stale.
+
 In a folder with no room the hooks do nothing. State is kept in the plugin's data folder.
 
 ## Known limits
