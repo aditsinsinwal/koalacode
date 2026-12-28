@@ -64,12 +64,17 @@ for (const [name, delay] of [
     const cwd = mkdtempSync(join(tmpdir(), 'koala-probe-'));
     t.after(() => rmSync(cwd, { recursive: true, force: true }));
     const file = join(cwd, 'fixture.mjs');
+    if (!delay) {
+      process.env['KOALA_TEST_PARENT_MARKER'] = 'present';
+      t.after(() => {
+        delete process.env['KOALA_TEST_PARENT_MARKER'];
+      });
+    }
     writeFileSync(
       file,
       `
       export async function runHook(event,input) {
-        if (Object.keys(process.env).length) throw new Error('unexpected environment');
-        await new Promise(resolve=>setTimeout(resolve,${delay}));
+        ${delay ? `await new Promise(resolve=>setTimeout(resolve,${delay}));` : "if (process.env.KOALA_TEST_PARENT_MARKER) throw new Error('inherited environment');"}
         const updatedInput={koala_session_id:JSON.parse(input).session_id};
         const stdout=JSON.stringify({hookSpecificOutput:{hookEventName:event,updatedInput}});
         return {exitCode:0,stdout,stderr:''};

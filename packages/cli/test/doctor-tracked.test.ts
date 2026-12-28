@@ -4,6 +4,7 @@
  * Purity: I/O. Reads and writes only sandbox repositories.
  */
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, renameSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -46,6 +47,8 @@ test('doctor never follows links or inspects client sign-in files', (t) => {
   assert.match(skipped.message, /Skipped 3 tracked/);
   assert.match(skipped.message, /sign-in/);
   assert.match(skipped.message, /links/);
+  assert.match(skipped.message, /"link"/);
+  assert.equal(skipped.exit, undefined);
   assert.equal(checkTracked({ cwd, env: {} }).result, 'not_run');
 });
 
@@ -90,3 +93,36 @@ test('a non-UTF-8 tracked name retains its working copy bytes', {
   writeFileSync(file, TOKEN);
   assert.equal(checkTracked({ cwd, env }).result, 'failed');
 });
+
+test('doctor scans folders with decomposed accents', (t) => {
+  const { repo: cwd, git, env, remove } = sandbox();
+  t.after(remove);
+  const dir = join(cwd, 'cafe\u0301');
+  mkdirSync(dir);
+  writeFileSync(join(dir, 'file'), 'clean');
+  git(['add', '.']);
+  assert.equal(checkTracked({ cwd, env }).result, 'passed');
+});
+
+for (const conflict of [true, false]) {
+  test(
+    conflict ? 'doctor counts unmerged paths once' : 'doctor handles file lists over 1 MiB',
+    (t) => {
+      const { repo: cwd, env, remove } = sandbox();
+      t.after(remove);
+      const git = (args: string[], input: string) =>
+        execFileSync('git', args, { cwd, env, input, encoding: 'utf8' });
+      const hash = git(['hash-object', '-w', '--stdin'], conflict ? TOKEN : '').trim();
+      const entries = conflict
+        ? [2, 3].map((stage) => `100644 ${hash} ${stage}\tconflicted\n`)
+        : Array.from({ length: 5000 }, (_, i) => `100644 ${hash}\t${'a'.repeat(220)}${i}\n`);
+      git(['update-index', '--index-info'], entries.join(''));
+      const result = checkTracked({ cwd, env });
+      assert.equal(result.result, 'not_run');
+      assert.match(
+        result.message,
+        conflict ? /Skipped 1 tracked path.*unmerged.*conflicted/ : /Skipped 5000 tracked paths/,
+      );
+    },
+  );
+}

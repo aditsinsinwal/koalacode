@@ -6,7 +6,8 @@
  */
 
 import { spawnSync } from 'node:child_process';
-import { closeSync, constants, lstatSync, openSync, readSync, realpathSync } from 'node:fs';
+import { closeSync, constants, lstatSync, openSync, readSync } from 'node:fs';
+import { redact } from '@koalacode/core';
 import type { Context } from '../cli.ts';
 import { findProgram } from '../config/tool.ts';
 import type { Check } from '../doctor.ts';
@@ -36,9 +37,10 @@ const incomplete: Check = {
   next: 'Check that git is installed and run `koala doctor` in a readable repository.',
 };
 
-function containsToken(file: Buffer, buffer: Buffer) {
-  const parent = file.subarray(0, file.lastIndexOf(47));
-  if (!realpathSync.native(parent, { encoding: 'buffer' }).equals(parent)) return undefined;
+function containsToken(file: Buffer, start: number, buffer: Buffer) {
+  for (let i = file.indexOf(47, start); i >= 0; i = file.indexOf(47, i + 1)) {
+    if (!lstatSync(file.subarray(0, i)).isDirectory()) return undefined;
+  }
   const stat = lstatSync(file, { throwIfNoEntry: false });
   if (!stat?.isFile()) return undefined;
   const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
@@ -68,24 +70,32 @@ export function checkTracked({ cwd, env }: Pick<Context, 'cwd' | 'env'>): Check 
   if (staged.status === 0) return exposed;
   if (staged.status !== 1 || staged.stderr.length) return incomplete;
   const root = run('rev-parse', '--show-toplevel');
-  const files = run('ls-files', '--full-name', '-z', '--', ':/');
+  const files = run('ls-files', '--stage', '--full-name', '-z', '--', ':/');
   if (root.status !== 0 || files.status !== 0 || !root.stdout.length) return incomplete;
   const dir = root.stdout.subarray(0, -1);
   const slash = Buffer.from('/');
   const buffer = Buffer.alloc(65536);
   let skipped = 0;
+  const examples: string[] = [];
+  let conflict: Buffer | undefined;
   const reasons = new Set<string>();
   for (let start = 0; start < files.stdout.length; ) {
     const end = files.stdout.indexOf(0, start);
     if (end < 0) return incomplete;
-    const name = files.stdout.subarray(start, end);
+    const tab = files.stdout.indexOf(9, start);
+    if (tab <= start || tab >= end) return incomplete;
+    const name = files.stdout.subarray(tab + 1, end);
     start = end + 1;
     const base = name.subarray(name.lastIndexOf(47) + 1).toString('latin1');
-    if (signIn.some((pattern) => pattern.test(base))) {
+    if (files.stdout[tab - 1] !== 48) {
+      if (conflict?.equals(name)) continue;
+      conflict = name;
+      reasons.add('unmerged index entries');
+    } else if (signIn.some((pattern) => pattern.test(base))) {
       reasons.add('possible sign-in files');
     } else {
       try {
-        const found = containsToken(Buffer.concat([dir, slash, name]), buffer);
+        const found = containsToken(Buffer.concat([dir, slash, name]), dir.length + 1, buffer);
         if (found) return exposed;
         if (found === false) continue;
         reasons.add('links, missing files or non-regular files');
@@ -93,12 +103,14 @@ export function checkTracked({ cwd, env }: Pick<Context, 'cwd' | 'env'>): Check 
         reasons.add('unreadable paths');
       }
     }
+    if (examples.length < 3) examples.push(JSON.stringify(redact(name.toString()).slice(0, 120)));
     skipped++;
   }
   if (skipped)
     return {
-      ...incomplete,
-      message: `Skipped ${skipped} tracked ${skipped === 1 ? 'path' : 'paths'} because of ${[...reasons].join(' and ')}.`,
+      step,
+      result: 'not_run',
+      message: `Skipped ${skipped} tracked ${skipped === 1 ? 'path' : 'paths'} because of ${[...reasons].join(' and ')}. Examples: ${examples.join(', ')}.`,
       next: 'Review the skipped paths safely before sharing the repository.',
     };
   return {

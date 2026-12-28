@@ -82,6 +82,7 @@ test('health times out at 800 ms and incompatible versions stop authenticated ca
   const slow = await doctor('--json');
   assert.equal(slow.exit, EXIT.unreachable, slow.output);
   assert.equal(slow.check('health')?.result, 'failed');
+  assert.match(slow.check('failMode')?.message ?? '', /health check/);
   server.replies.set('GET /v1/health', { body: { ...body, apiVersion: '2.0' } });
   const skew = await doctor();
   assert.equal(skew.exit, EXIT.notSetUp);
@@ -95,6 +96,7 @@ test('permissions change only with --fix and never through links', async (t) => 
   chmodSync(path, 0o644);
   const unsafe = await doctor();
   assert.equal(unsafe.exit, EXIT.notSetUp);
+  assert.match(unsafe.output, /no usable token file/);
   assert.match(unsafe.output, /koala doctor --fix/);
   assert.equal(mode(), 0o644);
   assert.equal((await doctor('--fix', '--json')).exit, EXIT.ok);

@@ -69,7 +69,7 @@ export async function checkRoom({ cwd, env, session, flags }: Context): Promise<
   const skipped: Check = {
     step: 'failMode',
     result: 'not_run',
-    message: 'The room failure policy is unknown.',
+    message: 'Room failMode was not checked because the health check did not pass.',
     next: 'Check the room status with the owner.',
   };
   if (!saved.ok) {
@@ -111,8 +111,6 @@ export async function checkRoom({ cwd, env, session, flags }: Context): Promise<
       message: 'This room uses the keychain instead of a token file.',
     });
 
-  if (record.tokenStore !== 'file')
-    skipped.message = 'Room failMode: Not checked, because doctor does not open the keychain.';
   const options = {
     serverUrl: record.serverUrl,
     client: 'cli' as const,
@@ -171,7 +169,13 @@ export async function checkRoom({ cwd, env, session, flags }: Context): Promise<
     value: apiVersion,
     message: `The room server is reachable on API ${apiVersion}.`,
   });
-  if (!token) return [...checks, skipped];
+  if (!token) {
+    skipped.message =
+      record.tokenStore === 'file'
+        ? 'Room failMode was not checked because no usable token file was available.'
+        : 'Room failMode: Not checked, because doctor does not open the keychain.';
+    return [...checks, skipped];
+  }
   const status = await createClient({ ...options, token }).call('GET /v1/status');
   if (!status.ok) {
     const { message, next, exit } = roomError(status.error);
@@ -179,7 +183,15 @@ export async function checkRoom({ cwd, env, session, flags }: Context): Promise<
   }
   const mode = status.value.failMode;
   if (mode !== 'open' && mode !== 'open-reads' && mode !== 'closed')
-    return [...checks, { ...skipped, result: 'failed', exit: EXIT.notSetUp }];
+    return [
+      ...checks,
+      {
+        ...skipped,
+        message: 'The room returned an invalid failMode.',
+        result: 'failed',
+        exit: EXIT.notSetUp,
+      },
+    ];
   return [
     ...checks,
     { step: 'failMode', result: 'passed', value: mode, message: `The room's failMode is ${mode}.` },
