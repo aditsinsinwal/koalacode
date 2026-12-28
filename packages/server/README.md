@@ -9,7 +9,8 @@ The room server and its dashboard (`src/dashboard/`). It never calls a model.
 `src/checks.ts` holds every check on a request, in order, and runs before any handler.
 
 `src/dashboard` serves the pages under `/dashboard` ([D-124](../../docs/decisions/D-124-dashboard.md),
-[D-125](../../docs/decisions/D-125-dashboard-pages.md)). They have no
+[D-125](../../docs/decisions/D-125-dashboard-pages.md),
+[D-127](../../docs/decisions/D-127-dashboard-settings.md)). They have no
 JavaScript. A page gets its data only through `Checks.ask`, which runs the API's own checks and handlers as the
 member who is signed in. `html` in `src/dashboard/html.ts` escapes every value, so build all HTML with it.
 
