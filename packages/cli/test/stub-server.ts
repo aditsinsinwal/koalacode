@@ -61,7 +61,11 @@ export async function startProxy() {
   };
 }
 
-export async function startStub() {
+/**
+ * `keepAlive: false` closes each connection after its answer, so no request can be sent on one the
+ * stub is about to close. A busy machine can make that race likely (issue #68).
+ */
+export async function startStub({ keepAlive = true }: { keepAlive?: boolean } = {}) {
   const seen: Seen[] = [];
   const replies = new Map<string, Reply>();
   const usedInvites = new Set<string>();
@@ -96,6 +100,7 @@ export async function startStub() {
       setTimeout(() => {
         response.writeHead(reply.status ?? 200, {
           'content-type': 'application/json',
+          ...(keepAlive ? {} : { connection: 'close' }),
           ...reply.headers,
         });
         response.end(typeof reply.body === 'string' ? reply.body : JSON.stringify(reply.body));

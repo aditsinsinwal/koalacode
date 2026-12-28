@@ -190,6 +190,18 @@ export const sendMutants = [
   ),
 ];
 
+export const joinMutants: Mutant[] = [
+  {
+    id: 'cli.join.timeout',
+    gate: 'join deadline',
+    file: 'packages/cli/src/join.ts',
+    search: 'timeoutMs: timeoutMs ?? TIMEOUT_MS',
+    replacement: 'timeoutMs: TIMEOUT_MS',
+    description: 'Ignore the deadline the command was given (issue #68).',
+    test: 'packages/cli/test/join.test.ts',
+  },
+];
+
 export const idMutants = [
   change(
     'id.path',
