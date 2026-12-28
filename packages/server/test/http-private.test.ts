@@ -157,14 +157,11 @@ test('naming a hidden item is the same as naming one that does not exist', async
   }
   assert.deepEqual(dump(room.raw()), before, 'nothing changes');
 
-  // An event that a request names as its cause is kept only for those who can see it.
-  for (const [person, expected] of [
-    [dan, null],
-    [ben, logged[0]],
-  ] as const) {
+  // Everyone sees the event of a goal, so it names no hidden cause, also not for those who can see it.
+  for (const person of [dan, ben]) {
     const headers = { ...as(), 'Koala-Causation': logged[0] };
     await did(room, person, 'PUT /v1/goal', { headers, body: { text: 'x' } });
-    assert.equal(events(room).at(-1)?.causation_id, expected);
+    assert.equal(events(room).at(-1)?.causation_id, null);
   }
 });
 

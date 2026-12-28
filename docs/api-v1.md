@@ -98,13 +98,15 @@ agent session. This guards against mistakes. It is not a security boundary.
 - The same filter applies to every read, the brief and counts included. An item you can't see gives
   the same `notFound` as one that does not exist.
 - Leases and approvals are always visible to every member, even from a private session, because
-  others have to work around them. They hold paths and ids, never text. The same goes for their
-  events.
+  others have to work around them. They hold paths and ids, never text. Their events
+  are `shared`, also from a private session.
 - The goal, decisions and tasks have no channel, so every member sees them. The events `goal.set`,
   `decision.recorded`, `task.created` and `task.changed` are `shared` even from a private session. So
   are `handoff.posted` and `handoff.accepted` for a `shared` handoff.
-- An event is shown whole or not at all, so that its hash can be checked. Its `causation_id` or
-  `prev_hash` may therefore name an event you can't see.
+- An event is shown whole or not at all, so that its hash can be checked. Its `prev_hash` may therefore
+  be that of an event you can't see.
+- A `causation_id` is kept only if everyone who can see the new event can also see the one it names.
+  Otherwise it is `null`.
 
 ## Endpoints
 
@@ -2318,5 +2320,8 @@ characters, as it was sent. If redaction makes a text longer than its limit, the
 
 These will be added without changing anything above:
 
-- one-time sign-in links for the dashboard (KC-130);
-- what `koala audit` needs to compare git history with the log (KC-122).
+- one-time sign-in links for the dashboard (KC-130).
+
+`koala audit` needs no endpoint of its own. The client reads the whole log as an owner or operator, checks its
+chain with `verifyChain`, and gives it to `audit` in `packages/core` together with the git history (D-123). Where
+commits are missing, as in a shallow clone, the audit says `unknown` instead of guessing.

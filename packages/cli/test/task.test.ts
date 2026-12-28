@@ -7,6 +7,8 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { type TestContext, test } from 'node:test';
 import type { Lease, Task } from '@koalacode/core';
@@ -38,6 +40,65 @@ function commands(box: Sandbox) {
   return execute;
 }
 
+/** What the front does with one request: pass it on, drop it as a lost connection, or rewrite the answer. */
+type Action = undefined | 'drop' | ((body: string) => string);
+type Intercept = (method: string, path: string) => Action | Promise<Action>;
+
+/**
+ * A loopback server in front of the room, so a test can drop a request or change an answer the way
+ * a lost connection or a newer room would. It passes everything on until a test says otherwise.
+ */
+async function front(t: TestContext, target: string) {
+  const state: { intercept: Intercept } = { intercept: () => undefined };
+  const server = createServer(async (req, res) => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(chunk as Buffer);
+    const method = req.method ?? 'GET';
+    const path = req.url ?? '/';
+    const action = await state.intercept(method, path);
+    if (action === 'drop') {
+      req.socket.destroy();
+      return;
+    }
+    const headers: Record<string, string> = {};
+    for (const [name, value] of Object.entries(req.headers)) {
+      if (typeof value === 'string' && !['host', 'connection', 'content-length'].includes(name)) {
+        headers[name] = value;
+      }
+    }
+    const answer = await fetch(new URL(path, target), {
+      method,
+      headers,
+      ...(chunks.length > 0 && { body: Buffer.concat(chunks) }),
+    });
+    const text = await answer.text();
+    res.writeHead(answer.status, { 'content-type': answer.headers.get('content-type') ?? '' });
+    res.end(typeof action === 'function' ? action(text) : text);
+  });
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+  t.after(
+    () =>
+      new Promise<void>((done) => {
+        server.closeAllConnections();
+        server.close(() => done());
+      }),
+  );
+  const { port } = server.address() as AddressInfo;
+  return { url: `http://127.0.0.1:${port}`, state };
+}
+
+/** Rewrites each task in an answer listing tasks. */
+const rewriteTasks =
+  (change: (task: Record<string, unknown>) => void): Action =>
+  (body) => {
+    const parsed = JSON.parse(body) as { items: Record<string, unknown>[] };
+    for (const item of parsed.items) change(item);
+    return JSON.stringify(parsed);
+  };
+
+const isTaskList = (method: string, path: string) =>
+  method === 'GET' && path.startsWith('/v1/tasks');
+
 async function room(t: TestContext) {
   const box = sandbox();
   const second = sandbox();
@@ -50,10 +111,11 @@ async function room(t: TestContext) {
   const server = started.value;
   t.after(() => server.close());
   assert.ok(server.setupCode);
+  const proxy = await front(t, server.url);
   const koala = commands(box);
   const made = await koala([
     'init',
-    ...['--server', server.url, '--setup-code', server.setupCode, '--name', 'sample'],
+    ...['--server', proxy.url, '--setup-code', server.setupCode, '--name', 'sample'],
     ...['--owner', 'member-one', '--members', 'member-two:contributor', '--retention', '7,30'],
     '--json',
   ]);
@@ -102,6 +164,10 @@ async function room(t: TestContext) {
   return {
     box,
     koala,
+    /** Decides what the front does with each request, this test's own included. */
+    intercept: (rule: Intercept = () => undefined) => {
+      proxy.state.intercept = rule;
+    },
     /** The second member's `koala`, run in their own repository. */
     theirs: commands(second),
     git,
@@ -256,15 +322,14 @@ test('start refuses tasks that are closed, taken by someone else, or in a state 
 
   // A newer room could send a state this koala does not know, or leave a field out.
   const odd = await r.newTask(['odd/**']);
-  const send = globalThis.fetch;
   let rewrite: (task: Record<string, unknown>) => void = () => {};
-  t.mock.method(globalThis, 'fetch', async (...args: Parameters<typeof fetch>) => {
-    const response = await send(...args);
-    if (!String(args[0]).includes('/v1/tasks') || args[1]?.method !== 'GET') return response;
-    const body = (await response.json()) as { items: Record<string, unknown>[] };
-    for (const item of body.items) if (item['id'] === odd.id) rewrite(item);
-    return new Response(JSON.stringify(body), { status: 200 });
-  });
+  r.intercept((method, path) =>
+    isTaskList(method, path)
+      ? rewriteTasks((item) => {
+          if (item['id'] === odd.id) rewrite(item);
+        })
+      : undefined,
+  );
   rewrite = (item) => {
     item['state'] = 'paused';
   };
@@ -553,13 +618,9 @@ test('the draft parser keeps the three parts and nothing else', () => {
 // -- What a failed start leaves, and what it reports ---------------------------------------------
 
 /** Makes the room unreachable for the requests `when` picks, and passes the rest on. */
-function cutOff(t: TestContext, when: (url: string, method: string) => boolean) {
-  const send = globalThis.fetch;
-  const mocked = t.mock.method(globalThis, 'fetch', async (...args: Parameters<typeof fetch>) => {
-    if (when(String(args[0]), args[1]?.method ?? 'GET')) throw new TypeError('fetch failed');
-    return send(...args);
-  });
-  return () => mocked.mock.restore();
+function cutOff(r: Room, when: (path: string, method: string) => boolean) {
+  r.intercept((method, path) => (when(path, method) ? 'drop' : undefined));
+  return () => r.intercept();
 }
 
 /** A folder nothing can be made in. The sandbox can still remove it, as it stays empty. */
@@ -632,7 +693,7 @@ test('start says exactly what it could not undo, and starting again sets it righ
   const { id } = await r.newTask();
   // The room goes away after the claim, so neither the claim nor the task can be given back.
   let claimed = false;
-  const restore = cutOff(t, (url, method) => {
+  const restore = cutOff(r, (url, method) => {
     if (method === 'POST' && url.includes('/v1/leases')) claimed = true;
     return claimed && (method === 'DELETE' || method === 'PATCH');
   });
@@ -665,11 +726,9 @@ test('start reports a claim it could not give back, and keeps a branch with comm
   const { id } = await r.newTask();
   const branch = `koala/${id}`;
   // A branch with its own commit appears while the task is being taken, so `worktree add -b` fails.
-  const send = globalThis.fetch;
   let other = '';
-  t.mock.method(globalThis, 'fetch', async (...args: Parameters<typeof fetch>) => {
-    const method = args[1]?.method ?? 'GET';
-    if (method === 'DELETE') throw new TypeError('fetch failed');
+  r.intercept((method) => {
+    if (method === 'DELETE') return 'drop';
     if (method === 'PATCH' && other === '') {
       const tree = r.git(['rev-parse', 'HEAD^{tree}']).out;
       other = r.git([
@@ -678,10 +737,10 @@ test('start reports a claim it could not give back, and keeps a branch with comm
       ]).out;
       assert.ok(r.git(['branch', branch, other]).ok);
     }
-    return send(...args);
+    return undefined;
   });
   const result = await r.koala(['task', 'start', id]);
-  t.mock.restoreAll();
+  r.intercept();
   assert.equal(result.exit, 1);
   sentenceAndNext(result.stderr);
   assert.equal(r.git(['rev-parse', branch]).out, other, 'their commit is kept');
@@ -719,24 +778,21 @@ test('of two starts at once, one wins and keeps its claim', async (t) => {
   const r = await room(t);
   const { id } = await r.newTask();
   // Both read the task before either takes it.
-  const send = globalThis.fetch;
   let reads = 0;
   let release: () => void = () => {};
   const bothRead = new Promise<void>((done) => {
     release = done;
   });
-  t.mock.method(globalThis, 'fetch', async (...args: Parameters<typeof fetch>) => {
-    const method = args[1]?.method ?? 'GET';
-    const url = String(args[0]);
-    if (method === 'GET' && url.includes('/v1/tasks') && ++reads === 2) release();
+  r.intercept(async (method, path) => {
+    if (isTaskList(method, path) && ++reads === 2) release();
     if (method === 'PATCH') await bothRead;
-    return send(...args);
+    return undefined;
   });
   const results = await Promise.all([
     r.koala(['task', 'start', id]),
     r.koala(['task', 'start', id]),
   ]);
-  t.mock.restoreAll();
+  r.intercept();
   const exits = results.map(({ exit }) => exit).sort();
   assert.deepEqual(exits, [0, 1], JSON.stringify(results));
   const winner = results.find(({ exit }) => exit === 0);
@@ -754,18 +810,15 @@ test('of two starts at once, one wins and keeps its claim', async (t) => {
 test('start prints a title with control characters as plain text', async (t) => {
   const r = await room(t);
   const { id } = await r.newTask();
-  const send = globalThis.fetch;
-  t.mock.method(globalThis, 'fetch', async (...args: Parameters<typeof fetch>) => {
-    const response = await send(...args);
-    if (!String(args[0]).includes('/v1/tasks') || (args[1]?.method ?? 'GET') !== 'GET') {
-      return response;
-    }
-    const body = (await response.json()) as { items: Record<string, unknown>[] };
-    for (const item of body.items) item['title'] = 'Add\u001b[31m the\nendpoint';
-    return new Response(JSON.stringify(body), { status: 200 });
-  });
+  r.intercept((method, path) =>
+    isTaskList(method, path)
+      ? rewriteTasks((item) => {
+          item['title'] = 'Add\u001b[31m the\nendpoint';
+        })
+      : undefined,
+  );
   const result = await r.koala(['task', 'start', id]);
-  t.mock.restoreAll();
+  r.intercept();
   assert.equal(result.exit, 0, result.stderr);
   assert.ok(!result.stdout.includes('\u001b'), 'no escape code is printed');
   assert.match(result.stdout, new RegExp(`^Started task ${id}: Add\\[31m theendpoint$`, 'm'));
@@ -831,7 +884,7 @@ test('finish says so when a claim could not be released', async (t) => {
   const r = await room(t);
   const { id } = await r.newTask();
   const path = (await started(r, id)).worktree;
-  const restore = cutOff(t, (_url, method) => method === 'DELETE');
+  const restore = cutOff(r, (_url, method) => method === 'DELETE');
   const result = await r.koala(['task', 'finish', '--release-only'], { cwd: path });
   restore();
   assert.equal(result.exit, 1, result.stdout);

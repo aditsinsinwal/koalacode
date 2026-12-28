@@ -1,5 +1,6 @@
 /**
- * KC-224. KC-226. KC-233. KC-240. Pure data. Reads only the literal changes below, one per fresh copy.
+ * KC-224. KC-226. KC-233. KC-240. Issue #85. Pure data. Reads only the literal changes below, one
+ * per fresh copy.
  */
 import type { Mutant } from '../../scripts/kit/mutants.ts';
 
@@ -132,6 +133,50 @@ export const sendMutants = [
     'Wait forever for an answer that has no body.',
     'http',
   ),
+  ...[
+    ['cli', 'packages/cli/test/proxy.test.ts'],
+    ['mcp', 'packages/mcp/test/main.test.ts'],
+  ].map(
+    ([user = '', test = '']): Mutant => ({
+      id: `cli.client-fetch.${user}`,
+      gate: 'no proxy',
+      file: 'packages/cli/src/client/index.ts',
+      search: 'options.fetch ?? SEND',
+      replacement: 'options.fetch ?? globalThis.fetch',
+      description: `Send the ${user} requests with fetch, which can follow a proxy (issue #85).`,
+      test,
+    }),
+  ),
+  {
+    id: 'cli.client-fetch.init',
+    gate: 'no proxy',
+    file: 'packages/cli/src/init.ts',
+    search: 'createClient({ ...options, serverUrl, token: setup.value })',
+    replacement:
+      'createClient({ ...options, serverUrl, token: setup.value, fetch: globalThis.fetch })',
+    description: 'Send the setup code with fetch, which can follow a proxy (issue #85).',
+    test: 'packages/cli/test/proxy.test.ts',
+  },
+  {
+    id: 'cli.client-fetch.init-owner',
+    gate: 'no proxy',
+    file: 'packages/cli/src/init.ts',
+    search:
+      "const options = { client: 'cli', timeoutMs: 10_000, correlationId: randomUUID() } as const;",
+    replacement:
+      "const options = { client: 'cli', timeoutMs: 10_000, correlationId: randomUUID(), fetch: globalThis.fetch } as const;",
+    description: 'Send every init request, with the owner token, by fetch (issue #85).',
+    test: 'packages/cli/test/proxy.test.ts',
+  },
+  {
+    id: 'cli.client-fetch.everyday',
+    gate: 'no proxy',
+    file: 'packages/cli/src/everyday.ts',
+    search: '        timeoutMs: 10000,\n',
+    replacement: '        timeoutMs: 10000,\n        fetch: globalThis.fetch,\n',
+    description: 'Send the everyday commands with fetch, which can follow a proxy (issue #85).',
+    test: 'packages/cli/test/proxy.test.ts',
+  },
   ...['claude-code', 'codex'].map(
     (adapter): Mutant => ({
       id: `cli.hook-fetch.${adapter}`,
