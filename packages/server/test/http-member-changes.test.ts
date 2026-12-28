@@ -398,8 +398,10 @@ test('a new viewer loses the leases they hold and those kept for them, and nothi
 
   // An editor who stays one keeps them.
   setRule(room, 'role-change', { requiredFor: [] });
-  await changes(room, ana.id, { role: 'operator' }, { role: 'operator' });
-  assert.deepEqual(leases(), held);
+  for (const role of ['owner', 'contributor', 'operator'] as const) {
+    await changes(room, ana.id, { role }, { role });
+    assert.deepEqual(leases(), held, role);
+  }
   setRule(room, 'role-change', { requiredFor: ['owner'] });
 
   const log = await changes(room, ana.id, { role: 'viewer' }, { role: 'viewer' });
