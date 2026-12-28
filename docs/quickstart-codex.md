@@ -61,8 +61,11 @@ Skip this if someone sent you an invite link. It is the same for both clients.
 In your project's repository, in your own terminal (not one opened inside Codex), run:
 
 ```sh
-koala join '<invite-link>'
+koala join
 ```
+
+Paste the invite link when it asks. It isn't shown, and it stays out of your shell history.
+`koala join '<invite-link>'` also works.
 
 It lists what it will change: the invite it uses, where the room token goes (your keychain, or a
 file only you can read) and where the room's address goes. It changes nothing in Codex. Answer `y`:

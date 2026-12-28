@@ -7,8 +7,29 @@
 import { describeFailure, ERROR_CODES, type Failure, type Message } from '@koalacode/core';
 import type { ConfigCode } from './config/index.ts';
 
-/** Removes control, bidirectional and zero-width characters, which can rewrite a terminal. */
-export const printable = (text: string) => text.replace(/[\p{C}\p{Zl}\p{Zp}]/gu, '');
+/** Control, bidirectional, zero-width, separator and other invisible characters. */
+const HIDDEN = /[\p{C}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/gu;
+/** The joiner and the variation selectors, which emoji such as a red heart are made of. */
+const EMOJI_PARTS = /[\u200d\ufe00-\ufe0f\u{e0100}-\u{e01ef}]/u;
+
+/** Writes one character out, such as `\u{200b}`. */
+const spelled = (character: string) => `\\u{${character.codePointAt(0)?.toString(16)}}`;
+
+/**
+ * For a path, glob, command, id or name: anything someone claims or approves. Writes every hidden
+ * character out, such as `\u{200b}`, as the dashboard does in a path (D-124, 10). They could
+ * rewrite a terminal, and without them one path could pass for another.
+ */
+export const printable = (text: string) => text.replace(HIDDEN, spelled);
+
+/**
+ * For free text such as notes and titles. As `printable`, but emoji keep their joiners and variation
+ * selectors, so ❤️ stays as it is. Controls and bidirectional characters are still written out.
+ */
+export const printableText = (text: string) =>
+  text.replace(HIDDEN, (character) =>
+    EMOJI_PARTS.test(character) ? character : spelled(character),
+  );
 
 export const EXIT = {
   ok: 0,

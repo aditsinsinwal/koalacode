@@ -6,24 +6,28 @@ import { randomUUID } from 'node:crypto';
 import type { Command, Context, Flag } from './cli.ts';
 import { type Client, type ClientResult, createClient } from './client/index.ts';
 import { loadConnection } from './config/index.ts';
-import { localError, printable, roomError, usageError } from './errors.ts';
+import { localError, printable, printableText, roomError, usageError } from './errors.ts';
 
-function display(value: unknown, indent = ''): string {
+/** Fields that name something to claim or approve, whose hidden characters are all written out. */
+const STRICT_KEYS = /glob|path|command|branch|worktree|name|^id$|Id$/i;
+
+function display(value: unknown, indent = '', strict = false): string {
   if (Array.isArray(value))
-    return value.map((item) => display(item, indent)).join('\n\n') || `${indent}None`;
+    return value.map((item) => display(item, indent, strict)).join('\n\n') || `${indent}None`;
   if (value && typeof value === 'object') {
     return (
       Object.entries(value)
         .map(([key, item]) => {
           const label = key.replace(/[A-Z]/g, (letter) => ` ${letter.toLowerCase()}`);
+          const exact = strict || STRICT_KEYS.test(key);
           return (
             indent +
             printable(label) +
             ': ' +
             (item && typeof item === 'object'
-              ? `\n${display(item, `${indent}  `)}`
+              ? `\n${display(item, `${indent}  `, exact)}`
               : // Later lines go deeper than this item's fields, so text cannot pass for one.
-                display(item, `${indent}  `).slice(indent.length + 2))
+                display(item, `${indent}  `, exact).slice(indent.length + 2))
           );
         })
         .join('\n') || 'Done.'
@@ -33,7 +37,7 @@ function display(value: unknown, indent = ''): string {
     indent +
     String(value ?? '—')
       .split('\n')
-      .map(printable)
+      .map(strict ? printable : printableText)
       .join(`\n${indent}  `)
   );
 }

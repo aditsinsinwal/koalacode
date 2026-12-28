@@ -5,7 +5,8 @@
  *
  * Purity: I/O. Sends one request to the URL it is given and to nothing else.
  * Reads: only its arguments. Certificates are checked against Node's roots and
- * `NODE_EXTRA_CA_CERTS`, as `fetch` does. It ignores proxy settings in the environment.
+ * `NODE_EXTRA_CA_CERTS`, as `fetch` does, but always: `NODE_TLS_REJECT_UNAUTHORIZED=0` does not turn
+ * the check off. It ignores proxy settings in the environment.
  *
  * Like `fetch` with `redirect: 'error'`, it never follows a redirect and fails on one instead.
  */
@@ -86,7 +87,10 @@ export function createSend(maxBytes = ANSWER_BYTES): Send {
       };
       const onAbort = () => fail(init.signal.reason);
 
-      const req = request(target, { method: init.method, headers, agent });
+      // Set, not left to the default, which `NODE_TLS_REJECT_UNAUTHORIZED=0` turns off: the token
+      // would go to whoever answers. A private CA still works through `NODE_EXTRA_CA_CERTS`.
+      const tls = target.protocol === 'https:' ? { rejectUnauthorized: true } : {};
+      const req = request(target, { method: init.method, headers, agent, ...tls });
       init.signal.addEventListener('abort', onAbort, { once: true });
       req.on('error', fail);
       // Also a `101` or another answer that Node hands over without a body.

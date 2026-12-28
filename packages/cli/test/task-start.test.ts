@@ -199,7 +199,8 @@ test('start prints a title with control characters as plain text', async (t) => 
   r.intercept();
   assert.equal(result.exit, 0, result.stderr);
   assert.ok(!result.stdout.includes('\u001b'), 'no escape code is printed');
-  assert.match(result.stdout, new RegExp(`^Started task ${id}: Add\\[31m theendpoint$`, 'm'));
+  const shown = String.raw`Add\u{1b}[31m the\u{a}endpoint`;
+  assert.ok(result.stdout.includes(`Started task ${id}: ${shown}\n`), result.stdout);
 });
 
 test("start prints the claim's end time as plain text", async (t) => {
@@ -214,7 +215,11 @@ test("start prints the claim's end time as plain text", async (t) => {
   r.intercept();
   assert.equal(result.exit, 0, result.stderr);
   assert.ok(!result.stdout.includes('\u001b'), 'no escape code is printed');
-  assert.match(result.stdout, /^Claimed: src\/api\/\*\* until 2030\[31mlater, kept for you/m);
+  const shown = String.raw`2030\u{1b}[31m\u{a}later`;
+  assert.ok(
+    result.stdout.includes(`Claimed: src/api/** until ${shown}, kept for you`),
+    result.stdout,
+  );
 });
 
 test('an agent session is refused before anything changes', async (t) => {
