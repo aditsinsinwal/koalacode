@@ -1,5 +1,5 @@
 /**
- * KC-230. Create a room and invite its members.
+ * KC-230. KC-267. Create a room and invite its members.
  * Purity: I/O through prompts, the local server and koalacode's private files.
  * Reads: flags, terminal answers, git metadata and server replies.
  */
@@ -35,7 +35,8 @@ const invalid = (message: string, next = 'Run `koala help init` for the accepted
 
 const choices = `${RETENTION_DAY_CHOICES.join(', ')} days, a custom number of days (1–${LIMITS.retentionDays.max}), or until-deleted (keep until I delete it)`;
 
-function retention(value: string | undefined): Retention | undefined {
+/** One retention value, as `--retention` and `koala settings retention` take it. */
+export function retention(value: string | undefined): Retention | undefined {
   if (value === 'until-deleted') return { keep: 'until-deleted' };
   if (!value || !/^[1-9]\d*$/.test(value) || Number(value) > LIMITS.retentionDays.max)
     return undefined;

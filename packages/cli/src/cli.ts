@@ -1,13 +1,15 @@
 /**
- * KC-211. The `koala` command framework: commands, flags, output and exit codes.
+ * KC-211. KC-240. KC-265. KC-267. The `koala` command framework: commands, flags, output and exit codes.
  *
  * Purity: I/O through the `Io` it is given.
  * Reads: the arguments, the environment it is given, and this package's manifest.
  *
- * Only freshly issued invite links from init and revoke may include an invite code.
+ * Only freshly issued invite links from init and revoke may include an invite code, and only the
+ * link of `koala dashboard` its sign-in code.
  */
 import { readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
+import { dashboardCommand } from './dashboard.ts';
 import { doctorCommand } from './doctor.ts';
 import {
   type CliError,
@@ -25,7 +27,10 @@ import { memoryCommands } from './memory.ts';
 import { type Ask, createPrompt, type Prompt } from './prompt.ts';
 import { revokeCommand } from './revoke.ts';
 import { detectSession, type Session } from './session.ts';
+import { settingsCommand } from './settings.ts';
+import { taskCommand } from './task.ts';
 import { transferCommands } from './transfer.ts';
+import { watchCommands } from './watch.ts';
 
 export interface Io {
   env: NodeJS.ProcessEnv;
@@ -43,18 +48,25 @@ export interface Io {
 export interface Flag {
   type: 'string' | 'boolean';
   description: string;
+  /** A string flag that may be given more than once. Every value is in `Context.lists`. */
+  multiple?: boolean;
 }
 
 export interface Context {
   env: NodeJS.ProcessEnv;
   cwd: string;
   flags: Record<string, string | boolean>;
+  /** Every value of each flag marked `multiple`, in order. */
+  lists?: Record<string, string[]>;
   args: string[];
   prompt: Prompt;
   /** Set for commands that talk to the room. */
   session: Session | null;
   /** The terminal's width, when the output reaches one. */
   columns?: number | undefined;
+  /** For a command that writes while it runs, such as `koala watch`. Tokens are hidden. */
+  stdout?: ((text: string) => void) | undefined;
+  stderr?: ((text: string) => void) | undefined;
   /** How long to wait for the room, when not the command's own default. */
   timeoutMs?: number | undefined;
 }
@@ -63,6 +75,8 @@ export type Outcome =
   /** `value` is what `--json` prints. `text` is for a person. */
   | { ok: true; value: unknown; text: string; exit?: number }
   | { ok: true; invitations: Invitations }
+  /** Printed as it is, once, so the link works, as invite links are. Nothing else is. */
+  | { ok: true; signIn: SignIn }
   | { ok: false; error: CliError; invitations?: Invitations };
 
 export interface Invitations {
@@ -72,6 +86,12 @@ export interface Invitations {
   remaining: string[];
   /** Set by `koala revoke`: whose tokens were cancelled. `tokensRevoked` is `null` when unknown. */
   revoked?: { memberId: string; name: string; tokensRevoked: number | null };
+}
+
+export interface SignIn {
+  link: string;
+  expiresAt: string;
+  notice: string;
 }
 
 export interface Command {
@@ -97,11 +117,15 @@ const VERSION_FLAG: Record<string, Flag> = {
   version: { type: 'boolean', description: 'Show the version.' },
 };
 
-/** Hides room tokens, and the code in an invite link. */
+/** Dashboard codes as core's redaction finds them, so a name such as `dash_board` stays. */
+const DASHBOARD_CODE = /(?<![A-Za-z0-9])dash_[\w-]{32,}/g;
+
+/** Hides room tokens, the code in an invite link, and dashboard codes. */
 export const redact = (text: string) =>
   text
     .replace(/kc_[A-Za-z0-9_-]+/g, 'kc_[redacted]')
-    .replace(/(\/join#)[^\s"'`]+/g, '$1[redacted]');
+    .replace(/(\/join#)[^\s"'`]+/g, '$1[redacted]')
+    .replace(DASHBOARD_CODE, 'dash_[redacted]');
 
 function version(): string {
   const manifest = new URL('../package.json', import.meta.url);
@@ -160,9 +184,13 @@ export const COMMANDS: readonly Command[] = [
   uninstallCommand,
   doctorCommand,
   revokeCommand,
+  dashboardCommand,
+  settingsCommand,
   ...everydayCommands,
   ...memoryCommands,
   ...transferCommands,
+  taskCommand,
+  ...watchCommands,
 ];
 
 async function dispatch(argv: string[], io: Io, commands: Command[]): Promise<Outcome> {
@@ -181,6 +209,7 @@ async function dispatch(argv: string[], io: Io, commands: Command[]): Promise<Ou
   });
 
   const given: Record<string, string | boolean> = {};
+  const lists: Record<string, string[]> = {};
   const args: string[] = [];
   const refuse = (message: string): Outcome => ({ ok: false, error: usageError(message) });
   for (const token of tokens) {
@@ -198,6 +227,7 @@ async function dispatch(argv: string[], io: Io, commands: Command[]): Promise<Ou
         return refuse(`${shown} needs a value.`);
       }
       given[token.name] = token.value;
+      if (flag.multiple) lists[token.name] = [...(lists[token.name] ?? []), token.value];
     }
   }
   if (args.length > (command?.maxArgs ?? 0)) {
@@ -232,10 +262,13 @@ async function dispatch(argv: string[], io: Io, commands: Command[]): Promise<Ou
     env: io.env,
     cwd: io.cwd,
     flags: given,
+    lists,
     args,
     session,
     prompt: createPrompt(given, given['json'] ? null : io.ask),
     columns: io.columns,
+    stdout: (text) => io.stdout(redact(text)),
+    stderr: (text) => io.stderr(redact(text)),
     timeoutMs: io.timeoutMs,
   });
 }
@@ -265,6 +298,12 @@ export async function run(
         ? 'The owner token is in a file only you can read.'
         : 'The owner token is in your keychain.';
     io.stdout(`${[...links, invitations.notice, storage].join('\n')}\n`);
+  }
+  if (outcome.ok && 'signIn' in outcome) {
+    // The only place a dashboard code is printed. Redacting it would break the link.
+    const { signIn } = outcome;
+    io.stdout(json ? `${JSON.stringify(signIn)}\n` : `${signIn.link}\n${signIn.notice}\n`);
+    return EXIT.ok;
   }
   if (outcome.ok) {
     if ('invitations' in outcome) {

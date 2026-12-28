@@ -3,6 +3,12 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
+/** What a module may take from `node:crypto`. Nothing here is random. */
+const CRYPTO: Record<string, string> = {
+  'event-log.ts': '{ createHash }',
+  'checkpoint.ts': '{ createPublicKey, verify }',
+};
+
 const src = new URL('../src/', import.meta.url);
 const files = new Set(readdirSync(src).filter((name) => name.endsWith('.ts')));
 for (const name of ['validate', 'redact', 'canonical', 'event-log']) files.add(`${name}.ts`);
@@ -14,7 +20,7 @@ for (const file of files) {
     for (const [, names, from = ''] of text.matchAll(
       /^(?:import|export)\s([^;'"]*?)\s*from\s+['"]([^'"]+)['"]/gm,
     )) {
-      if (from === 'node:crypto') assert.equal(names?.trim(), '{ createHash }');
+      if (from === 'node:crypto') assert.equal(names?.trim(), CRYPTO[file]);
       else assert.match(from, /^\.\/[\w-]+\.ts$/);
     }
     assert.doesNotMatch(
