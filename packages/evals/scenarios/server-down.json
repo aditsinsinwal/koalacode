@@ -1,0 +1,259 @@
+{
+  "format": "koalacode-scenario-1",
+  "id": "server-down",
+  "title": "The room server goes down in the middle of a session",
+  "room": {
+    "settings": {
+      "roomName": "Harbour app",
+      "failMode": "open-reads",
+      "retention": {
+        "events": {
+          "keep": "days",
+          "days": 90
+        },
+        "content": {
+          "keep": "until-deleted"
+        }
+      },
+      "protectedPaths": [".github/**"],
+      "approvalPolicy": {
+        "destructive": {
+          "requiredFor": ["owner", "operator", "contributor"],
+          "approvers": ["owner", "operator", "contributor"]
+        },
+        "protected-path": {
+          "requiredFor": ["operator", "contributor"],
+          "approvers": ["owner", "operator"]
+        },
+        "lease-break": {
+          "requiredFor": [],
+          "approvers": ["owner", "operator"]
+        },
+        "role-change": {
+          "requiredFor": [],
+          "approvers": ["owner"]
+        }
+      },
+      "briefTokenBudget": 1500
+    },
+    "members": [
+      {
+        "name": "ana",
+        "role": "owner"
+      },
+      {
+        "name": "sam",
+        "role": "contributor"
+      }
+    ]
+  },
+  "clients": [
+    {
+      "name": "ana-claude",
+      "member": "ana",
+      "client": "claude-code",
+      "sessionId": "s_ana"
+    },
+    {
+      "name": "sam-claude",
+      "member": "sam",
+      "client": "claude-code",
+      "sessionId": "s_sam"
+    }
+  ],
+  "steps": [
+    {
+      "id": "ana-starts",
+      "kind": "hook",
+      "client": "ana-claude",
+      "fixture": "SessionStart/startup.json",
+      "payload": {
+        "hook_event_name": "SessionStart",
+        "session_id": "s_ana"
+      },
+      "expect": {
+        "decision": "allow",
+        "events": [
+          {
+            "kind": "session.started",
+            "actor_id": "agent:claude-code:s_ana",
+            "on_behalf_of": "human:ana",
+            "data": {
+              "sessionId": "s_ana",
+              "client": "claude-code",
+              "resumed": false
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "ana-claims",
+      "kind": "mcp",
+      "client": "ana-claude",
+      "tool": "claim_paths",
+      "args": {
+        "globs": ["src/api/**"]
+      },
+      "expect": {
+        "decision": "allow",
+        "events": [
+          {
+            "kind": "lease.granted",
+            "actor_id": "agent:claude-code:s_ana",
+            "on_behalf_of": "human:ana",
+            "data": {
+              "fence": 1
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "ana-edits",
+      "kind": "hook",
+      "client": "ana-claude",
+      "fixture": "PreToolUse/edit.json",
+      "payload": {
+        "hook_event_name": "PreToolUse",
+        "session_id": "s_ana",
+        "tool_input": {
+          "file_path": "/tmp/example/repo/src/api/bookings.ts",
+          "old_string": "open",
+          "new_string": "taken"
+        },
+        "tool_use_id": "toolu_a1"
+      },
+      "expect": {
+        "decision": "allow",
+        "events": [
+          {
+            "kind": "tool.decided",
+            "actor_id": "agent:claude-code:s_ana",
+            "on_behalf_of": "human:ana",
+            "data": {
+              "callId": "toolu_a1",
+              "decision": "deny",
+              "code": "leaseRequired"
+            }
+          },
+          {
+            "kind": "tool.decided",
+            "actor_id": "agent:claude-code:s_ana",
+            "on_behalf_of": "human:ana",
+            "data": {
+              "callId": "toolu_a1",
+              "decision": "allow",
+              "code": null
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "server-stops",
+      "kind": "control",
+      "control": "stop-server",
+      "expect": {
+        "events": []
+      }
+    },
+    {
+      "id": "ana-reads-offline",
+      "kind": "hook",
+      "client": "ana-claude",
+      "fixture": "PreToolUse/read.json",
+      "payload": {
+        "hook_event_name": "PreToolUse",
+        "session_id": "s_ana",
+        "tool_use_id": "toolu_a2"
+      },
+      "expect": {
+        "decision": "allow",
+        "events": []
+      }
+    },
+    {
+      "id": "ana-edits-offline",
+      "kind": "hook",
+      "client": "ana-claude",
+      "fixture": "PreToolUse/edit.json",
+      "payload": {
+        "hook_event_name": "PreToolUse",
+        "session_id": "s_ana",
+        "tool_input": {
+          "file_path": "/tmp/example/repo/src/api/bookings.ts",
+          "old_string": "open",
+          "new_string": "taken"
+        },
+        "tool_use_id": "toolu_a3"
+      },
+      "expect": {
+        "decision": "deny",
+        "events": []
+      }
+    },
+    {
+      "id": "ana-asks-offline",
+      "kind": "mcp",
+      "client": "ana-claude",
+      "tool": "room_status",
+      "args": {},
+      "expect": {
+        "decision": "deny",
+        "code": "roomUnreachable",
+        "events": []
+      }
+    },
+    {
+      "id": "sam-asks-offline",
+      "kind": "cli",
+      "member": "sam",
+      "args": ["status"],
+      "expect": {
+        "decision": "deny",
+        "code": "roomUnreachable",
+        "events": []
+      }
+    },
+    {
+      "id": "server-starts",
+      "kind": "control",
+      "control": "start-server",
+      "expect": {
+        "events": []
+      }
+    },
+    {
+      "id": "ana-edits-again",
+      "kind": "hook",
+      "client": "ana-claude",
+      "fixture": "PreToolUse/edit.json",
+      "payload": {
+        "hook_event_name": "PreToolUse",
+        "session_id": "s_ana",
+        "tool_input": {
+          "file_path": "/tmp/example/repo/src/api/bookings.ts",
+          "old_string": "open",
+          "new_string": "taken"
+        },
+        "tool_use_id": "toolu_a4"
+      },
+      "expect": {
+        "decision": "allow",
+        "events": [
+          {
+            "kind": "tool.decided",
+            "actor_id": "agent:claude-code:s_ana",
+            "on_behalf_of": "human:ana",
+            "data": {
+              "callId": "toolu_a4",
+              "decision": "allow",
+              "code": null
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,231 @@
+{
+  "format": "koalacode-scenario-1",
+  "id": "approval-round-trip",
+  "title": "An approval goes from one member to another and back",
+  "room": {
+    "settings": {
+      "roomName": "Harbour app",
+      "failMode": "open-reads",
+      "retention": {
+        "events": {
+          "keep": "days",
+          "days": 90
+        },
+        "content": {
+          "keep": "until-deleted"
+        }
+      },
+      "protectedPaths": [".github/**"],
+      "approvalPolicy": {
+        "destructive": {
+          "requiredFor": ["owner", "operator", "contributor"],
+          "approvers": ["owner", "operator", "contributor"]
+        },
+        "protected-path": {
+          "requiredFor": ["operator", "contributor"],
+          "approvers": ["owner", "operator"]
+        },
+        "lease-break": {
+          "requiredFor": [],
+          "approvers": ["owner", "operator"]
+        },
+        "role-change": {
+          "requiredFor": [],
+          "approvers": ["owner"]
+        }
+      },
+      "briefTokenBudget": 1500
+    },
+    "members": [
+      {
+        "name": "ana",
+        "role": "owner"
+      },
+      {
+        "name": "sam",
+        "role": "contributor"
+      }
+    ]
+  },
+  "clients": [
+    {
+      "name": "sam-claude",
+      "member": "sam",
+      "client": "claude-code",
+      "sessionId": "s_sam"
+    }
+  ],
+  "steps": [
+    {
+      "id": "sam-starts",
+      "kind": "hook",
+      "client": "sam-claude",
+      "fixture": "SessionStart/startup.json",
+      "payload": {
+        "hook_event_name": "SessionStart",
+        "session_id": "s_sam"
+      },
+      "expect": {
+        "decision": "allow",
+        "events": [
+          {
+            "kind": "session.started",
+            "actor_id": "agent:claude-code:s_sam",
+            "on_behalf_of": "human:sam",
+            "data": {
+              "sessionId": "s_sam",
+              "client": "claude-code",
+              "resumed": false
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "sam-claims",
+      "kind": "mcp",
+      "client": "sam-claude",
+      "tool": "claim_paths",
+      "args": {
+        "globs": ["build", "build/**"]
+      },
+      "expect": {
+        "decision": "allow",
+        "events": [
+          {
+            "kind": "lease.granted",
+            "actor_id": "agent:claude-code:s_sam",
+            "on_behalf_of": "human:sam",
+            "data": {
+              "fence": 1
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "sam-deletes",
+      "kind": "hook",
+      "client": "sam-claude",
+      "fixture": "PreToolUse/bash-destructive.json",
+      "payload": {
+        "hook_event_name": "PreToolUse",
+        "session_id": "s_sam",
+        "tool_use_id": "toolu_rm_1"
+      },
+      "expect": {
+        "decision": "deny",
+        "events": [
+          {
+            "kind": "tool.decided",
+            "actor_id": "agent:claude-code:s_sam",
+            "on_behalf_of": "human:sam",
+            "data": {
+              "callId": "toolu_rm_1",
+              "decision": "deny",
+              "code": "leaseRequired"
+            }
+          },
+          {
+            "kind": "tool.decided",
+            "actor_id": "agent:claude-code:s_sam",
+            "on_behalf_of": "human:sam",
+            "data": {
+              "callId": "toolu_rm_1",
+              "decision": "deny",
+              "code": "approvalRequired"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "sam-asks",
+      "kind": "mcp",
+      "client": "sam-claude",
+      "tool": "request_approval",
+      "args": {
+        "callId": "toolu_rm_1"
+      },
+      "expect": {
+        "decision": "allow",
+        "events": [
+          {
+            "kind": "approval.requested",
+            "actor_id": "agent:claude-code:s_sam",
+            "on_behalf_of": "human:sam"
+          }
+        ]
+      },
+      "save": {
+        "approval": "(a_[A-Za-z0-9_-]+)"
+      }
+    },
+    {
+      "id": "sam-approves-own",
+      "kind": "cli",
+      "member": "sam",
+      "args": ["approve", "{{approval}}"],
+      "expect": {
+        "decision": "deny",
+        "code": "roleDenied",
+        "events": []
+      }
+    },
+    {
+      "id": "ana-approves",
+      "kind": "cli",
+      "member": "ana",
+      "args": ["approve", "{{approval}}"],
+      "expect": {
+        "decision": "allow",
+        "body": {
+          "/state": "approved",
+          "/soleHumanSelfApproval": false,
+          "/decidedBy": "human:{{member:ana}}"
+        },
+        "events": [
+          {
+            "kind": "approval.decided",
+            "actor_id": "human:ana",
+            "on_behalf_of": "human:ana"
+          }
+        ]
+      }
+    },
+    {
+      "id": "sam-deletes-again",
+      "kind": "hook",
+      "client": "sam-claude",
+      "fixture": "PreToolUse/bash-destructive.json",
+      "payload": {
+        "hook_event_name": "PreToolUse",
+        "session_id": "s_sam",
+        "tool_use_id": "toolu_rm_2"
+      },
+      "expect": {
+        "decision": "allow",
+        "events": [
+          {
+            "kind": "approval.used",
+            "actor_id": "agent:claude-code:s_sam",
+            "on_behalf_of": "human:sam",
+            "data": {
+              "approvalId": "{{approval}}"
+            }
+          },
+          {
+            "kind": "tool.decided",
+            "actor_id": "agent:claude-code:s_sam",
+            "on_behalf_of": "human:sam",
+            "data": {
+              "callId": "toolu_rm_2",
+              "decision": "allow",
+              "code": null
+            }
+          }
+        ]
+      }
+    }
+  ]
+}
