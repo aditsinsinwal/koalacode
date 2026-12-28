@@ -1,5 +1,5 @@
 /**
- * KC-113. KC-119. KC-126. Leases: reading, claiming, giving back and breaking them (D-113).
+ * KC-113. KC-119. KC-126. KC-150. Leases: reading, claiming, giving back and breaking them (D-113, D-131).
  *
  * Reads and writes: the store, through the transaction it is given.
  */
@@ -32,8 +32,13 @@ export function claimLease(
   const claimed = need(core.claimLease(table, claimant, { leaseId: newId('l'), ...call.body }));
   const { lease, outcome } = claimed;
   tx.applyLeases(claimed);
-  const held = globsHeld(tx.leaseTable().leases, claimant.memberId);
-  if (held > core.LIMITS.memberGlobs && held > globsHeld(table.leases, claimant.memberId)) {
+  const before = heldBy(table.leases, claimant.memberId);
+  const held = heldBy(tx.leaseTable().leases, claimant.memberId);
+  if (held.length > core.LIMITS.memberLeases && held.length > before.length) {
+    refuseInput('globs', 'too-many');
+  }
+  const characters = globsIn(held);
+  if (characters > core.LIMITS.memberGlobs && characters > globsIn(before)) {
     refuseInput('globs', 'too-long');
   }
 
@@ -49,13 +54,13 @@ export function claimLease(
   return lease;
 }
 
-/** Characters in the globs of a member's leases, with those kept for them. */
-function globsHeld(leases: readonly Lease[], memberId: Id): number {
-  return leases
-    .filter((lease) => (lease.reservedFor ?? lease.memberId) === memberId)
-    .flatMap(({ globs }) => globs)
-    .reduce((sum, glob) => sum + Array.from(glob).length, 0);
-}
+/** A member's leases, with those kept for them. */
+const heldBy = (leases: readonly Lease[], memberId: Id): Lease[] =>
+  leases.filter((lease) => (lease.reservedFor ?? lease.memberId) === memberId);
+
+/** Characters in the globs of these leases. */
+const globsIn = (leases: readonly Lease[]): number =>
+  leases.flatMap(({ globs }) => globs).reduce((sum, glob) => sum + Array.from(glob).length, 0);
 
 export function releaseLease(
   call: Call<'DELETE /v1/leases/{id}'>,

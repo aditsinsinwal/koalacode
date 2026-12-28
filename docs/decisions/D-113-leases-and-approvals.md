@@ -41,6 +41,7 @@ how it finds the call that an approval is asked for.
   0.06 to 0.08 s for each of them, and the slowest `POST /v1/decide`, with 200 paths of 64 parts, 0.8 to 1 s. Ordinary
   globs are far from this. KC-115 then measured up to 0.145 s for each member. All of these are from before D-120, which halved
   both limits, so a claim takes between a quarter and a third of that. It also decides that the room gets no limit of its own.
+- None of this counted leases. A member with very many short ones made every decision slow, so D-131 limits their number.
 
 ## Considered
 

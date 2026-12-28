@@ -1,0 +1,610 @@
+{
+  "format": "koalacode-scenario-1",
+  "id": "three-stage-handoff",
+  "title": "Work passes between two members three times",
+  "room": {
+    "settings": {
+      "roomName": "Harbour app",
+      "failMode": "open-reads",
+      "retention": {
+        "events": {
+          "keep": "days",
+          "days": 90
+        },
+        "content": {
+          "keep": "until-deleted"
+        }
+      },
+      "protectedPaths": [".github/**"],
+      "approvalPolicy": {
+        "destructive": {
+          "requiredFor": ["owner", "operator", "contributor"],
+          "approvers": ["owner", "operator", "contributor"]
+        },
+        "protected-path": {
+          "requiredFor": ["operator", "contributor"],
+          "approvers": ["owner", "operator"]
+        },
+        "lease-break": {
+          "requiredFor": [],
+          "approvers": ["owner", "operator"]
+        },
+        "role-change": {
+          "requiredFor": [],
+          "approvers": ["owner"]
+        }
+      },
+      "briefTokenBudget": 1500
+    },
+    "members": [
+      {
+        "name": "ana",
+        "role": "owner"
+      },
+      {
+        "name": "sam",
+        "role": "contributor"
+      }
+    ]
+  },
+  "clients": [
+    {
+      "name": "ana-claude",
+      "member": "ana",
+      "client": "claude-code",
+      "sessionId": "s_ana"
+    },
+    {
+      "name": "sam-claude",
+      "member": "sam",
+      "client": "claude-code",
+      "sessionId": "s_sam"
+    }
+  ],
+  "steps": [
+    {
+      "id": "ana-starts",
+      "kind": "hook",
+      "client": "ana-claude",
+      "fixture": "SessionStart/startup.json",
+      "payload": {
+        "hook_event_name": "SessionStart",
+        "session_id": "s_ana"
+      },
+      "expect": {
+        "decision": "allow",
+        "events": [
+          {
+            "kind": "session.started",
+            "actor_id": "agent:claude-code:s_ana",
+            "on_behalf_of": "human:ana",
+            "data": {
+              "sessionId": "s_ana",
+              "client": "claude-code",
+              "resumed": false
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "sam-starts",
+      "kind": "hook",
+      "client": "sam-claude",
+      "fixture": "SessionStart/startup.json",
+      "payload": {
+        "hook_event_name": "SessionStart",
+        "session_id": "s_sam"
+      },
+      "expect": {
+        "decision": "allow",
+        "events": [
+          {
+            "kind": "session.started",
+            "actor_id": "agent:claude-code:s_sam",
+            "on_behalf_of": "human:sam",
+            "data": {
+              "sessionId": "s_sam",
+              "client": "claude-code",
+              "resumed": false
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "ana-claims",
+      "kind": "mcp",
+      "client": "ana-claude",
+      "tool": "claim_paths",
+      "args": {
+        "globs": ["src/api/**"]
+      },
+      "expect": {
+        "decision": "allow",
+        "events": [
+          {
+            "kind": "lease.granted",
+            "actor_id": "agent:claude-code:s_ana",
+            "on_behalf_of": "human:ana",
+            "data": {
+              "fence": 1
+            }
+          }
+        ]
+      },
+      "save": {
+        "lease": "(l_[A-Za-z0-9_-]+)"
+      }
+    },
+    {
+      "id": "ana-edits",
+      "kind": "hook",
+      "client": "ana-claude",
+      "fixture": "PreToolUse/edit.json",
+      "payload": {
+        "hook_event_name": "PreToolUse",
+        "session_id": "s_ana",
+        "tool_input": {
+          "file_path": "/tmp/example/repo/src/api/bookings.ts",
+          "old_string": "open",
+          "new_string": "taken"
+        },
+        "tool_use_id": "toolu_a1"
+      },
+      "expect": {
+        "decision": "allow",
+        "events": [
+          {
+            "kind": "tool.decided",
+            "actor_id": "agent:claude-code:s_ana",
+            "on_behalf_of": "human:ana",
+            "data": {
+              "callId": "toolu_a1",
+              "decision": "deny",
+              "code": "leaseRequired"
+            }
+          },
+          {
+            "kind": "tool.decided",
+            "actor_id": "agent:claude-code:s_ana",
+            "on_behalf_of": "human:ana",
+            "data": {
+              "callId": "toolu_a1",
+              "decision": "allow",
+              "code": null
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "ana-hands-to-sam",
+      "kind": "mcp",
+      "client": "ana-claude",
+      "tool": "post_handoff",
+      "args": {
+        "toMemberId": "{{member:sam}}",
+        "done": "Stage one done.",
+        "remaining": "Stage two.",
+        "openQuestions": "None.",
+        "leaseIds": ["{{lease}}"]
+      },
+      "expect": {
+        "decision": "allow",
+        "events": [
+          {
+            "kind": "lease.pending",
+            "actor_id": "agent:claude-code:s_ana",
+            "on_behalf_of": "human:ana",
+            "data": {
+              "reservedFor": "{{member:sam}}"
+            }
+          },
+          {
+            "kind": "handoff.posted",
+            "actor_id": "agent:claude-code:s_ana",
+            "on_behalf_of": "human:ana",
+            "data": {
+              "toMemberId": "{{member:sam}}"
+            }
+          }
+        ]
+      },
+      "save": {
+        "first": "(h_[A-Za-z0-9_-]+)"
+      }
+    },
+    {
+      "id": "sam-reads-first",
+      "kind": "mcp",
+      "client": "sam-claude",
+      "tool": "read_handoffs",
+      "args": {
+        "toMe": true
+      },
+      "expect": {
+        "decision": "allow",
+        "present": ["Stage one done."],
+        "events": []
+      }
+    },
+    {
+      "id": "sam-accepts-first",
+      "kind": "api",
+      "client": "sam-claude",
+      "method": "POST",
+      "path": "/v1/handoffs/{{first}}/accept",
+      "body": {},
+      "expect": {
+        "decision": "allow",
+        "body": {
+          "/handoff/state": "accepted",
+          "/leases/0/holder": "agent:claude-code:s_sam"
+        },
+        "events": [
+          {
+            "kind": "lease.taken-over",
+            "actor_id": "agent:claude-code:s_sam",
+            "on_behalf_of": "human:sam"
+          },
+          {
+            "kind": "handoff.accepted",
+            "actor_id": "agent:claude-code:s_sam",
+            "on_behalf_of": "human:sam"
+          }
+        ]
+      }
+    },
+    {
+      "id": "sam-edits",
+      "kind": "hook",
+      "client": "sam-claude",
+      "fixture": "PreToolUse/edit.json",
+      "payload": {
+        "hook_event_name": "PreToolUse",
+        "session_id": "s_sam",
+        "tool_input": {
+          "file_path": "/tmp/example/repo/src/api/bookings.ts",
+          "old_string": "open",
+          "new_string": "taken"
+        },
+        "tool_use_id": "toolu_s1"
+      },
+      "expect": {
+        "decision": "allow",
+        "events": [
+          {
+            "kind": "tool.decided",
+            "actor_id": "agent:claude-code:s_sam",
+            "on_behalf_of": "human:sam",
+            "data": {
+              "callId": "toolu_s1",
+              "decision": "deny",
+              "code": "leaseRequired"
+            }
+          },
+          {
+            "kind": "tool.decided",
+            "actor_id": "agent:claude-code:s_sam",
+            "on_behalf_of": "human:sam",
+            "data": {
+              "callId": "toolu_s1",
+              "decision": "allow",
+              "code": null
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "ana-is-blocked",
+      "kind": "hook",
+      "client": "ana-claude",
+      "fixture": "PreToolUse/edit.json",
+      "payload": {
+        "hook_event_name": "PreToolUse",
+        "session_id": "s_ana",
+        "tool_input": {
+          "file_path": "/tmp/example/repo/src/api/bookings.ts",
+          "old_string": "open",
+          "new_string": "taken"
+        },
+        "tool_use_id": "toolu_a2"
+      },
+      "expect": {
+        "decision": "deny",
+        "events": [
+          {
+            "kind": "tool.decided",
+            "actor_id": "agent:claude-code:s_ana",
+            "on_behalf_of": "human:ana",
+            "data": {
+              "callId": "toolu_a2",
+              "decision": "deny",
+              "code": "staleFence"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "sam-hands-back",
+      "kind": "mcp",
+      "client": "sam-claude",
+      "tool": "post_handoff",
+      "args": {
+        "toMemberId": "{{member:ana}}",
+        "done": "Stage two done.",
+        "remaining": "Stage three.",
+        "openQuestions": "None.",
+        "leaseIds": ["{{lease}}"]
+      },
+      "expect": {
+        "decision": "allow",
+        "events": [
+          {
+            "kind": "lease.pending",
+            "actor_id": "agent:claude-code:s_sam",
+            "on_behalf_of": "human:sam",
+            "data": {
+              "reservedFor": "{{member:ana}}"
+            }
+          },
+          {
+            "kind": "handoff.posted",
+            "actor_id": "agent:claude-code:s_sam",
+            "on_behalf_of": "human:sam",
+            "data": {
+              "toMemberId": "{{member:ana}}"
+            }
+          }
+        ]
+      },
+      "save": {
+        "second": "(h_[A-Za-z0-9_-]+)"
+      }
+    },
+    {
+      "id": "ana-accepts-second",
+      "kind": "api",
+      "client": "ana-claude",
+      "method": "POST",
+      "path": "/v1/handoffs/{{second}}/accept",
+      "body": {},
+      "expect": {
+        "decision": "allow",
+        "body": {
+          "/handoff/state": "accepted",
+          "/leases/0/holder": "agent:claude-code:s_ana"
+        },
+        "events": [
+          {
+            "kind": "lease.taken-over",
+            "actor_id": "agent:claude-code:s_ana",
+            "on_behalf_of": "human:ana"
+          },
+          {
+            "kind": "handoff.accepted",
+            "actor_id": "agent:claude-code:s_ana",
+            "on_behalf_of": "human:ana"
+          }
+        ]
+      }
+    },
+    {
+      "id": "ana-edits-again",
+      "kind": "hook",
+      "client": "ana-claude",
+      "fixture": "PreToolUse/edit.json",
+      "payload": {
+        "hook_event_name": "PreToolUse",
+        "session_id": "s_ana",
+        "tool_input": {
+          "file_path": "/tmp/example/repo/src/api/bookings.ts",
+          "old_string": "open",
+          "new_string": "taken"
+        },
+        "tool_use_id": "toolu_a3"
+      },
+      "expect": {
+        "decision": "allow",
+        "events": [
+          {
+            "kind": "tool.decided",
+            "actor_id": "agent:claude-code:s_ana",
+            "on_behalf_of": "human:ana",
+            "data": {
+              "callId": "toolu_a3",
+              "decision": "deny",
+              "code": "leaseRequired"
+            }
+          },
+          {
+            "kind": "tool.decided",
+            "actor_id": "agent:claude-code:s_ana",
+            "on_behalf_of": "human:ana",
+            "data": {
+              "callId": "toolu_a3",
+              "decision": "allow",
+              "code": null
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "ana-sends-third",
+      "kind": "cli",
+      "member": "ana",
+      "args": [
+        "handoff",
+        "send",
+        "sam",
+        "--done",
+        "Stage three done.",
+        "--remaining",
+        "Ship it.",
+        "--questions",
+        "None.",
+        "--leases",
+        "{{lease}}",
+        "--confirm"
+      ],
+      "expect": {
+        "decision": "allow",
+        "events": [
+          {
+            "kind": "lease.pending",
+            "actor_id": "human:ana",
+            "on_behalf_of": "human:ana",
+            "data": {
+              "reservedFor": "{{member:sam}}"
+            }
+          },
+          {
+            "kind": "handoff.posted",
+            "actor_id": "human:ana",
+            "on_behalf_of": "human:ana",
+            "data": {
+              "toMemberId": "{{member:sam}}"
+            }
+          }
+        ]
+      },
+      "save": {
+        "third": "/id"
+      }
+    },
+    {
+      "id": "sam-lists",
+      "kind": "cli",
+      "member": "sam",
+      "args": ["handoff", "list"],
+      "expect": {
+        "decision": "allow",
+        "present": ["Stage three done."],
+        "events": []
+      }
+    },
+    {
+      "id": "sam-accepts-third",
+      "kind": "cli",
+      "member": "sam",
+      "args": ["handoff", "accept", "{{third}}"],
+      "expect": {
+        "decision": "allow",
+        "body": {
+          "/handoff/state": "accepted"
+        },
+        "events": [
+          {
+            "kind": "lease.taken-over",
+            "actor_id": "human:sam",
+            "on_behalf_of": "human:sam"
+          },
+          {
+            "kind": "handoff.accepted",
+            "actor_id": "human:sam",
+            "on_behalf_of": "human:sam"
+          }
+        ]
+      }
+    },
+    {
+      "id": "sam-claims",
+      "kind": "mcp",
+      "client": "sam-claude",
+      "tool": "claim_paths",
+      "args": {
+        "globs": ["src/api/**"]
+      },
+      "expect": {
+        "decision": "allow",
+        "events": [
+          {
+            "kind": "lease.taken-over",
+            "actor_id": "agent:claude-code:s_sam",
+            "on_behalf_of": "human:sam",
+            "data": {
+              "fence": 5,
+              "from": "human:{{member:sam}}"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "sam-edits-stale",
+      "kind": "hook",
+      "client": "sam-claude",
+      "fixture": "PreToolUse/edit.json",
+      "payload": {
+        "hook_event_name": "PreToolUse",
+        "session_id": "s_sam",
+        "tool_input": {
+          "file_path": "/tmp/example/repo/src/api/bookings.ts",
+          "old_string": "open",
+          "new_string": "taken"
+        },
+        "tool_use_id": "toolu_s2"
+      },
+      "expect": {
+        "decision": "deny",
+        "events": [
+          {
+            "kind": "tool.decided",
+            "actor_id": "agent:claude-code:s_sam",
+            "on_behalf_of": "human:sam",
+            "data": {
+              "callId": "toolu_s2",
+              "decision": "deny",
+              "code": "staleFence"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "sam-edits-last",
+      "kind": "hook",
+      "client": "sam-claude",
+      "fixture": "PreToolUse/edit.json",
+      "payload": {
+        "hook_event_name": "PreToolUse",
+        "session_id": "s_sam",
+        "tool_input": {
+          "file_path": "/tmp/example/repo/src/api/bookings.ts",
+          "old_string": "open",
+          "new_string": "taken"
+        },
+        "tool_use_id": "toolu_s3"
+      },
+      "expect": {
+        "decision": "allow",
+        "events": [
+          {
+            "kind": "tool.decided",
+            "actor_id": "agent:claude-code:s_sam",
+            "on_behalf_of": "human:sam",
+            "data": {
+              "callId": "toolu_s3",
+              "decision": "deny",
+              "code": "leaseRequired"
+            }
+          },
+          {
+            "kind": "tool.decided",
+            "actor_id": "agent:claude-code:s_sam",
+            "on_behalf_of": "human:sam",
+            "data": {
+              "callId": "toolu_s3",
+              "decision": "allow",
+              "code": null
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

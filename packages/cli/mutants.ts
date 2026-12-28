@@ -1,6 +1,6 @@
 /**
- * KC-224. KC-226. KC-233. KC-240. KC-265. Issue #81. Issue #85. Issue #132. Pure data. Reads only the literal
- * changes below, one per fresh copy.
+ * KC-224. KC-226. KC-233. KC-240. KC-265. KC-267. Issue #81. Issue #85. Issue #132. Pure data.
+ * Reads only the literal changes below, one per fresh copy.
  */
 import type { Mutant } from '../../scripts/kit/mutants.ts';
 
@@ -900,6 +900,15 @@ function command(
   };
 }
 export const commandMutants = [
+  {
+    id: 'cli.refusal-exit',
+    gate: 'Everyday room refusals reach the shell',
+    file: 'packages/cli/src/main.ts',
+    search: 'process.exitCode = await run(',
+    replacement: 'await run(',
+    description: 'Print refusals but discard the exit code.',
+    test: 'packages/cli/test/refusal.test.ts',
+  },
   command(
     'everyday',
     'people',
@@ -1642,4 +1651,60 @@ export const securityMutants: Mutant[] = [
     description: 'Without a terminal or a link, fail without saying why.',
     test: 'packages/cli/test/join.test.ts',
   },
+];
+
+function settings(id: string, search: string, replacement: string, description: string): Mutant {
+  return {
+    id: `cli.settings.${id}`,
+    gate: 'koala settings retention',
+    file: 'packages/cli/src/settings.ts',
+    search,
+    replacement,
+    description,
+    test: 'packages/cli/test/settings.test.ts',
+  };
+}
+export const settingsMutants = [
+  settings(
+    'people',
+    '  peopleOnly: true,',
+    '  peopleOnly: false,',
+    'Change retention in an agent session.',
+  ),
+  settings(
+    'shorter',
+    'days(next[kind]) < days(now[kind])',
+    'days(next[kind]) > days(now[kind])',
+    'Ask before a longer time, and not before a shorter one.',
+  ),
+  settings(
+    'until-deleted',
+    "kept.keep === 'days' ? kept.days : Number.POSITIVE_INFINITY",
+    "kept.keep === 'days' ? kept.days : 0",
+    'Treat "until I delete it" as the shortest time.',
+  ),
+  settings(
+    'needs-yes',
+    '      if (!agreed.ok) {',
+    '      if (false) {',
+    'Take no answer for no, and say nothing changed, instead of asking for `--yes`.',
+  ),
+  settings(
+    'for-good',
+    "export const FOR_GOOD = 'Nobody can bring it back, except from a backup.';",
+    "export const FOR_GOOD = 'You can change it back later.';",
+    'Ask without saying the data cannot come back.',
+  ),
+  settings(
+    'checked-first',
+    '      if (!parsed) {',
+    "      if (typeof flag !== 'string') {",
+    'Send a value that is not one of the choices.',
+  ),
+  settings(
+    'whole-value',
+    'const next: RetentionSettings = { ...now, ...chosen };',
+    'const next = chosen as RetentionSettings;',
+    'Send only the kind that was given, which the room refuses.',
+  ),
 ];
