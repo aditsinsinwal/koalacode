@@ -41,7 +41,7 @@ import type {
 } from './settings.ts';
 
 /** `major.minor`. Adding to the contract raises the minor. The major is the `/v1` in every path. */
-export const API_VERSION = '1.3';
+export const API_VERSION = '1.4';
 
 /** Request headers, besides `Authorization` and `Content-Type`. */
 export const HEADERS = {
@@ -289,8 +289,11 @@ export interface Api {
     response: { recorded: { clientEventId: Id; eventId: Id }[] };
   };
   'GET /v1/events': {
-    /** `after` is an `event_id`. Without it, the oldest events come first. */
-    query: { after?: Id; limit?: number };
+    /**
+     * `after` is the last `event_id` you have, in the order you ask for. The default order is `oldest`, which
+     * has the oldest events first.
+     */
+    query: { after?: Id; limit?: number; order?: 'oldest' | 'newest' };
     request: NoBody;
     response: { items: RoomEvent[]; more: boolean };
   };

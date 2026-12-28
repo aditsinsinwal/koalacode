@@ -1,5 +1,5 @@
 /**
- * KC-110. KC-111. KC-112. KC-113. KC-114. KC-119. KC-125. KC-126. KC-127. KC-128. KC-130. KC-132. KC-133. KC-136. Pure data. Reads only the literal changes below, one per fresh copy.
+ * KC-110. KC-111. KC-112. KC-113. KC-114. KC-119. KC-125. KC-126. KC-127. KC-128. KC-130. KC-132. KC-133. KC-136. KC-137. Pure data. Reads only the literal changes below, one per fresh copy.
  */
 import type { Mutant } from '../../scripts/kit/mutants.ts';
 
@@ -192,9 +192,9 @@ export const serverMutants = [
   change(
     'log.filter',
     'channel filter on each read path',
-    'routes/events',
-    'batch.filter((event) => isVisible(event, member))',
-    'batch',
+    'record',
+    'if (isVisible(event, member)) yield event;',
+    'yield event;',
     'Show every event of the log to every member.',
     'http-log',
   ),
@@ -923,9 +923,9 @@ export const serverMutants = [
   change(
     'dashboard.hidden-path',
     'dashboard escaping',
-    'dashboard/pages',
-    'visible(item)',
-    'item',
+    'dashboard/parts',
+    'visible(text)',
+    'text',
     'Leave invisible characters out of a path, so that it looks like another one.',
     'dashboard-pages',
   ),
@@ -946,5 +946,59 @@ export const serverMutants = [
     '',
     'Let anyone try codes without a limit.',
     'dashboard-requests',
+  ),
+  change(
+    'events.newest-hidden',
+    'channel filter on each read path',
+    'record',
+    'if (isVisible(event, member)) yield event;',
+    "if (order === 'newest' || isVisible(event, member)) yield event;",
+    'Show hidden events to a member who reads the log from its end.',
+    'http-log',
+  ),
+  change(
+    'events.newest-cursor',
+    'channel filter on each read path',
+    'routes/events',
+    'if (after !== null && findVisible(',
+    "if (after !== null && order === 'oldest' && findVisible(",
+    'Tell a member who reads the log from its end that a hidden event exists.',
+    'http-log',
+  ),
+  change(
+    'dashboard.private-handoff',
+    'private channel',
+    'dashboard/lists',
+    'privateMark(channel)',
+    "''",
+    'Show a private handoff as if everyone could see it.',
+    'dashboard-lists',
+  ),
+  change(
+    'dashboard.private-event',
+    'private channel',
+    'dashboard/lists',
+    'privateMark(event.channel)',
+    "''",
+    'Show a private event as if everyone could see it.',
+    'dashboard-lists',
+  ),
+  change(
+    'dashboard.older-filter',
+    'dashboard lists',
+    'dashboard/dashboard',
+    'new URLSearchParams(visit.query);',
+    'new URLSearchParams();',
+    'Lose the filter on the way to older items.',
+    'dashboard-lists',
+  ),
+  change(
+    'dashboard.list-query',
+    'dashboard lists',
+    'dashboard/dashboard',
+    '[...visit.query, ',
+    '[',
+    'Show the whole list for a query that the API refuses.',
+    'dashboard-lists',
   ),
 ];
