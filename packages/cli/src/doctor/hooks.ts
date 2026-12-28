@@ -18,7 +18,7 @@ import { type Adapter, installedAdapters } from './install.ts';
 
 const probe = fileURLToPath(new URL('./probe.ts', import.meta.url));
 
-function fires(entry: string): boolean {
+function fires(entry: string, timeout = 2000): boolean {
   const cwd = mkdtempSync(join(tmpdir(), 'koala-doctor-'));
   try {
     const id = randomUUID();
@@ -34,7 +34,7 @@ function fires(entry: string): boolean {
       env: {},
       input: JSON.stringify(event),
       encoding: 'utf8',
-      timeout: 2000,
+      timeout,
       killSignal: 'SIGKILL',
       maxBuffer: 16384,
     });
@@ -54,7 +54,7 @@ function fires(entry: string): boolean {
 }
 
 export async function checkHooks(
-  _context: Context,
+  context: Context,
   adapters: Adapter[] = installedAdapters(),
 ): Promise<Check[]> {
   if (adapters.length === 0) {
@@ -76,7 +76,7 @@ export async function checkHooks(
         next: 'Check the release notes for Codex support.',
       };
     }
-    if (fires(entry)) {
+    if (fires(entry, context.timeoutMs)) {
       return {
         step,
         result: 'passed',

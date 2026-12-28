@@ -12,7 +12,7 @@ import { after, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { describeFailure, ERROR_CODES, HEADERS } from '@koalacode/core';
 import { type Command, type Io, run } from '../src/cli.ts';
-import { localError, roomError } from '../src/errors.ts';
+import { localError, printable, roomError } from '../src/errors.ts';
 import { detectSession, sessionHeaders } from '../src/session.ts';
 import { sandbox, TOKEN } from './sandbox.ts';
 
@@ -259,10 +259,21 @@ describe('errors', () => {
       }),
     });
     const text = await koala(['try'], [deny]);
-    assert.equal(text.stderr, 'No[2J.\nWait.\n');
+    assert.equal(text.stderr, 'No\\u{1b}[2J\\u{202e}.\nWait.\n');
     assert.ok(!text.stderr.includes('somethingNew'));
     const json = JSON.parse((await koala(['try', '--json'], [deny])).stdout) as { code: string };
     assert.equal(json.code, 'somethingNew');
+  });
+
+  test('write hidden characters out, so one path cannot pass for another', () => {
+    const hidden = ['\u200b', '\u202e', '\u2066', '\u00ad', '\u3164', '\u2028', '\u0007', '\n'];
+    const path = `src/${hidden.join('')}api.ts`;
+    assert.equal(
+      printable(path),
+      'src/\\u{200b}\\u{202e}\\u{2066}\\u{ad}\\u{3164}\\u{2028}\\u{7}\\u{a}api.ts',
+    );
+    assert.equal(printable('src/api.ts'), 'src/api.ts');
+    assert.equal(printable('src/café — ünïcode.ts'), 'src/café — ünïcode.ts');
   });
 });
 

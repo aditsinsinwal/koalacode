@@ -72,6 +72,9 @@ defend against a determined, malicious member.
     member's sessions.
 - **What is left:** a room token has no end date. It works until someone revokes it. An agent runs
   as its user, so it can read what that user can read, the token included.
+- **An owner can act as another member.** An owner can make a new invite for someone who has joined
+  already, for a second computer, and can use it themselves. The log then says that the member joined
+  again, on the dashboard too, but nobody gets a message about it. The room trusts its owners.
 - **Test:** `packages/cli/test/config.test.ts`, `packages/cli/test/doctor-tracked.test.ts`,
   `packages/cli/test/revoke.test.ts`, `packages/server/test/http-secrets.test.ts`,
   `packages/server/test/http-members.test.ts`, `packages/server/test/http-revoke.test.ts`,
@@ -85,14 +88,16 @@ defend against a determined, malicious member.
   - Other computers need HTTPS from the server itself, with TLS 1.2 or newer and a certificate for
     the host's name ([D-118](decisions/D-118-starting-the-server.md)). `koala`, the hooks and the MCP
     server always check that certificate, also with `NODE_TLS_REJECT_UNAUTHORIZED=0`.
-  - Requests are limited for each token, and more strictly for an address without a valid token.
+  - Requests are limited for each token, and more strictly for an address without a valid token. One
+    address gets at most 150 of the 200 connections.
   - A web page from elsewhere can't use the API or send the dashboard's forms. The dashboard has no
     JavaScript, and its content policy allows none.
 - **What is left:** the server isn't made for the public internet. Use a private network. A proxy on
   the same computer isn't supported.
 - **Test:** `packages/server/test/start-listen.test.ts`, `packages/server/test/address.test.ts`,
   `packages/server/test/http-host.test.ts`, `packages/server/test/http-limits.test.ts`,
-  `packages/server/test/dashboard-requests.test.ts`, `packages/cli/test/http.test.ts`
+  `packages/server/test/http-lifecycle.test.ts`, `packages/server/test/dashboard-requests.test.ts`,
+  `packages/cli/test/http.test.ts`
 
 ## A malicious server
 

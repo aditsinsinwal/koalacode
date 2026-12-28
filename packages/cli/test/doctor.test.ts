@@ -14,6 +14,14 @@ import { sandbox, TOKEN } from './sandbox.ts';
 import { startStub } from './stub-server.ts';
 
 async function fixture(t: TestContext, keychain = false) {
+  const deadlines: number[] = [];
+  let expireAt = 0;
+  t.mock.method(AbortSignal, 'timeout', (ms: number) => {
+    deadlines.push(ms);
+    return deadlines.length === expireAt
+      ? AbortSignal.abort(new DOMException('Deadline reached', 'TimeoutError'))
+      : new AbortController().signal;
+  });
   const box = sandbox(keychain ? ['secret-tool'] : []);
   t.after(box.remove);
   const server = await startStub();
@@ -40,6 +48,7 @@ async function fixture(t: TestContext, keychain = false) {
       env: box.env,
       cwd: box.repo,
       ask: null,
+      timeoutMs: 0,
       stdout: (text) => {
         output += text;
       },
@@ -53,7 +62,16 @@ async function fixture(t: TestContext, keychain = false) {
       : [];
     return { exit, output, check: (step: string) => checks.find((c) => c.step === step) };
   }
-  return { doctor, box, server, path: room.value.place.tokenFile };
+  return {
+    doctor,
+    box,
+    server,
+    path: room.value.place.tokenFile,
+    deadlines,
+    expire(request: number) {
+      expireAt = request;
+    },
+  };
 }
 
 test('doctor reports the authenticated room failMode and keeps health public', async (t) => {
@@ -76,10 +94,11 @@ test('doctor reports the authenticated room failMode and keeps health public', a
 });
 
 test('health times out at 800 ms and incompatible versions stop authenticated calls', async (t) => {
-  const { doctor, server } = await fixture(t);
+  const { doctor, server, expire, deadlines } = await fixture(t);
   const body = { status: 'ok', apiVersion: '1.0', roomReady: true, serverVersion: '0.1.0' };
-  server.replies.set('GET /v1/health', { body, delayMs: 1100 });
+  expire(1);
   const slow = await doctor('--json');
+  assert.deepEqual(deadlines, [800]);
   assert.equal(slow.exit, EXIT.unreachable, slow.output);
   assert.equal(slow.check('health')?.result, 'failed');
   assert.match(slow.check('failMode')?.message ?? '', /health check/);
@@ -87,7 +106,10 @@ test('health times out at 800 ms and incompatible versions stop authenticated ca
   const skew = await doctor();
   assert.equal(skew.exit, EXIT.notSetUp);
   assert.match(skew.output, /incompatible API version 2.0\. Update koala/);
-  assert.equal(server.seen.length, 2);
+  assert.deepEqual(
+    server.seen.map((r) => r.endpoint),
+    ['GET /v1/health'],
+  );
 });
 
 test('permissions change only with --fix and never through links', async (t) => {
@@ -145,9 +167,10 @@ test('Claude Code package presence and unchecked hook registration appear in tex
 });
 
 test('status times out even when health succeeds', async (t) => {
-  const { doctor, server } = await fixture(t);
-  server.replies.set('GET /v1/status', { body: { failMode: 'closed' }, delayMs: 1200 });
+  const { doctor, expire, deadlines } = await fixture(t);
+  expire(2);
   const result = await doctor('--json');
+  assert.deepEqual(deadlines, [800, 800]);
   assert.equal(result.check('health')?.result, 'passed');
   assert.equal(result.check('failMode')?.result, 'failed');
   assert.equal(result.exit, EXIT.unreachable);

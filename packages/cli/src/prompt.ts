@@ -6,8 +6,8 @@
  */
 import { type CliError, usageError } from './errors.ts';
 
-/** Asks at a terminal. Resolves to `null` when input ends. */
-export type Ask = (question: string) => Promise<string | null>;
+/** Asks at a terminal. Resolves to `null` when input ends. With `hidden`, the answer is not shown. */
+export type Ask = (question: string, hidden?: boolean) => Promise<string | null>;
 
 export type Answer<T> = { ok: true; value: T } | { ok: false; error: CliError };
 
@@ -15,6 +15,8 @@ export interface Prompt {
   answer: (flag: string, question: string, suggestion?: string) => Promise<Answer<string>>;
   /** Yes or no. The flag means yes. */
   confirm: (flag: string, question: string) => Promise<Answer<boolean>>;
+  /** A secret typed without being shown. `null` when there is no terminal or input ends. */
+  secret: (question: string) => Promise<string | null>;
   /** True when someone is at a terminal to answer, or to use an editor (KC-240). */
   interactive: boolean;
 }
@@ -34,6 +36,7 @@ export function createPrompt(flags: Record<string, unknown>, ask: Ask | null): P
   };
   return {
     interactive: ask !== null,
+    secret: async (question) => (ask ? ask(question, true) : null),
     answer: async (flag, question, suggestion) => {
       const value = flags[flag];
       if (typeof value === 'string') return { ok: true, value };

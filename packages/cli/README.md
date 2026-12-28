@@ -3,7 +3,7 @@
 The `koala` command, also installed as `koalacode`.
 
 Commands include `koala help`, `koala --version`, `koala init`, `koala join`, `koala uninstall`,
-`koala revoke` and `koala dashboard`.
+`koala revoke`, `koala dashboard` and `koala settings retention`.
 The full list of names is in [D-203](../../docs/decisions/D-203-cli-names.md).
 
 ## Creating a room
@@ -36,6 +36,7 @@ Neither question has a default. The remaining flags have suggestions.
   This sets the invite address and leaves the server configuration unchanged. If the server
   uses a private certificate authority, set `NODE_EXTRA_CA_CERTS` to the path of its PEM
   certificate bundle before starting the CLI on each computer that connects over HTTPS.
+  `NODE_TLS_REJECT_UNAUTHORIZED=0` does not turn the certificate check off.
 
 With `--json`, `tokenStore` identifies the owner token storage, `invites` lists each member's `name` and `link`, `notice` explains the link limits,
 and `remaining` lists names still to invite. If an invitation fails, the command exits nonzero
@@ -51,7 +52,9 @@ Clear any incomplete local connection with `koala uninstall` and run `koala init
 
 ## Joining a room
 
-`koala join <invite-link>`, run inside your repository, shows what it will store, asks, and trades
+`koala join`, run inside your repository at a terminal, asks for the invite link without showing
+it, so the link stays out of the shell history and the process list. `koala join <invite-link>`
+also works, and is the only way without a terminal. It shows what it will store, asks, and trades
 the link for your room token. `--yes` answers the question. The link must be
 `https://.../join#<code>`, or `http://` to this computer only. It works once.
 
@@ -113,6 +116,30 @@ link. `--network` works as it does for `koala init`.
   the revoke, its `params` include `revoked: true` and the `memberId`. Either way `next` gives the
   command to run again, with the same `--network`. Running it again is safe.
 
+## How long the room keeps data
+
+`koala settings retention`, run by an owner in their own terminal, shows how long the room keeps
+events (activity) and content (decisions, tasks, handoffs and nudges). `--events` and `--content`
+change one or both. Each takes a number of days from 1 to 3,650, such as 7, 30, 90, 180 or 365, or
+`until-deleted` ("until I delete it"). A value that is not one of these is refused before anything
+is sent. The kind that is not given keeps its value.
+
+Keeping data for less time deletes it for good. The server deletes what is older when it starts and
+once a day, open tasks and open handoffs included. Only the current goal always stays. Nobody can
+bring it back, except from a backup ([privacy](../../docs/privacy.md#how-long-it-is-kept)).
+
+- A time is shorter when either kind would be kept for fewer days, and any number of days is
+  shorter than `until-deleted`, as on the dashboard's settings page. A shorter time is asked first,
+  showing what is kept now and after. `--yes` answers, and is required with `--json` or without a
+  terminal: without it the command is refused with exit code 2 and nothing changes. A longer time
+  is saved without asking.
+- Only owners may see or change it, because `GET /v1/settings` is for owners. Anyone else gets the
+  room's `roleDenied` with exit code 1. Agent shells are refused, as for `koala revoke`.
+- With `--json`, showing prints `{ "retention" }`. A change prints `{ "changed", "retention",
+  "before" }`, with `before` left out when nothing changed. `retention` has `events` and `content`,
+  each `{ "keep": "days", "days" }` or `{ "keep": "until-deleted" }`, as in
+  [API v1](../../docs/api-v1.md).
+
 ## Output
 
 - Every command takes `--json`. The result, or the error, is one line of JSON on stdout.
@@ -151,8 +178,8 @@ link. `--network` works as it does for `koala init`.
 Inside Claude Code (`CLAUDE_CODE_SESSION_ID`) requests must carry `Koala-Session`. If the id is
 missing or unusable there, commands that talk to the room refuse. In a Codex shell
 (`CODEX_THREAD_ID` or `CODEX_SESSION_ID`, an unverified lead) they always refuse. `init`, `join`,
-`uninstall`, `revoke` and `watch` refuse in any agent session. This guards against mistakes and is
-not a security boundary.
+`uninstall`, `revoke`, `watch`, `dashboard` and `settings` refuse in any agent session. This guards
+against mistakes and is not a security boundary.
 
 **Owned by the Clients lane.** The other lane does not edit files here. To ask for a change, open an
 issue labelled `lane:clients`.
