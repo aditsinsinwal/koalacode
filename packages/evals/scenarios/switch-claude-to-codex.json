@@ -1,0 +1,333 @@
+{
+  "format": "koalacode-scenario-1",
+  "id": "switch-claude-to-codex",
+  "title": "A member hands their own work from Claude Code to Codex",
+  "room": {
+    "settings": {
+      "roomName": "Harbour app",
+      "failMode": "open-reads",
+      "retention": {
+        "events": {
+          "keep": "days",
+          "days": 90
+        },
+        "content": {
+          "keep": "until-deleted"
+        }
+      },
+      "protectedPaths": [".github/**"],
+      "approvalPolicy": {
+        "destructive": {
+          "requiredFor": ["owner", "operator", "contributor"],
+          "approvers": ["owner", "operator", "contributor"]
+        },
+        "protected-path": {
+          "requiredFor": ["operator", "contributor"],
+          "approvers": ["owner", "operator"]
+        },
+        "lease-break": {
+          "requiredFor": [],
+          "approvers": ["owner", "operator"]
+        },
+        "role-change": {
+          "requiredFor": [],
+          "approvers": ["owner"]
+        }
+      },
+      "briefTokenBudget": 1500
+    },
+    "members": [
+      {
+        "name": "ana",
+        "role": "owner"
+      },
+      {
+        "name": "sam",
+        "role": "contributor"
+      }
+    ]
+  },
+  "clients": [
+    {
+      "name": "ana-claude",
+      "member": "ana",
+      "client": "claude-code",
+      "sessionId": "s_ana_cc"
+    },
+    {
+      "name": "ana-codex",
+      "member": "ana",
+      "client": "codex",
+      "sessionId": "s_ana_cx"
+    }
+  ],
+  "steps": [
+    {
+      "id": "claude-starts",
+      "kind": "hook",
+      "client": "ana-claude",
+      "fixture": "SessionStart/startup.json",
+      "payload": {
+        "hook_event_name": "SessionStart",
+        "session_id": "s_ana_cc"
+      },
+      "expect": {
+        "decision": "allow",
+        "events": [
+          {
+            "kind": "session.started",
+            "actor_id": "agent:claude-code:s_ana_cc",
+            "on_behalf_of": "human:ana",
+            "data": {
+              "sessionId": "s_ana_cc",
+              "client": "claude-code",
+              "resumed": false
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "claude-claims",
+      "kind": "mcp",
+      "client": "ana-claude",
+      "tool": "claim_paths",
+      "args": {
+        "globs": ["src/api/**"]
+      },
+      "expect": {
+        "decision": "allow",
+        "events": [
+          {
+            "kind": "lease.granted",
+            "actor_id": "agent:claude-code:s_ana_cc",
+            "on_behalf_of": "human:ana",
+            "data": {
+              "fence": 1
+            }
+          }
+        ]
+      },
+      "save": {
+        "lease": "(l_[A-Za-z0-9_-]+)"
+      }
+    },
+    {
+      "id": "claude-edits",
+      "kind": "hook",
+      "client": "ana-claude",
+      "fixture": "PreToolUse/edit.json",
+      "payload": {
+        "hook_event_name": "PreToolUse",
+        "session_id": "s_ana_cc",
+        "tool_input": {
+          "file_path": "/tmp/example/repo/src/api/bookings.ts",
+          "old_string": "open",
+          "new_string": "taken"
+        },
+        "tool_use_id": "toolu_c1"
+      },
+      "expect": {
+        "decision": "allow",
+        "events": [
+          {
+            "kind": "tool.decided",
+            "actor_id": "agent:claude-code:s_ana_cc",
+            "on_behalf_of": "human:ana",
+            "data": {
+              "callId": "toolu_c1",
+              "decision": "deny",
+              "code": "leaseRequired"
+            }
+          },
+          {
+            "kind": "tool.decided",
+            "actor_id": "agent:claude-code:s_ana_cc",
+            "on_behalf_of": "human:ana",
+            "data": {
+              "callId": "toolu_c1",
+              "decision": "allow",
+              "code": null
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "claude-hands-off",
+      "kind": "mcp",
+      "client": "ana-claude",
+      "tool": "post_handoff",
+      "args": {
+        "toMemberId": "{{member:ana}}",
+        "toClient": "codex",
+        "done": "Bookings endpoint drafted.",
+        "remaining": "Tests for double booking.",
+        "openQuestions": "None.",
+        "leaseIds": ["{{lease}}"]
+      },
+      "expect": {
+        "decision": "allow",
+        "events": [
+          {
+            "kind": "lease.pending",
+            "actor_id": "agent:claude-code:s_ana_cc",
+            "on_behalf_of": "human:ana",
+            "data": {
+              "reservedFor": "{{member:ana}}"
+            }
+          },
+          {
+            "kind": "handoff.posted",
+            "actor_id": "agent:claude-code:s_ana_cc",
+            "on_behalf_of": "human:ana",
+            "data": {
+              "toMemberId": "{{member:ana}}"
+            }
+          }
+        ]
+      },
+      "save": {
+        "handoff": "(h_[A-Za-z0-9_-]+)"
+      }
+    },
+    {
+      "id": "codex-starts",
+      "kind": "hook",
+      "client": "ana-codex",
+      "fixture": "SessionStart/startup.json",
+      "payload": {
+        "hook_event_name": "SessionStart",
+        "session_id": "s_ana_cx"
+      },
+      "expect": {
+        "decision": "allow",
+        "events": [
+          {
+            "kind": "session.started",
+            "actor_id": "agent:codex:s_ana_cx",
+            "on_behalf_of": "human:ana",
+            "data": {
+              "sessionId": "s_ana_cx",
+              "client": "codex",
+              "resumed": false
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "codex-reads-handoff",
+      "kind": "mcp",
+      "client": "ana-codex",
+      "tool": "read_handoffs",
+      "args": {
+        "toMe": true
+      },
+      "expect": {
+        "decision": "allow",
+        "present": ["Tests for double booking."],
+        "events": []
+      }
+    },
+    {
+      "id": "codex-accepts",
+      "kind": "api",
+      "client": "ana-codex",
+      "method": "POST",
+      "path": "/v1/handoffs/{{handoff}}/accept",
+      "body": {},
+      "expect": {
+        "decision": "allow",
+        "body": {
+          "/handoff/state": "accepted",
+          "/leases/0/id": "{{lease}}",
+          "/leases/0/holder": "agent:codex:s_ana_cx"
+        },
+        "events": [
+          {
+            "kind": "lease.taken-over",
+            "actor_id": "agent:codex:s_ana_cx",
+            "on_behalf_of": "human:ana"
+          },
+          {
+            "kind": "handoff.accepted",
+            "actor_id": "agent:codex:s_ana_cx",
+            "on_behalf_of": "human:ana"
+          }
+        ]
+      }
+    },
+    {
+      "id": "codex-edits",
+      "kind": "hook",
+      "client": "ana-codex",
+      "fixture": "PreToolUse/bash.json",
+      "payload": {
+        "hook_event_name": "PreToolUse",
+        "session_id": "s_ana_cx",
+        "tool_use_id": "call_x1",
+        "tool_name": "apply_patch",
+        "tool_input": {
+          "command": "*** Begin Patch\n*** Update File: src/api/bookings.ts\n@@\n-open\n+taken\n*** End Patch\n"
+        }
+      },
+      "expect": {
+        "decision": "allow",
+        "events": [
+          {
+            "kind": "tool.decided",
+            "actor_id": "agent:codex:s_ana_cx",
+            "on_behalf_of": "human:ana",
+            "data": {
+              "callId": "call_x1",
+              "decision": "deny",
+              "code": "leaseRequired"
+            }
+          },
+          {
+            "kind": "tool.decided",
+            "actor_id": "agent:codex:s_ana_cx",
+            "on_behalf_of": "human:ana",
+            "data": {
+              "callId": "call_x1",
+              "decision": "allow",
+              "code": null
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "claude-edits-again",
+      "kind": "hook",
+      "client": "ana-claude",
+      "fixture": "PreToolUse/edit.json",
+      "payload": {
+        "hook_event_name": "PreToolUse",
+        "session_id": "s_ana_cc",
+        "tool_input": {
+          "file_path": "/tmp/example/repo/src/api/bookings.ts",
+          "old_string": "open",
+          "new_string": "taken"
+        },
+        "tool_use_id": "toolu_c2"
+      },
+      "expect": {
+        "decision": "deny",
+        "events": [
+          {
+            "kind": "tool.decided",
+            "actor_id": "agent:claude-code:s_ana_cc",
+            "on_behalf_of": "human:ana",
+            "data": {
+              "callId": "toolu_c2",
+              "decision": "deny",
+              "code": "staleFence"
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

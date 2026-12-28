@@ -1,5 +1,5 @@
 /**
- * KC-203. Reads what a step produced and compares it with what the scenario expects.
+ * KC-203. KC-250. Reads what a step produced and compares it with what the scenario expects.
  *
  * Purity: pure. Never throws.
  * Reads: only its arguments.
@@ -40,6 +40,65 @@ export function readClaudeCodeHook({ exitCode, stdout }: HookOutput): HookReadin
   const permission = specific['permissionDecision'];
   if (permission === undefined) return { ok: true, value: 'allow' };
   return permission === 'deny' ? { ok: true, value: 'deny' } : hookError;
+}
+
+/**
+ * KC-250. A Codex hook (docs/platform/codex.md). As for Claude Code, a crash is an error and never an
+ * `allow`. koalacode answers `allow` itself only for its own MCP tools, where it also rewrites the
+ * input, so an `allow` without `updatedInput` is an error too.
+ */
+export function readCodexHook({ exitCode, stdout }: HookOutput): HookReading {
+  if (exitCode === 2) return { ok: true, value: 'deny' };
+  if (exitCode !== 0) return hookError;
+  if (stdout.trim() === '') return { ok: true, value: 'allow' };
+  let output: unknown;
+  try {
+    output = JSON.parse(stdout);
+  } catch {
+    return hookError;
+  }
+  if (!isRecord(output) || 'continue' in output) return hookError;
+  if ('decision' in output) {
+    return output['decision'] === 'block' ? { ok: true, value: 'deny' } : hookError;
+  }
+  const specific = output['hookSpecificOutput'];
+  if (specific === undefined) return { ok: true, value: 'allow' };
+  if (!isRecord(specific)) return hookError;
+  const asked = specific['decision'];
+  if (isRecord(asked))
+    return asked['behavior'] === 'deny' ? { ok: true, value: 'deny' } : hookError;
+  const permission = specific['permissionDecision'];
+  if (permission === undefined) return { ok: true, value: 'allow' };
+  if (permission === 'deny') return { ok: true, value: 'deny' };
+  return permission === 'allow' && isRecord(specific['updatedInput'])
+    ? { ok: true, value: 'allow' }
+    : hookError;
+}
+
+/**
+ * KC-250. What an MCP `tools/call` result says. A refusal ends its first line with the code in
+ * brackets (packages/mcp, `callTool`).
+ */
+export function readMcpResult(
+  result: unknown,
+):
+  | { ok: true; value: { decision: Decision; code: string | null; text: string } }
+  | { ok: false; code: 'hookError' } {
+  if (!isRecord(result) || !Array.isArray(result['content']))
+    return { ok: false, code: 'hookError' };
+  const parts = result['content'].map((part) =>
+    isRecord(part) && typeof part['text'] === 'string' ? part['text'] : undefined,
+  );
+  if (parts.length === 0 || parts.some((part) => part === undefined)) {
+    return { ok: false, code: 'hookError' };
+  }
+  const text = parts.join('\n');
+  if (result['isError'] !== true)
+    return { ok: true, value: { decision: 'allow', code: null, text } };
+  const code = /\(([A-Za-z]+)\)\nNext: /.exec(text)?.[1];
+  return code === undefined
+    ? { ok: false, code: 'hookError' }
+    : { ok: true, value: { decision: 'deny', code, text } };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
