@@ -123,3 +123,28 @@ test('replace a tool id that core would redact before asking the room', async (t
   await s.run('PreToolUse/edit', { tool_use_id: unsafe }, { randomId: () => 'replacement' });
   assert.equal(s.bodies('POST /v1/decide')[0]?.callId, 'replacement');
 });
+
+test('people-only koala commands are refused, behind wrappers and outside any room (#131)', async (t) => {
+  const s = await setup(t);
+  const notConnected = async () => ({ ok: false as const, code: 'notConnected' });
+  for (const [tool_name, command] of [
+    ['Bash', 'koala approve p_1'],
+    ['Bash', 'env -u CLAUDECODE -u CLAUDE_CODE_SESSION_ID koala approve p_1'],
+    ['Bash', "sh -c 'command koala deny p_1'"],
+    ['PowerShell', '& koala approve p_1'],
+    ['Monitor', 'exec koala approve p_1'],
+  ] as const) {
+    for (const over of [{}, { connect: notConnected }]) {
+      const result = await s.run('PreToolUse/bash', { tool_name, tool_input: { command } }, over);
+      const out = output(result);
+      assert.equal(out?.permissionDecision, 'deny', command);
+      assert.match(out?.permissionDecisionReason, /is for people only/, command);
+      assert.match(out?.permissionDecisionReason, /in their own terminal/, command);
+    }
+  }
+  // The room is never asked: the refusal comes first, whatever the room would say.
+  assert.equal(s.stub.seen.length, 0);
+  // An everyday command still goes to the room.
+  await s.run('PreToolUse/bash', { tool_input: { command: 'koala status' } });
+  assert.equal(s.sent('POST /v1/decide').length, 1);
+});

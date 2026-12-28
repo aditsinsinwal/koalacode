@@ -75,14 +75,12 @@ export function everyday(
   maxArgs: number,
   action: (client: Client, context: Context) => Promise<ClientResult<unknown> | undefined>,
   flags: Record<string, Flag> = {},
-  peopleOnly = false,
 ): Command {
   return {
     name,
     summary,
     maxArgs,
     flags,
-    peopleOnly,
     talksToRoom: true,
     secretArgs: true,
     async run(context) {
@@ -134,21 +132,5 @@ export const everydayCommands = [
     1,
     async (client, { args: [id] }) =>
       id ? client.call('DELETE /v1/leases/{id}', { id }) : undefined,
-  ),
-  ...['approve', 'deny'].map((name) =>
-    everyday(
-      name,
-      `Run koala ${name} <approval-id> in your own terminal using the id from koala status.`,
-      1,
-      async (client, { args: [id] }) =>
-        id
-          ? client.call('POST /v1/approvals/{id}/decision', {
-              id,
-              body: { decision: name === 'approve' ? 'approved' : 'denied' },
-            })
-          : undefined,
-      {},
-      true,
-    ),
   ),
 ];

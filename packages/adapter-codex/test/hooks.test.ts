@@ -492,6 +492,27 @@ test('CLI guard distinguishes commands from arguments', async (t) => {
   }
 });
 
+test('people-only koala commands are refused as people-only, behind wrappers (#131)', async (t) => {
+  const s = setup(t);
+  const notConnected = async () => ({ ok: false as const, code: 'notConnected' });
+  for (const command of [
+    'koala approve p_1',
+    'env -u CODEX_THREAD_ID koala approve p_1',
+    'timeout 9 koala deny p_1',
+    "bash -lc 'exec koala approve p_1'",
+  ]) {
+    for (const over of [{}, { connect: notConnected }]) {
+      const out = output(await s.run(pre, { tool_input: { command } }, over));
+      assert.equal(out.permissionDecision, 'deny', command);
+      assert.match(out.permissionDecisionReason, /is for people only/, command);
+      assert.match(out.permissionDecisionReason, /in their own terminal/, command);
+    }
+  }
+  assert.equal(s.calls.length, 0);
+  const other = output(await s.run(pre, { tool_input: { command: 'koala status' } }));
+  assert.match(other.permissionDecisionReason, /cannot identify this agent/);
+});
+
 test('patch paths locate their own room before cwd, including a move destination', async (t) => {
   const s = setup(t);
   const other = join(s.deps.stateDir, 'other');

@@ -1,6 +1,6 @@
 /**
- * KC-224. KC-226. KC-233. KC-240. KC-265. KC-267. Issue #81. Issue #85. Issue #132. Pure data.
- * Reads only the literal changes below, one per fresh copy.
+ * KC-224. KC-226. KC-233. KC-240. KC-265. KC-267. Issue #81. Issue #85. Issue #131. Issue #132.
+ * Pure data. Reads only the literal changes below, one per fresh copy.
  */
 import type { Mutant } from '../../scripts/kit/mutants.ts';
 
@@ -910,9 +910,9 @@ export const commandMutants = [
     test: 'packages/cli/test/refusal.test.ts',
   },
   command(
-    'everyday',
+    'decide',
     'people',
-    '    peopleOnly,',
+    '    peopleOnly: true,',
     '    peopleOnly: false,',
     'Allow agents to attempt approval decisions.',
   ),
@@ -1650,6 +1650,67 @@ export const securityMutants: Mutant[] = [
     replacement: 'if (false) {',
     description: 'Without a terminal or a link, fail without saying why.',
     test: 'packages/cli/test/join.test.ts',
+  },
+];
+
+/** Issue #131. `koala approve` and `koala deny` need a person at a terminal. */
+function decideCheck(id: string, search: string, replacement: string, description: string): Mutant {
+  return {
+    id: `cli.decide.${id}`,
+    gate: 'approve and deny need a person at a terminal',
+    file: 'packages/cli/src/decide.ts',
+    test: 'packages/cli/test/decide.test.ts',
+    search,
+    replacement,
+    description,
+  };
+}
+export const decideMutants: Mutant[] = [
+  decideCheck(
+    'no-terminal',
+    'if (!ask) return noTerminal(name);',
+    'if (!ask) return { ok: true, value: {}, text: "" };',
+    'Without a terminal, finish without saying that nothing could be decided.',
+  ),
+  decideCheck(
+    'default-no',
+    '/^\\s*y(es)?\\s*$/i',
+    '/^\\s*(y(es)?)?\\s*$/i',
+    'Take an empty answer as yes.',
+  ),
+  decideCheck(
+    'show-request',
+    '(context.stderr ?? (() => {}))(shown);',
+    '',
+    'Ask without showing the request.',
+  ),
+  decideCheck(
+    'hidden-characters',
+    'const text = (value: unknown) => visible(',
+    'const text = (value: unknown) => (',
+    'Show the request with its hidden characters as they came.',
+  ),
+  decideCheck(
+    'ignorable',
+    '\\p{Z}\\p{Default_Ignorable_Code_Point}]',
+    '\\p{Z}]',
+    'Show a request with letters that print as nothing, such as U+3164, as they came.',
+  ),
+  decideCheck(
+    'who-asks',
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: the source text the mutant changes
+    'return name === undefined ? text(principal) : `${text(name)} (${text(id)})`;',
+    'return text(principal);',
+    'Show who asks only as an id, not by name.',
+  ),
+  {
+    id: 'cli.decide.json-terminal',
+    gate: 'approve and deny need a person at a terminal',
+    file: 'packages/cli/src/cli.ts',
+    test: 'packages/cli/test/decide.test.ts',
+    search: '    terminal: io.ask,',
+    replacement: "    terminal: given['json'] ? null : io.ask,",
+    description: 'Refuse --json at a terminal, where the question can go to stderr.',
   },
 ];
 
