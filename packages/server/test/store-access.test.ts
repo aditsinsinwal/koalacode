@@ -98,8 +98,9 @@ test('the database refuses a token or invite for nobody, and one hash twice', as
     // The same row is fine with a hash of its own.
     insert(db, table, { ...good, hash });
   }
+  room.store().write((tx) => tx.addKey('member_salt', 'one'));
   databaseRefuses({ raw: db }, () => insert(db, 'keys', row(db, 'keys')));
-  storeError(() => room.store().write((tx) => tx.addKey('hash_salt', 'other')), 'invariant');
+  storeError(() => room.store().write((tx) => tx.addKey('member_salt', 'other')), 'invariant');
 });
 
 /** A file as the first version of the store left it, with something in every table. */
