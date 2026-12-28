@@ -347,9 +347,9 @@ test('the printed retry uses the address that was chosen, and works as printed',
   }
 });
 
-test('an invite that is shaped like a token is not a link, and is never printed', async () => {
+test('an invite that contains a token is not a link, and is never printed', async () => {
   stub.replies.set('POST /v1/members/{id}/invites', {
-    body: { code: OTHER_TOKEN, expiresAt: '2027-03-07T09:00:00.000Z' },
+    body: { code: `prefix${OTHER_TOKEN}.suffix`, expiresAt: '2027-03-07T09:00:00.000Z' },
   });
   for (const json of [[], ['--json']]) {
     const { exit, stdout, stderr } = await revoke('sam', '--yes', ...json);

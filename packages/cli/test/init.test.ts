@@ -480,6 +480,7 @@ for (const [reason, reply] of Object.entries({
   invalid: { invite: { ...invite('sam'), code: 'not a link' } },
   expiry: { invite: { ...invite('sam'), expiresAt: 'invalid' } },
   echoed: { invite: { ...invite('sam'), code: setupCode } },
+  embedded: { invite: { ...invite('sam'), code: `prefix${TOKEN}.suffix` } },
   token: { invite: { ...invite('sam'), code: TOKEN } },
 })) {
   test(`malformed invite reports existing room and omits unsafe links (${reason})`, async () => {
