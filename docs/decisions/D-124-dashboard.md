@@ -34,7 +34,7 @@ pages have CSRF protection and a strict CSP (brief §10). It has to be readable 
     only a colour. Buttons with the same word have an accessible name that says what they act on.
 12. **After a form, the server redirects** (303) to the page, so reloading doesn't send it again. A refusal shows the error's `message` and `next` on a page with
     the error's HTTP status. A form that is too large gets 413, where the API says 400.
-13. **In parts.** KC-130: sign-in, who holds what, and approvals. KC-137: activity, tasks, handoffs and the owner's settings.
+13. **In parts.** KC-130: sign-in, who holds what, and approvals. KC-137: tasks, handoffs and activity ([D-125](D-125-dashboard-pages.md)). KC-139: the owner's settings.
 
 ## Pages of KC-130
 

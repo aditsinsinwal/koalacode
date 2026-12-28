@@ -1,11 +1,11 @@
 /**
- * KC-112. POST /v1/events and GET /v1/events: what clients report, and the log that a member can see.
+ * KC-112. KC-137. POST /v1/events and GET /v1/events: what clients report, and the log that a member can see.
  *
  * Reads and writes: the store, through the transaction it is given.
  */
 import { LIMITS, type ResponseOf, type RoomEvent } from '@koalacode/core';
 
-import { findVisible, isVisible, record } from '../record.ts';
+import { findVisible, record, visibleEvents } from '../record.ts';
 import { refuseInput, refuseItem } from '../refusal.ts';
 import { actorOf } from '../rules.ts';
 import type { ReadTx, WriteTx } from '../store/store.ts';
@@ -45,18 +45,15 @@ export function readEvents(
   { member, query }: Call<'GET /v1/events'>,
   tx: ReadTx,
 ): ResponseOf<'GET /v1/events'> {
-  const { after = null, limit = LIMITS.pageSize } = query;
+  const { after = null, limit = LIMITS.pageSize, order = 'oldest' } = query;
   if (after !== null && findVisible(tx, member, after) === null) {
     refuseItem();
   }
-  // One more than asked for tells whether there is more.
   const found: RoomEvent[] = [];
-  let next = after;
-  while (found.length <= limit) {
-    const batch = tx.events({ after: next, limit: LIMITS.pageSize }) ?? [];
-    found.push(...batch.filter((event) => isVisible(event, member)));
-    next = batch.at(-1)?.event_id ?? null;
-    if (next === null) break;
+  for (const event of visibleEvents(tx, member, { order, after })) {
+    found.push(event);
+    // One more than asked for tells whether there is more.
+    if (found.length > limit) break;
   }
   return { items: found.slice(0, limit), more: found.length > limit };
 }

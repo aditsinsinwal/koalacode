@@ -679,6 +679,8 @@ test('queries: what each parameter takes', () => {
   const accepted: [Endpoint, string, unknown][] = [
     ['GET /v1/events', '', {}],
     ['GET /v1/events', 'after=e_1&limit=100', { after: 'e_1', limit: 100 }],
+    ['GET /v1/events', 'order=oldest', null],
+    ['GET /v1/events', 'order=newest&after=e_1', null],
     ['GET /v1/approvals', 'state=used&actionClass=role-change&cursor=aZ0_-.~&limit=1', null],
     ['GET /v1/brief', 'budget=200&since=b_4', { budget: 200, since: 'b_4' }],
     ['GET /v1/tasks', 'state=in-progress&assigneeId=m_1', null],
@@ -712,6 +714,9 @@ test('queries: what each parameter takes', () => {
     ['GET /v1/brief', `since=${'a'.repeat(257)}`, 'since', 'too-long'],
     ['GET /v1/decisions', 'cursor=', 'cursor', 'bad-format'],
     ['GET /v1/events', 'after=a.b', 'after', 'bad-format'],
+    ['GET /v1/events', 'order=up', 'order', 'not-allowed'],
+    ['GET /v1/events', 'order=newest&order=newest', 'order', 'not-allowed'],
+    ['GET /v1/tasks', 'order=newest', 'order', 'unknown-field'],
     ...['', '1', 'TRUE', 'yes'].map((text): [Endpoint, string, string, InputProblem] => [
       'GET /v1/nudges',
       `unread=${text}`,
