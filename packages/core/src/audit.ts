@@ -7,7 +7,7 @@
  * The caller gives the whole log, read as an owner or operator, with its chain already checked.
  */
 import type { RoomEvent } from './events.ts';
-import type { Id, RepoPath, Timestamp } from './ids.ts';
+import type { Id, RepoPath, Timestamp, Unknown } from './ids.ts';
 import type { HumanPrincipal, Principal } from './principals.ts';
 
 /** How far the clocks of a member and of the server may differ. */
@@ -35,7 +35,7 @@ export interface AuditLease {
   leaseId: Id;
   fence: number;
   /** From the newest event about it at that time: who it was kept for if it was pending, else on whose behalf it was held. */
-  holder: HumanPrincipal;
+  holder: HumanPrincipal | Unknown;
 }
 
 export type AuditFinding = { sha: string; path: RepoPath } & (

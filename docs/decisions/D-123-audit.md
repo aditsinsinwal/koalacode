@@ -23,13 +23,25 @@ part. The CLI reads git and the log (KC-233).
    is later than the room when old events were deleted.
 7. **Every other change is `unattributed`.** It comes with what a person needs to judge it: how many allowed commands with unknown paths ran in the
    window, and whether the window began before the log did.
-8. **`unattributed` and `offline` changes list the leases of others that covered the path**: any that was held in the window for the first, and those held at
-   `occurredAt` by another member for the second, each with its fence. A lease is held from the first event that names it until it is released, broken or expired.
+8. **`unattributed` and `offline` changes list the leases that covered the path**: everyone's that were held in the window for the first, and those
+   held by another member at `occurredAt` for the second, each with its fence. A lease is held from the first event that names it until it is released, broken or expired.
    For `lease.expired` the end is `expiresAt`.
 9. **The report never says who made an unattributed change**, or that someone did something wrong. A person who edits by hand looks the same as
    a member without hooks.
 10. **The log has to be complete.** The caller reads it as an owner or operator and checks its chain first. For others, private events are missing,
     and their changes would look unattributed.
+
+11. **Details.**
+    - An explanation wins over `unknown`: a commit authored before the log, but made after a recorded write in its window, is `attributed`.
+    - The slack applies to decisions, commands and the leases of unattributed changes. It doesn't apply to where the log starts.
+    - An empty log has no start, so every change is `unknown`.
+    - A folder above the path counts for offline outcomes too, and so does a write that also touched something outside the repository.
+    - An ancestor that says it was authored after the commit was made counts as authored at that moment.
+    - Boundaries belong to both sides. Of two events with the same time, the later one in the log counts as newer.
+    - A lease has one entry for each fence and holder it had in the window, in the order of the log. A pending lease is held by the member it is
+      kept for. A release, a break or an expiry doesn't change the holder. When the log first names a lease in a release or a break, its holder is `unknown`.
+    - A lease that is past its time is still held until the log says that it ended, because the server extends leases on its own.
+    - A path given twice in one commit is reported once. A hash given twice is refused before its times are read.
 
 ## Known limits
 
