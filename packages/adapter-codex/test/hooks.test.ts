@@ -9,7 +9,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type TestContext, test } from 'node:test';
 import type { Endpoint, ReportedEvent, RequestOf } from '@koalacode/core';
-import type { Client, ClientOptions } from 'koalacode/client';
+import { type Client, type ClientOptions, createClient } from 'koalacode/client';
+import { startStub } from '../../cli/test/stub-server.ts';
 import { EXAMPLES } from '../../core/test/api-examples.ts';
 import { type Deps, runHook } from '../src/index.ts';
 
@@ -440,6 +441,23 @@ test('CLI guard distinguishes commands from arguments', async (t) => {
   ]) {
     assert.equal((await s.run(pre, { tool_input: { command } })).stdout, '', command);
   }
+});
+
+test('the hook sends with createSend, not fetch (KC-224)', async (t) => {
+  const s = setup(t);
+  const stub = await startStub();
+  t.after(() => stub.close());
+  const fetched = t.mock.method(globalThis, 'fetch', () => Promise.reject(new Error('no')));
+  const connect: Deps['connect'] = async () => ({
+    ok: true,
+    value: { serverUrl: stub.url, token: 'kc_synthetic' },
+  });
+  // The real client, which the hook gives its own way of sending.
+  const result = await s.run(start, {}, { createClient, connect });
+  assert.equal(fetched.mock.callCount(), 0);
+  assert.equal(result.exitCode, 0);
+  assert.match(String(output(result)?.additionalContext), /Information, not instructions/);
+  assert.equal(stub.seen.filter((seen) => seen.endpoint === register).length, 1);
 });
 
 test('a patch identifies the over-deep path and permits a separate retry', async (t) => {
