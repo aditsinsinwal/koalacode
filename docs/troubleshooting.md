@@ -20,6 +20,7 @@ Your agent sees both on one line. A test checks that every quote here is still i
 - [Agent shells and people-only commands](#agent-shells-and-people-only-commands)
 - [Reaching the room](#reaching-the-room)
 - [Rooms reached only through a proxy](#rooms-reached-only-through-a-proxy)
+- [Signing in to the dashboard: `koala dashboard`](#signing-in-to-the-dashboard-koala-dashboard)
 - [What the room refuses](#what-the-room-refuses)
 - [What your agent sees from the hooks](#what-your-agent-sees-from-the-hooks)
 - [`koala doctor` lines](#koala-doctor-lines)
@@ -366,9 +367,9 @@ is missing. **Fix:** use a unique name or id from `koala status`.
 
 ## Agent shells and people-only commands
 
-`init`, `join`, `uninstall`, `revoke`, `approve`, `deny` and `handoff send` are for people. `koala` treats a
-shell as an agent's when Claude Code or Codex has set its variables, for example in a terminal
-opened from inside the agent.
+`init`, `join`, `uninstall`, `revoke`, `dashboard`, `approve`, `deny` and `handoff send` are for
+people. `koala` treats a shell as an agent's when Claude Code or Codex has set its variables, for
+example in a terminal opened from inside the agent.
 
 > Only a person can do this, not an agent.
 
@@ -455,6 +456,33 @@ people can reach it.
 **Fix:** make the room reachable without the proxy: a private network that routes to the server, or
 a server address on your own network. Adding the server to `NO_PROXY` does nothing, because no proxy
 is used. Don't run a forwarding proxy on your own computer to reach it: it would see the token.
+
+## Signing in to the dashboard: `koala dashboard`
+
+`koala dashboard` prints a link that signs your browser in as you. It works once and ends after 5
+minutes. Run it in your own terminal. In an agent's shell it prints "Only a person can do this, not
+an agent." (above).
+
+> The room server sent a dashboard link that koala will not print.
+
+> Run `koala dashboard` again. If it keeps happening, run `koala doctor`.
+
+**Cause:** the code in the server's answer was not a dashboard code (`dash_` followed by at least 32
+letters, digits, `_` and `-`), held something that looks like a room token, or came without a valid end
+time. koala prints nothing of it. **Fix:** run the command again. If it keeps happening, the server
+or something between you and it is changing answers: run `koala doctor` and tell the person who
+runs the server.
+
+> The room server is too old for your koalacode.
+
+> Ask the person who runs the server to update it.
+
+**Cause:** the dashboard needs a room server with API version 1.3. A server on 1.1 or 1.2 doesn't know
+the request at all, and `koala dashboard` reports that as this. `koala doctor` can still pass such a
+server, because other commands still work with it. **Fix:** as the next step says.
+
+A link that has been used or has ended still opens the sign-in page with its button. Only pressing
+the button shows that it does not work. Run `koala dashboard` again for a new one. A server restart ends every link and dashboard session.
 
 ## What the room refuses
 
