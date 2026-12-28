@@ -1,4 +1,4 @@
-/** KC-113. Leases over HTTP: who gets, keeps, gives back and breaks one, the limits, and the events. */
+/** KC-113. KC-127. Leases over HTTP: who gets, keeps, gives back and breaks one, the limits, and the events. */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
@@ -229,17 +229,17 @@ test('the leases that a claim takes globs from have events too', async (t) => {
   ]);
 });
 
-// The limits of D-113.
+// The limits of D-113, with the numbers of D-120.
 
-/** Four globs with 4,096 characters together, half of which are two UTF-16 units long. */
+/** Two globs with 2,048 characters together, half of which are two UTF-16 units long. */
 const wide = (name: string) =>
-  [1, 2, 3, 4].map((part) => `${name}${part}/${'🐨'.repeat(512)}${'a'.repeat(509)}`);
+  [1, 2].map((part) => `${name}${part}/${'🐨'.repeat(512)}${'a'.repeat(509)}`);
 
-test('one claim has at most 4,096 characters', async (t) => {
+test('one claim has at most 2,048 characters', async (t) => {
   const room = await newTeam(t);
   const { ana } = room;
   const globs = wide('w');
-  assert.equal(Array.from(globs.join('')).length, 4096);
+  assert.equal(Array.from(globs.join('')).length, 2048);
   await allRefused(room, [
     ['agent', () => claim(room, ana, as('s_ana'), [...globs, 'b']), tooLong],
     ['person', () => claim(room, ana, as(), [...globs, 'b']), tooLong],
@@ -256,7 +256,7 @@ test('a glob with a secret in it is not claimed, stored or repeated', async (t) 
   assert.ok(!JSON.stringify([await claimSecret(), dump(room.raw())]).includes(secret));
 });
 
-test('the leases of one member have at most 16,384 characters', async (t) => {
+test('the leases of one member have at most 8,192 characters', async (t) => {
   const room = await newTeam(t);
   const { ana, ben } = room;
   ok(await claim(room, ana, as('s_ana'), wide('a')));

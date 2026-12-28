@@ -1,5 +1,5 @@
 /**
- * KC-110. KC-111. KC-112. KC-113. KC-114. KC-119. KC-125. KC-126. KC-128. KC-132. KC-133. Pure data. Reads only the literal changes below, one per fresh copy.
+ * KC-110. KC-111. KC-112. KC-113. KC-114. KC-119. KC-125. KC-126. KC-127. KC-128. KC-132. KC-133. Pure data. Reads only the literal changes below, one per fresh copy.
  */
 import type { Mutant } from '../../scripts/kit/mutants.ts';
 
@@ -253,39 +253,21 @@ export const serverMutants = [
     'http-log',
   ),
   change(
-    'decide.lease',
-    'write needs a lease',
-    'routes/decide',
-    "body.action === 'write'",
-    "body.action === 'read'",
-    'Let every write go ahead without a lease.',
-    'http-decide',
-  ),
-  change(
-    'decide.count',
+    'decide.write-count',
     'usage cap',
     'routes/decide',
-    'if (!counted && (cap.ok || !roleAllows)) tx.countCall(counting);',
+    'if (counts) tx.countCall(counting);',
     '',
-    'Never count a call.',
+    'Never store that a call counts.',
     'http-decide',
   ),
   change(
-    'decide.used',
+    'decide.write-used',
     'approval used once',
     'routes/decide',
-    'if (firstUse && found !== undefined) grounds.toUse.push(found.approval);',
-    '',
-    'Leave an approval open after its call.',
-    'http-decide',
-  ),
-  change(
-    'decide.other-call',
-    'approval used once',
-    'rules',
-    'usedBy: stored.usedCallHash === callHash ? stored.usedBy : null,',
-    'usedBy: stored.usedBy,',
-    'Let another call with the same id use an approval again.',
+    'for (const approval of approvalsToUse) useApproval(tx, call, approval, callId, callHash);',
+    'void [approvalsToUse, useApproval];',
+    'Never store that a call used an approval.',
     'http-decide',
   ),
   change(
@@ -757,6 +739,24 @@ export const serverMutants = [
     'name',
     'Store the name of the room with the secret in it.',
     'http-settings',
+  ),
+  change(
+    'address.name',
+    'room made on this machine',
+    'address',
+    'if (version === 0 ||',
+    "if (version === 0 && address.startsWith('127.')) return true;\n  if (version === 0 ||",
+    'Take a name that starts like an address of this computer for one.',
+    'address',
+  ),
+  change(
+    'address.zone',
+    'room made on this machine',
+    'address',
+    " || address.includes('%')",
+    '',
+    'Take an address with a zone for this computer.',
+    'address',
   ),
   change(
     'start.tls',
