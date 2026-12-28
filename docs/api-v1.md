@@ -1,6 +1,6 @@
 # Server API v1
 
-Contract version: **1.4**. The exact shapes are the types in `packages/core/src/api.ts`. This page
+Contract version: **1.5**. The exact shapes are the types in `packages/core/src/api.ts`. This page
 explains how they behave. A test keeps the examples here equal to the type-checked ones.
 
 All example data is made up.
@@ -77,6 +77,8 @@ agent session. This guards against mistakes. It is not a security boundary.
 - Within `/v1` the contract only grows. We add endpoints, optional request fields, response fields,
   event kinds, error codes and enum values. We never remove, rename or change the meaning of one.
   Each addition raises the minor version.
+  One exception: since 1.5, `checkpointId` in a `retention.pruned` event can be `null`. No server before
+  1.5 ever sent that event.
 - **Clients must accept what they don't know.** Ignore unknown response fields and event kinds.
   Treat a denial with an unknown code as a denial, and show its `message` and `next`.
 - **Treat an enum value you don't know as unknown.** Show the server's `message` and `next` instead of
@@ -1704,7 +1706,9 @@ Response:
 **Who:** owner; people only.
 
 Changes only the settings you send. Each one replaces its whole old value. Shorter retention deletes
-older data at the next daily prune.
+older data at the next daily prune. Content is as old as its last change, and open tasks and open
+handoffs are deleted too. The current goal always stays. An item can name another that is gone, such
+as in `taskId`.
 
 Request:
 
@@ -2380,5 +2384,6 @@ characters, as it was sent. If redaction makes a text longer than its limit, the
 ## The audit
 
 `koala audit` needs no endpoint of its own. The client reads the whole log as an owner or operator, checks its
-chain with `verifyChain`, and gives it to `audit` in `packages/core` together with the git history (D-123). Where
-commits are missing, as in a shallow clone, the audit says `unknown` instead of guessing.
+chain with `verifyLog`, and gives it to `audit` in `packages/core` together with the git history (D-123). Where
+commits are missing, as in a shallow clone, the audit says `unknown` instead of guessing. Once old
+events were deleted, `verifyLog` also needs the checkpoints and the key, which come with `GET /v1/export`.

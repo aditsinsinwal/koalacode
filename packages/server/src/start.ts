@@ -1,5 +1,5 @@
 /**
- * KC-127. KC-128. The command that starts the room server: its options, its output and its exit code (D-118).
+ * KC-120. KC-127. KC-128. The command that starts the room server: its options, its output and its exit code (D-118).
  *
  * Reads and writes: the files that the options name, the room's folder, the clock, and what
  * `startServer` does. It gets everything of the process as an argument.
@@ -77,7 +77,10 @@ export async function run(options: RunOptions): Promise<0 | 1 | 2> {
       if (signals === 1) stop();
       else stopNow();
     });
-    const startOptions: StartOptions = { file, port };
+    const startOptions: StartOptions = {
+      ...{ file, port },
+      onPruneFailure: () => printError(PRUNE_FAILED),
+    };
     if (secure && tls) {
       Object.assign(startOptions, { host: secure.host, allowedHosts: secure.names, tls });
     }
@@ -111,6 +114,9 @@ export async function run(options: RunOptions): Promise<0 | 1 | 2> {
     return error.exitCode;
   }
 }
+
+const PRUNE_FAILED =
+  "What is older than the room keeps couldn't be deleted. The server goes on, and tries again in 10 minutes.";
 
 const HIDDEN_CODE =
   'There is no room yet. To see the setup code that makes it, start the server in a terminal, or with --show-setup-code.';

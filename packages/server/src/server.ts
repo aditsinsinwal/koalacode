@@ -1,5 +1,5 @@
 /**
- * KC-111. KC-128. KC-130. Starts and stops the room server (D-111, D-118).
+ * KC-111. KC-120. KC-128. KC-130. Starts and stops the room server (D-111, D-118, D-121).
  *
  * Reads and writes: the store's file, the sockets it listens on, and the clocks it is given.
  */
@@ -15,6 +15,7 @@ import { Checks } from './checks.ts';
 import { Dashboard, isDashboard } from './dashboard/dashboard.ts';
 import { Sessions } from './dashboard/sessions.ts';
 import { findTarget, sendRefusal, sendResult } from './http.ts';
+import { startPruning } from './prune.ts';
 import { Refusal } from './refusal.ts';
 import { routesWith } from './routes/index.ts';
 import { type OpenFailure, openStore, type Store } from './store/store.ts';
@@ -39,6 +40,10 @@ export interface StartOptions {
   /** Milliseconds that never go back. */
   ticks?: () => number;
   log?: (entry: LogEntry) => void;
+  /** Milliseconds between two looks at whether old data is due. The default is 10 minutes. */
+  pruneEveryMs?: number;
+  /** Old data could not be deleted. The server goes on and tries again at the next look. */
+  onPruneFailure?: () => void;
 }
 
 export interface LogEntry {
@@ -133,6 +138,12 @@ export async function startServer(
     return { ok: false, code: used };
   }
   const own = tls === undefined ? host : '127.0.0.1';
+  const { pruneEveryMs: everyMs, onPruneFailure: onFailure } = options;
+  const pruning = startPruning({
+    ...{ store, clock },
+    ...(everyMs === undefined ? {} : { everyMs }),
+    ...(onFailure === undefined ? {} : { onFailure }),
+  });
   let closed: Promise<void> | undefined;
   return {
     ok: true,
@@ -146,6 +157,7 @@ export async function startServer(
         return setup.code;
       },
       close: () => {
+        pruning.stop();
         closed ??= closeAll();
         return closed;
       },

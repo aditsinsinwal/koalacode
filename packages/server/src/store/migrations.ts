@@ -1,6 +1,6 @@
 /**
- * KC-110. KC-111. KC-112. KC-113. KC-119. KC-125. The tables of the store and the rules the database itself enforces
- * (D-110 to D-113, D-115, D-116).
+ * KC-110. KC-111. KC-112. KC-113. KC-119. KC-120. KC-125. The tables of the store and the rules the database itself enforces
+ * (D-110 to D-113, D-115, D-116, D-121).
  *
  * Reads and writes: nothing. `store.ts` runs the SQL and registers `eventFits` as `event_fits`.
  *
@@ -367,6 +367,109 @@ create table ended_leases (
 ) strict;
 `;
 
+/**
+ * Deleting old events up to a signed checkpoint. Decisions and handoffs are made anew without the
+ * references to an item that may be gone by now, because SQLite can't drop a reference.
+ */
+const SEVENTH = `
+create table checkpoints (
+  seq integer primary key, -- that of the last event deleted
+  id text not null unique,
+  cut_event_id text not null,
+  cut_hash text not null,
+  events_deleted integer not null,
+  retention text not null check (json_valid(retention)),
+  ts text not null,
+  signature text not null
+) strict;
+
+-- INSERT OR REPLACE would remove a checkpoint with the same id without running checkpoints_delete.
+create trigger checkpoints_insert before insert on checkpoints begin
+  select raise(abort, 'checkpoint exists')
+    where exists (select 1 from checkpoints where id = new.id);
+  select raise(abort, 'a checkpoint names an event that is there')
+    where not exists (
+      select 1 from events
+      where seq = new.seq and event_id = new.cut_event_id and hash = new.cut_hash
+    );
+  -- The numbers of events have no gaps.
+  select raise(abort, 'a checkpoint counts the events since the last one')
+    where new.events_deleted <> new.seq - ifnull((select max(seq) from checkpoints), 0);
+end;
+
+create trigger checkpoints_update before update on checkpoints begin
+  select raise(abort, 'checkpoints never change');
+end;
+
+create trigger checkpoints_delete before delete on checkpoints begin
+  select raise(abort, 'checkpoints are never deleted');
+end;
+
+drop trigger events_delete;
+create trigger events_delete before delete on events
+when old.seq > ifnull((select max(seq) from checkpoints), 0) begin
+  select raise(abort, 'events go only up to a checkpoint');
+end;
+
+create table new_decisions (
+  seq integer primary key,
+  id text not null unique,${AUTHORSHIP},
+  title text not null,
+  text text not null,
+  supersedes text
+) strict;
+insert into new_decisions
+  (seq, id, created_by, on_behalf_of, created_at, title, text, supersedes)
+select seq, id, created_by, on_behalf_of, created_at, title, text, supersedes from decisions;
+drop table decisions;
+alter table new_decisions rename to decisions;
+
+create trigger decisions_update before update on decisions begin
+  select raise(abort, 'decisions never change');
+end;
+
+create table new_handoffs (
+  seq integer primary key,
+  id text not null unique,${AUTHORSHIP},
+  to_member_id text not null references members (id),
+  to_client text check (to_client in ('claude-code', 'codex')),
+  channel text not null check (channel in ('shared', 'private')),
+  state text not null check (state in ('open', 'accepted')),
+  drafted_by text not null check (drafted_by in ('member', 'agent')),
+  done text not null,
+  remaining text not null,
+  open_questions text not null,
+  task_id text,
+  branch text,
+  commit_hash text,
+  worktree text,
+  -- What was handed over. A lease ends long before the handoff, so nothing refers to it.
+  lease_ids text not null check (json_valid(lease_ids)),
+  accepted_at text,
+  check ((state = 'accepted') = (accepted_at is not null))
+) strict;
+insert into new_handoffs
+  (seq, id, created_by, on_behalf_of, created_at, to_member_id, to_client, channel, state, drafted_by,
+   done, remaining, open_questions, task_id, branch, commit_hash, worktree, lease_ids, accepted_at)
+select seq, id, created_by, on_behalf_of, created_at, to_member_id, to_client, channel, state, drafted_by,
+  done, remaining, open_questions, task_id, branch, commit_hash, worktree, lease_ids, accepted_at
+from handoffs;
+drop table handoffs;
+alter table new_handoffs rename to handoffs;
+
+create trigger handoffs_update before update of
+  seq, id, created_by, on_behalf_of, created_at, to_member_id, to_client, channel, drafted_by, done,
+  remaining, open_questions, task_id, branch, commit_hash, worktree, lease_ids
+on handoffs begin
+  select raise(abort, 'a handoff keeps what it says');
+end;
+
+create trigger handoffs_accept before update of state, accepted_at on handoffs
+when old.state <> 'open' or new.state <> 'accepted' begin
+  select raise(abort, 'a handoff is accepted only once');
+end;
+`;
+
 /** Each runs in a transaction of its own, which also sets `user_version` to its number. */
 export const MIGRATIONS: readonly { number: number; sql: string }[] = [
   { number: 1, sql: FIRST },
@@ -375,4 +478,5 @@ export const MIGRATIONS: readonly { number: number; sql: string }[] = [
   { number: 4, sql: FOURTH },
   { number: 5, sql: FIFTH },
   { number: 6, sql: SIXTH },
+  { number: 7, sql: SEVENTH },
 ];

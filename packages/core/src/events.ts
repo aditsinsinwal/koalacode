@@ -113,8 +113,8 @@ export interface EventData {
   'nudge.sent': { nudgeId: Id; toMemberId: Id };
   'nudge.read': { nudgeId: Id };
 
-  /** Marks the cut left by a daily prune. The matching `Checkpoint` holds the signature. */
-  'retention.pruned': { checkpointId: Id; eventsDeleted: number; itemsDeleted: number };
+  /** Says what a daily prune deleted. The checkpoint is `null` when no event was. */
+  'retention.pruned': { checkpointId: Id | null; eventsDeleted: number; itemsDeleted: number };
 }
 
 export interface ToolOutcome {

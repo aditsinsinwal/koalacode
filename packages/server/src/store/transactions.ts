@@ -1,5 +1,5 @@
 /**
- * KC-110. KC-111. KC-112. KC-113. KC-114. KC-119. KC-125. KC-127. What can be read and written inside a transaction.
+ * KC-110. KC-111. KC-112. KC-113. KC-114. KC-119. KC-120. KC-125. KC-127. What can be read and written inside a transaction.
  *
  * Reads and writes: the store's file, through a `Connection`. The rules are in the database, so there
  * are few checks here (`migrations.ts`).
@@ -7,6 +7,7 @@
 import {
   type Approval,
   type Channel,
+  type Checkpoint,
   globKey,
   type Id,
   type KnownSession,
@@ -27,8 +28,9 @@ import {
 
 import { type Connection, StoreError } from './connection.ts';
 import { MemoryReads, MemoryWrites } from './memory.ts';
+import { OldData, readCheckpointKey, readCheckpoints } from './old-data.ts';
 
-/** How long a lease that ended is kept: 7 days (D-116, 4). */
+/** How long a lease that ended is kept at most: 7 days (D-116, 4). */
 export const ENDED_LEASES_KEPT_MS = 7 * 86_400_000;
 
 /** What the store knows about a token. It has only the hash. */
@@ -76,7 +78,7 @@ export interface ReadTx {
   /** Newest first. `null` when there is no event `before`. The limit is at least 1. */
   eventsBefore(page: { before: Id | null; limit: number }): RoomEvent[] | null;
   lastHash(): string | null;
-  /** As they were. Oldest first, for at least 7 days. */
+  /** As they were. Oldest first, for 7 days, or as long as events are kept if that is less. */
   endedLeases(): Lease[];
   /** For core's arbiter. Includes expired leases. */
   leaseTable(): LeaseTable;
@@ -97,10 +99,16 @@ export interface ReadTx {
   usableTokens(memberId: Id): number;
   /** A secret. `null` until it is made. */
   key(name: 'member_salt'): string | null;
+  /** Oldest first. */
+  checkpoints(): Checkpoint[];
+  /** The public key for their signatures, base64url. `null` before the first checkpoint. */
+  checkpointKey(): string | null;
 }
 
 export interface WriteTx extends ReadTx {
   readonly memory: MemoryWrites;
+  /** Deletes what is too old. */
+  readonly old: OldData;
   /** Works once. */
   createRoom(room: { id: Id; settings: RoomSettings }): void;
   saveSettings(settings: RoomSettings): void;
@@ -424,6 +432,14 @@ export class Reads implements ReadTx {
     return row?.value ?? null;
   }
 
+  checkpoints(): Checkpoint[] {
+    return readCheckpoints(this.db);
+  }
+
+  checkpointKey(): string | null {
+    return readCheckpointKey(this.db);
+  }
+
   #seqOf(id: Id): number | null {
     const row = this.db.get<{ seq: number }>('select seq from events where event_id = ?', id);
     return row?.seq ?? null;
@@ -444,10 +460,12 @@ export class Reads implements ReadTx {
 
 export class Writes extends Reads implements WriteTx {
   override readonly memory: MemoryWrites;
+  readonly old: OldData;
 
   constructor(db: Connection, now: Timestamp) {
     super(db, now);
     this.memory = new MemoryWrites(db);
+    this.old = new OldData(db, now);
   }
 
   createRoom({ id, settings }: { id: Id; settings: RoomSettings }): void {
@@ -617,7 +635,7 @@ export class Writes extends Reads implements WriteTx {
   /** Before the leases change. Deletes those that were kept long enough. */
   #keepEnded(ids: ReadonlySet<Id>): void {
     const oldest = new Date(Date.parse(this.now) - ENDED_LEASES_KEPT_MS).toISOString();
-    this.db.run('delete from ended_leases where ended_at < ?', oldest);
+    this.old.deleteEndedLeases(oldest);
     for (const lease of this.leaseTable().leases.filter(({ id }) => ids.has(id))) {
       this.db.runOne(
         'insert into ended_leases (lease, ended_at) values (?, ?)',

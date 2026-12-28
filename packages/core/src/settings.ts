@@ -26,7 +26,7 @@ export type Retention = { keep: 'days'; days: number } | { keep: 'until-deleted'
 /** Both are required when a room is created. Neither has a default. */
 export interface RetentionSettings {
   events: Retention;
-  /** Decisions, tasks, handoffs, nudges and earlier goals. The current goal always stays. */
+  /** Decisions, tasks, handoffs, and nudges, also open ones. The current goal always stays. */
   content: Retention;
 }
 

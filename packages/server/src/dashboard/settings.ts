@@ -1,5 +1,5 @@
 /**
- * KC-139. Pure. The page of the room's settings, the form for how long data is kept, and what that form means
+ * KC-120. KC-139. Pure. The page of the room's settings, the form for how long data is kept, and what that form means
  * (D-127).
  *
  * Reads: only its arguments.
@@ -34,16 +34,14 @@ const KINDS = ['events', 'content'] as const;
 type Kind = (typeof KINDS)[number];
 const NAMES: Record<Kind, string> = {
   events: 'Activity',
-  content: 'Decisions, tasks, handoffs, nudges and earlier goals',
+  content: 'Decisions, tasks, handoffs and nudges',
 };
 
 const DAY_CHOICES = `${RETENTION_DAY_CHOICES.slice(0, -1).join(', ')} or ${RETENTION_DAY_CHOICES.at(-1)}`;
 
-/** Goes away with KC-120, which deletes old data. */
-const NOT_YET = html`<p>This version of koalacode doesn't delete old data yet. It keeps this choice for the version that does.</p>`;
-/** So does its first sentence. */
-const WARNING =
-  "This version of koalacode doesn't delete old data yet. The version that does will delete what is older, and nobody can bring it back.";
+/** D-121. */
+const DELETED =
+  'The server deletes what is older when it starts and once a day, open tasks and open handoffs included. Only the current goal always stays.';
 
 // What a form means.
 
@@ -82,7 +80,7 @@ export function settingsPage(view: View, settings: RoomSettings | null): string 
   const { retention } = view.status;
   const kept = html`<section aria-labelledby="kept">
 <h2 id="kept">How long data is kept</h2>
-${NOT_YET}
+<p>${DELETED}</p>
 ${settings === null ? html`${list(retention)}<p>Only the owner can change this.</p>` : retentionForm(view, settings.retention)}
 </section>`;
   return memberPage(SETTINGS, view, html`${kept}${settings === null ? '' : others(settings)}`);
@@ -99,7 +97,7 @@ export function confirmPage(view: View, sent: RetentionForm, next: RetentionSett
     view,
     html`<section aria-labelledby="sure">
 <h2 id="sure">Keep data for less time?</h2>
-<p>Nothing has changed yet. ${WARNING}</p>
+<p>Nothing has changed yet. ${DELETED} Nobody can bring it back, except from a backup.</p>
 <h3>Now</h3>
 ${list(view.status.retention)}
 <h3>After the change</h3>
