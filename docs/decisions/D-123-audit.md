@@ -40,8 +40,10 @@ part. The CLI reads git and the log (KC-233).
     - Boundaries belong to both sides. Of two events with the same time, the later one in the log counts as newer.
     - A lease has one entry for each fence and holder it had in the window, in the order of the log. A pending lease is held by the member it is
       kept for. A release, a break or an expiry doesn't change the holder. When the log first names a lease in a release or a break, its holder is `unknown`.
+      In an expiry it is the member the event names, because the server records that for the holder. An `unknown` holder counts as another member.
+    - At the moment of a takeover both holders count.
     - A lease that is past its time is still held until the log says that it ended, because the server extends leases on its own.
-    - A path given twice in one commit is reported once. A hash given twice is refused before its times are read.
+    - A path given twice in one commit is reported once. Two spellings that differ in case are two paths. A hash given twice is refused before its times are read.
 
 ## Known limits
 
