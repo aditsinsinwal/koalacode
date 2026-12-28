@@ -221,7 +221,12 @@ export async function mutants(root: string, args: string[]): Promise<number> {
   try {
     const { coreMutants } = await import('../../packages/core/mutants.ts');
     const { serverMutants } = await import('../../packages/server/mutants.ts');
-    const report = await runMutants(root, [...coreMutants, ...serverMutants], args);
+    const { claudeCodeMutants } = await import('../../packages/adapter-claude-code/mutants.ts');
+    const report = await runMutants(
+      root,
+      [...coreMutants, ...serverMutants, ...claudeCodeMutants],
+      args,
+    );
     if (json) console.log(JSON.stringify(report));
     else {
       if ('catalogue' in report) {
