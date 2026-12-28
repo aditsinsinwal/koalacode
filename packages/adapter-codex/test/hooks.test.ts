@@ -4,7 +4,16 @@
  */
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type TestContext, test } from 'node:test';
@@ -37,7 +46,7 @@ const output = (result: { stdout: string }) =>
   result.stdout ? JSON.parse(result.stdout).hookSpecificOutput : undefined;
 
 function setup(t: TestContext) {
-  const stateDir = mkdtempSync(join(tmpdir(), 'kc221-'));
+  const stateDir = realpathSync(mkdtempSync(join(tmpdir(), 'kc221-')));
   const cwd = join(stateDir, 'repo');
   mkdirSync(join(cwd, '.git'), { recursive: true });
   t.after(() => rmSync(stateDir, { recursive: true, force: true }));
@@ -104,6 +113,7 @@ test('each fixture runs through its installed command hook without network acces
 test('session, brief delta, delivered nudges and prompt attribution', async (t) => {
   const s = setup(t);
   await s.run(start);
+  assert.deepEqual(s.sent('GET /v1/brief')[0]?.args.query, { budget: 2000 });
   assert.equal(s.bodies(register)[0]?.sessionId, session);
   assert.equal(s.bodies(register)[0]?.client, 'codex');
   const context = output(await s.run(prompt)).additionalContext;
@@ -433,15 +443,54 @@ test('patch paths locate their own room before cwd, including a move destination
     return root === s.cwd ? s.deps.connect(root) : { ok: false, code: 'notConnected' };
   };
   const patch = patchCall(`*** Update File: original\n*** Move to: ${s.cwd}/new/file`);
-  await s.run(pre, { cwd: other, ...patch }, { connect });
+  const result = output(await s.run(pre, { cwd: other, ...patch }, { connect }));
   assert.deepEqual(roots, [other, s.cwd]);
-  assert.deepEqual(s.bodies(decide)[0]?.paths, ['new/file']);
+  assert.equal(result.permissionDecision, 'deny');
+  assert.match(result.permissionDecisionReason, /split.*per repository/i);
+  assert.deepEqual(s.calls, []);
   roots.length = 0;
   await s.run(pre, { cwd: other, ...patchCall(`*** Add File: ${s.cwd}/new/file`) }, { connect });
   assert.deepEqual(roots, [s.cwd]);
+  assert.deepEqual(s.bodies(decide)[0]?.paths, ['new/file']);
   roots.length = 0;
   await s.run(pre, { cwd: other, ...patch, tool_target_is_remote: true }, { connect });
   assert.deepEqual(roots, [other]);
+});
+
+test('patches across two rooms are denied in either order without a request', async (t) => {
+  const s = setup(t);
+  const other = join(s.deps.stateDir, 'other');
+  mkdirSync(join(other, '.git'), { recursive: true });
+  for (const [a, b] of [
+    [s.cwd, other],
+    [other, s.cwd],
+  ]) {
+    const patch = patchCall(`*** Add File: ${a}/a\n*** Add File: ${b}/b`);
+    const result = output(await s.run(pre, patch));
+    assert.equal(result.permissionDecision, 'deny');
+    assert.match(result.permissionDecisionReason, /split.*per repository/i);
+    assert.deepEqual(s.calls, []);
+  }
+});
+
+test('one room decides a patch and sees targets outside any repository', async (t) => {
+  const s = setup(t);
+  await s.run(pre, patchCall('*** Add File: a\n*** Add File: src/b'));
+  await s.run(pre, patchCall('*** Add File: a\n*** Add File: ../b'));
+  assert.deepEqual(
+    s.bodies(decide).map(({ paths, outsideRepo }) => [paths, outsideRepo]),
+    [
+      [['a', 'src/b'], false],
+      [['a'], true],
+    ],
+  );
+});
+
+test('outside a room the hook leaves a missing absolute data folder absent', async (t) => {
+  const s = setup(t);
+  const stateDir = join(s.deps.stateDir, 'missing');
+  await s.run(start, {}, { stateDir, connect: async () => ({ ok: false, code: 'notConnected' }) });
+  assert.equal(existsSync(stateDir), false);
 });
 
 test('missing state only blocks a gated call in a room', async (t) => {

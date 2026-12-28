@@ -70,6 +70,7 @@ export async function findRoom<T extends Lookup>(
     const path = toolPath(name, input);
     return path === undefined ? [] : [path];
   },
+  inspectTargets?: (roots: string[]) => void,
 ): Promise<{ root: string; connection: T }> {
   const { cwd, paths = [] } = payloadOf(text, pathsFor);
   const start = projectDir !== undefined && isAbsolute(projectDir) ? projectDir : undefined;
@@ -77,9 +78,9 @@ export async function findRoom<T extends Lookup>(
     cwd === undefined
       ? [start ?? fallback]
       : [...paths, cwd, start].filter((at) => at !== undefined);
-  const roots = [
-    ...new Set(folders.map((at) => findRoot(existingFolder(real(resolve(at), true))))),
-  ];
+  const resolved = folders.map((at) => findRoot(existingFolder(real(resolve(at), true))));
+  inspectTargets?.(resolved.slice(0, paths.length));
+  const roots = new Set(resolved);
   let first: { root: string; connection: T } | undefined;
   for (const root of roots) {
     const connection = await lookup(root);

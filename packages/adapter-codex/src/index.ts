@@ -3,6 +3,7 @@
  * Purity: I/O through the shared adapter.
  * Reads: hook fields, repository metadata, local paths unless the target is remote and hook state.
  */
+import { existsSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import {
   answer,
@@ -214,15 +215,23 @@ function toolPaths(name: string, input: Record<string, unknown>, remote: boolean
 }
 
 export function runHook(event: string, stdinText: string, deps: Deps): Promise<HookResult> {
+  let mixed = false;
+  const inspectTargets = (roots: string[]) => {
+    const repos = new Set(roots.filter((root) => existsSync(join(root, '.git'))));
+    mixed = repos.size > 1;
+  };
   const crashed = () => (event === 'PreToolUse' ? BLOCKED : silent());
   return dispatch(
     event,
     stdinText,
     deps,
     'codex',
-    (kind, options, run) =>
-      isAbsolute(options.stateDir) ? handle(kind, options, run) : Promise.resolve(crashed()),
+    async (kind, options, run) => {
+      if (mixed && kind === 'PreToolUse')
+        return deny('Split the patch into one patch per repository.');
+      return isAbsolute(options.stateDir) ? handle(kind, options, run) : crashed();
+    },
     crashed,
-    (text, lookup) => findRoom(text, undefined, process.cwd(), lookup, toolPaths),
+    (text, lookup) => findRoom(text, undefined, process.cwd(), lookup, toolPaths, inspectTargets),
   );
 }
