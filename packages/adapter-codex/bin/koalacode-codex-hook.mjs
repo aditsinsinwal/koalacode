@@ -20,7 +20,7 @@ const __kc_m0 = (() => {
  */
 
 /** `major.minor`. Adding to the contract raises the minor. The major is the `/v1` in every path. */
-const API_VERSION = '1.4';
+const API_VERSION = '1.5';
 
 /** Request headers, besides `Authorization` and `Content-Type`. */
 const HEADERS = {
@@ -1644,458 +1644,8 @@ return {
 };
 })();
 
-// packages/core/src/gate.ts
-const __kc_m12 = (() => {
-/**
- * KC-102. Which role may call which endpoint, and which tool actions it may take.
- *
- * Purity: pure.
- * Reads: its arguments and `ENDPOINTS`.
- */
-const { ENDPOINTS } = __kc_m0;
-
-
-const EDITORS                  = ['owner', 'operator', 'contributor'];
-
-const allow = ()       => ({ ok: true, value: null });
-
-/** `needs` is copied, so a caller cannot change the rule. */
-const needsRole = (role      , needs                 )       => ({
-  ok: false,
-  code: 'roleDenied',
-  params: { reason: 'role', role, needs: [...needs] },
-});
-
-/** The first check on every request. The endpoint may add its own. An unknown one lets nobody in. */
-function checkEndpoint(endpoint          , role      , principal           )       {
-  // Typed code can't pass another endpoint, but a name such as `constructor` would find something here.
-  if (!Object.hasOwn(ENDPOINTS, endpoint)) return needsRole(role, []);
-  const { roles, agents } = ENDPOINTS[endpoint];
-  if (roles === null) return allow();
-  if (!agents && !principal.startsWith('human:')) {
-    return { ok: false, code: 'roleDenied', params: { reason: 'person-only' } };
-  }
-  return roles.includes(role) ? allow() : needsRole(role, roles);
-}
-
-/** A viewer may only read. */
-function checkToolAction(role      , action            )       {
-  if (role === 'viewer' && action === 'read') return allow();
-  return EDITORS.includes(role) ? allow() : needsRole(role, EDITORS);
-}
-return {
-  checkEndpoint,
-  checkToolAction,
-};
-})();
-
-// packages/core/src/policy.ts
-const __kc_m13 = (() => {
-/**
- * KC-105. KC-130. The approval policy: what needs an approval, which one counts, and who may decide it.
- *
- * Purity: pure.
- * Reads: only its arguments. The caller passes the time as `now`.
- *
- * `docs/decisions/D-106-approvals.md` has the reasons. Timestamps all have one fixed form, so they
- * are compared as text.
- */
-const { LIMITS } = __kc_m0;
-const { parseTime } = __kc_m4;
-
-/** One thing that may need an approval. */
-
-/** The person an action is for, and their role now. */
-
-/** An approval, and the call that used it, if any. */
-
-
-/** What an approval has to match. Every `GuardedAction` is one. */
-
-const HOUR_MS = 3_600_000;
-
-function badNow()                                          {
-  return { ok: false, code: 'invalidInput', params: { field: 'now', problem: 'bad-format' } };
-}
-
-/** Compares by code unit, so the order is the same on every machine. */
-function compareText(a        , b        )         {
-  return a < b ? -1 : a > b ? 1 : 0;
-}
-
-/** Whether an approval, in whatever state, is for this target and this person. */
-function covers({ subject, callHash, onBehalfOf }          , target        , person           ) {
-  if (onBehalfOf !== person) return false;
-  switch (target.actionClass) {
-    case 'destructive':
-      return (
-        subject.actionClass === 'destructive' && callHash !== null && callHash === target.callHash
-      );
-    case 'protected-path':
-      return (
-        subject.actionClass === 'protected-path' &&
-        target.paths.length > 0 &&
-        target.paths.every((path) => subject.paths.includes(path))
-      );
-    case 'lease-break':
-      return subject.actionClass === 'lease-break' && subject.leaseId === target.leaseId;
-    case 'role-change':
-      return (
-        subject.actionClass === 'role-change' &&
-        subject.memberId === target.memberId &&
-        subject.role === target.role
-      );
-  }
-}
-
-/** Whether the approval's 24 hours are over. */
-function isOver(approval          , now           )          {
-  return approval.expiresAt <= now;
-}
-
-/** The one to use when several would do: the first to expire, then the smallest id. */
-function choose(approvals                     )                       {
-  return approvals.toSorted(
-    (a, b) => compareText(a.expiresAt, b.expiresAt) || compareText(a.id, b.id),
-  )[0];
-}
-
-/** Why none of these approvals counts, judged by the newest. Call it only when none does. */
-function whyNot(approvals                     )                                              {
-  const newest = approvals.toSorted(
-    (a, b) => compareText(b.requestedAt, a.requestedAt) || compareText(b.id, a.id),
-  )[0];
-  if (newest === undefined) return 'none';
-  // One that is still pending or approved has run out, or it would have counted.
-  return newest.state === 'denied' || newest.state === 'used' ? newest.state : 'expired';
-}
-
-/**
- * Whether an action may go ahead, and on which approval. `approvalId` is `null` when it needs none.
- * On `firstUse`, the caller marks the approval as used once the whole call is allowed.
- */
-function checkApproval(
-  policy                ,
-  action               ,
-  requester           ,
-  records                           ,
-  now           ,
-)
-  {
-  if (parseTime(now) === null) return badNow();
-
-  const { actionClass } = action;
-  const rule = policy[actionClass];
-  const nothingProtected = actionClass === 'protected-path' && action.paths.length === 0;
-  if (nothingProtected || !rule.requiredFor.includes(requester.role)) {
-    return { ok: true, value: { approvalId: null, firstUse: false } };
-  }
-
-  const callId = 'callId' in action ? action.callId : null;
-  const covering = records.filter(({ approval }) => covers(approval, action, requester.person));
-  const live = covering.filter(({ approval }) => !isOver(approval, now));
-  const pick = (state                   , from = live) =>
-    choose(from.map(({ approval }) => approval).filter((approval) => approval.state === state));
-
-  const usedByThisCall = live.filter(({ usedBy }) => callId !== null && usedBy === callId);
-  const used = pick('used', usedByThisCall);
-  if (used) return { ok: true, value: { approvalId: used.id, firstUse: false } };
-
-  const approved = pick('approved');
-  if (approved) return { ok: true, value: { approvalId: approved.id, firstUse: true } };
-
-  const approvers = [...rule.approvers];
-  const pending = pick('pending');
-  if (pending) {
-    const { id: approvalId, expiresAt } = pending;
-    const params = { approvalId, actionClass, approvers, expiresAt };
-    return { ok: false, code: 'approvalPending', params };
-  }
-  if (action.actionClass === 'protected-path') {
-    const params = { paths: [...action.paths], approvers, callId };
-    return { ok: false, code: 'protectedPath', params };
-  }
-  const previous = whyNot(covering.map(({ approval }) => approval));
-  return {
-    ok: false,
-    code: 'approvalRequired',
-    params: { actionClass, approvers, previous, callId },
-  };
-}
-
-/** The pending approval that already covers this request, or else a new one. */
-function requestApproval(
-  input               ,
-  existing                     ,
-  now           ,
-)                                                                            {
-  const nowMs = parseTime(now);
-  if (nowMs === null) return badNow();
-
-  const { id, subject, requestedBy, onBehalfOf } = input;
-  const callHash = subject.actionClass === 'destructive' ? input.callHash : null;
-  const target         =
-    subject.actionClass === 'destructive' ? { actionClass: 'destructive', callHash } : subject;
-  const pending = choose(
-    existing.filter(
-      (approval) =>
-        approval.state === 'pending' &&
-        !isOver(approval, now) &&
-        covers(approval, target, onBehalfOf),
-    ),
-  );
-  if (pending) return { ok: true, value: { approval: pending, created: false } };
-
-  const approval           = {
-    id,
-    subject,
-    callHash,
-    state: 'pending',
-    requestedBy,
-    onBehalfOf,
-    requestedAt: now,
-    expiresAt: new Date(nowMs + LIMITS.approvalHours * HOUR_MS).toISOString(),
-    decidedBy: null,
-    decidedAt: null,
-    soleHumanSelfApproval: false,
-  };
-  return { ok: true, value: { approval, created: true } };
-}
-
-/** Whether this person may decide this approval. It does not check that it is still open. */
-function checkDecider(
-  policy                ,
-  approval          ,
-  decider                                      ,
-  decision                       ,
-  members                                                  ,
-)                                                                    {
-  const { principal, role } = decider;
-  if (!principal.startsWith('human:')) {
-    return { ok: false, code: 'roleDenied', params: { reason: 'person-only' } };
-  }
-
-  if (approval.onBehalfOf === principal) {
-    return checkOwnRequest(decider, decision, members);
-  }
-
-  // A viewer never decides, even if the policy lists them.
-  const { approvers } = policy[approval.subject.actionClass];
-  const needs         = approvers.filter((each) => each !== 'viewer');
-  if (!needs.includes(role)) {
-    return { ok: false, code: 'roleDenied', params: { reason: 'role', role, needs } };
-  }
-  return { ok: true, value: { soleHumanSelfApproval: false } };
-}
-
-/** Nobody decides their own request, unless they are the only active member. */
-function checkOwnRequest(
-  { principal, role }                                      ,
-  decision                       ,
-  members                                         ,
-)                                                                    {
-  const active = members.filter(({ state }) => state === 'active');
-  const alone = active.length === 1 && `human:${active[0]?.id}` === principal;
-  if (!alone || role === 'viewer') {
-    return { ok: false, code: 'roleDenied', params: { reason: 'own-request' } };
-  }
-  return { ok: true, value: { soleHumanSelfApproval: decision === 'approved' } };
-}
-
-/**
- * The approvals in a member's status that they may decide themselves. The others are their own requests:
- * a status has only those and what the policy lets the member decide.
- */
-function decidableIn({
-  me,
-  members,
-  approvals,
-}                                                      )             {
-  const decider = { principal: `human:${me.id}`, role: me.role }         ;
-  // A status names only the active members.
-  const active = members.map(({ id }) => ({ id, state: 'active'          }));
-  const mayDecideOwn = checkOwnRequest(decider, 'approved', active).ok;
-  return approvals.filter(({ onBehalfOf }) => onBehalfOf !== decider.principal || mayDecideOwn);
-}
-
-/** Copies, marked `expired`, of the approvals that have run out. The others are left out. */
-function expireApprovals(
-  approvals                     ,
-  now           ,
-)                                              {
-  if (parseTime(now) === null) return badNow();
-  const expired = approvals
-    .filter(({ state }) => state === 'pending' || state === 'approved')
-    .filter((approval) => isOver(approval, now))
-    .map((approval)           => ({ ...approval, state: 'expired' }));
-  return { ok: true, value: expired };
-}
-return {
-  checkApproval,
-  requestApproval,
-  checkDecider,
-  decidableIn,
-  expireApprovals,
-};
-})();
-
-// packages/core/src/decide.ts
-const __kc_m14 = (() => {
-/**
- * KC-127. The one rule for a tool call: may it go ahead, on what grounds, and does it count (D-120).
- *
- * Purity: pure. The caller passes the time.
- * Reads: only its arguments.
- */
-const { checkWrite } = __kc_m5;
-const { checkCap } = __kc_m11;
-const { checkToolAction } = __kc_m12;
-const { protectedPaths } = __kc_m2;
-const { checkApproval } = __kc_m13;
-
-
-
-/** What an allowed call relies on. */
-
-/** The answer, and what the store must write with it. */
-
-
-/** Checks the role, the cap, the leases and the approvals. The first that fails is the answer. */
-function decideCall(input             )               {
-  const { call, member, usage, now } = input;
-  const role = checkToolAction(member.role, call.action);
-  const cap = checkCap(member.caps, 'toolCallsPerDay', usage, now);
-  // A call that only the cap refuses does not count. One refused for its role does (D-108, 2).
-  const counts = !usage.counted && (cap.ok || !role.ok);
-  const refuse = (answer                        ) => ({ answer, approvalsToUse: [], counts });
-  if (!role.ok) return refuse(role);
-  if (!cap.ok) return refuse(cap);
-
-  const leases = checkLeases(input);
-  if (!leases.ok) return refuse(leases);
-  const approved = checkApprovals(input);
-  if (!approved.ok) return refuse(approved);
-
-  const { approvalId, approvalsToUse } = approved.value;
-  return {
-    answer: { ok: true, value: { leases: leases.value, approvalId } },
-    approvalsToUse,
-    counts,
-  };
-}
-
-/** Only a write needs leases. */
-function checkLeases({ call, claimant, leaseTable }             )                                {
-  return call.action === 'write'
-    ? checkWrite(leaseTable, claimant, call.paths ?? [], call.leases)
-    : { ok: true, value: [] };
-}
-
-/** One approval for the protected paths, and one for what is destructive. */
-function checkApprovals({ call, member, settings, approvals, now }             )                   {
-  const requester = { person: `human:${member.id}`         , role: member.role };
-  const records = approvalsFor(approvals, call.callHash);
-  const approved           = { approvalId: null, approvalsToUse: [] };
-  for (const { action } of guardsOf(call, settings.protectedPaths)) {
-    const checked = checkApproval(settings.approvalPolicy, action, requester, records, now);
-    if (!checked.ok) return checked;
-    const { approvalId, firstUse } = checked.value;
-    const found = records.find(({ approval }) => approval.id === approvalId);
-    if (firstUse && found !== undefined) approved.approvalsToUse.push(found.approval);
-    // The destructive one comes last, and is the one that the answer names (D-106).
-    approved.approvalId = approvalId ?? approved.approvalId;
-  }
-  return { ok: true, value: approved };
-}
-
-/** What may need an approval in a call, in the order it is checked, and what each approval is for. */
-function guardsOf(
-  {
-    callId,
-    callHash,
-    action,
-    paths,
-    destructive,
-  }                                                                                 ,
-  protectedGlobs                     ,
-)                                                        {
-  const guards                              = [];
-  const guarded = action === 'read' ? [] : protectedPaths(paths ?? [], protectedGlobs);
-  if (guarded.length > 0) {
-    const subject = { actionClass: 'protected-path'         , paths: guarded };
-    guards.push({ action: { ...subject, callId }, subject });
-  }
-  if (destructive !== null) {
-    guards.push({
-      action: { actionClass: 'destructive', callId, callHash },
-      subject: { actionClass: 'destructive', operation: destructive, paths },
-    });
-  }
-  return guards;
-}
-
-/** Every approval, as a call with this hash sees it: another call with its id used none (D-112, 6). */
-const approvalsFor = (
-  approvals                           ,
-  callHash            ,
-)                   =>
-  approvals.map((stored) => ({
-    approval: stored.approval,
-    usedBy: stored.usedCallHash === callHash ? stored.usedBy : null,
-  }));
-return {
-  decideCall,
-  guardsOf,
-  approvalsFor,
-};
-})();
-
-// packages/core/src/errors.ts
-const __kc_m15 = (() => {
-/**
- * KC-003. Every error code, and the parameters its message is built from.
- *
- * Purity: types and constant lists only.
- * Reads: nothing.
- *
- * Codes are stable. Clients branch on `code` and nothing else. `messages.ts` has the wording.
- */
-
-
-
-
-/** The code and its parameters, before any wording. */
-
-/** The HTTP status for each code. Every code appears exactly once. */
-const HTTP_STATUS = {
-  roleDenied: 403,
-  leaseRequired: 409,
-  leaseConflict: 409,
-  staleFence: 409,
-  protectedPath: 403,
-  approvalRequired: 403,
-  approvalPending: 403,
-  capReached: 429,
-  principalUnresolved: 403,
-  roomUnreachable: 503,
-  invalidInput: 400,
-  tokenInvalid: 401,
-  rateLimited: 429,
-  versionMismatch: 426,
-  notFound: 404,
-  alreadyClaimed: 409,
-  alreadyDecided: 409,
-}                                             ;
-
-const ERROR_CODES = Object.keys(HTTP_STATUS)               ;
-return {
-  HTTP_STATUS,
-  ERROR_CODES,
-};
-})();
-
 // packages/core/src/redact.ts
-const __kc_m16 = (() => {
+const __kc_m12 = (() => {
 /**
  * KC-101. Removes the common forms of credentials. Used before every write (D-103).
  *
@@ -2425,7 +1975,7 @@ return {
 })();
 
 // packages/core/src/event-log.ts
-const __kc_m17 = (() => {
+const __kc_m13 = (() => {
 /**
  * KC-101. The hash chain over the event log. Changing or moving an event breaks it, and so does
  * removing one, except at the end: compare `lastHash` with a trusted copy to notice that (D-103).
@@ -2436,7 +1986,7 @@ const __kc_m17 = (() => {
 const { createHash } = __kc_node_crypto;
 
 const { canonicalJson } = __kc_m10;
-const { redactValue } = __kc_m16;
+const { redactValue } = __kc_m12;
 const { refuse } = __kc_m9;
 
 /** An event before it joins the chain. */
@@ -2522,8 +2072,527 @@ return {
 };
 })();
 
-// packages/core/src/ids.ts
+// packages/core/src/checkpoint.ts
+const __kc_m14 = (() => {
+/**
+ * KC-120. Checkpoints: the text that is signed, the check of the signature, and the check of a log that
+ * starts after a prune (D-121, 3 and 4).
+ *
+ * Purity: pure. Ed25519 comes from `node:crypto`. Checking a signature gives the same answer every time.
+ * Reads: only its arguments.
+ */
+const { createPublicKey, verify } = __kc_node_crypto;
+
+const { canonicalJson } = __kc_m10;
+const { verifyChain } = __kc_m13;
+
+
+/** Names the format, so that a later one can't be mistaken for it. */
+const FORMAT = 'koalacode-checkpoint-1\n';
+
+/** What the room's key signs. */
+function checkpointText(checkpoint                               )                  {
+  const text = canonicalJson(checkpoint);
+  return text.ok ? { ok: true, value: FORMAT + text.value } : text;
+}
+
+/** `publicKey` is base64url. False for whatever can't be read, too. */
+function verifyCheckpoint(checkpoint            , publicKey        )          {
+  try {
+    const { signature, ...content } = checkpoint;
+    const text = checkpointText(content);
+    if (!text.ok || !isBase64url(signature) || !isBase64url(publicKey)) return false;
+    const jwk = { kty: 'OKP', crv: 'Ed25519', x: publicKey };
+    const key = createPublicKey({ key: jwk, format: 'jwk' });
+    return verify(null, Buffer.from(text.value), key, Buffer.from(signature, 'base64url'));
+  } catch {
+    return false;
+  }
+}
+
+/** Checks a whole export: every checkpoint, and that the events follow the newest one without a gap. */
+function verifyLog(log
+ )                                                                      {
+  let index = 0;
+  const invalid = ()                    => ({ ok: false, code: 'checkpointInvalid', index });
+  try {
+    const { events, checkpoints, publicKey } = log;
+    if (!Array.isArray(checkpoints)) return invalid();
+    let last                    = null;
+    for (; index < checkpoints.length; index += 1) {
+      const checkpoint             = { ...checkpoints[index] };
+      if (publicKey === null || !verifyCheckpoint(checkpoint, publicKey)) return invalid();
+      if (last !== null && checkpoint.ts < last.ts) return invalid();
+      last = checkpoint;
+    }
+    return verifyChain(events, last?.cutHash ?? null);
+  } catch {
+    return invalid();
+  }
+}
+
+/** Node also reads other spellings of the same bytes, which nobody signed or gave out. */
+const isBase64url = (text        )          =>
+  typeof text === 'string' && Buffer.from(text, 'base64url').toString('base64url') === text;
+return {
+  checkpointText,
+  verifyCheckpoint,
+  verifyLog,
+};
+})();
+
+// packages/core/src/gate.ts
+const __kc_m15 = (() => {
+/**
+ * KC-102. Which role may call which endpoint, and which tool actions it may take.
+ *
+ * Purity: pure.
+ * Reads: its arguments and `ENDPOINTS`.
+ */
+const { ENDPOINTS } = __kc_m0;
+
+
+const EDITORS                  = ['owner', 'operator', 'contributor'];
+
+const allow = ()       => ({ ok: true, value: null });
+
+/** `needs` is copied, so a caller cannot change the rule. */
+const needsRole = (role      , needs                 )       => ({
+  ok: false,
+  code: 'roleDenied',
+  params: { reason: 'role', role, needs: [...needs] },
+});
+
+/** The first check on every request. The endpoint may add its own. An unknown one lets nobody in. */
+function checkEndpoint(endpoint          , role      , principal           )       {
+  // Typed code can't pass another endpoint, but a name such as `constructor` would find something here.
+  if (!Object.hasOwn(ENDPOINTS, endpoint)) return needsRole(role, []);
+  const { roles, agents } = ENDPOINTS[endpoint];
+  if (roles === null) return allow();
+  if (!agents && !principal.startsWith('human:')) {
+    return { ok: false, code: 'roleDenied', params: { reason: 'person-only' } };
+  }
+  return roles.includes(role) ? allow() : needsRole(role, roles);
+}
+
+/** A viewer may only read. */
+function checkToolAction(role      , action            )       {
+  if (role === 'viewer' && action === 'read') return allow();
+  return EDITORS.includes(role) ? allow() : needsRole(role, EDITORS);
+}
+return {
+  checkEndpoint,
+  checkToolAction,
+};
+})();
+
+// packages/core/src/policy.ts
+const __kc_m16 = (() => {
+/**
+ * KC-105. KC-130. The approval policy: what needs an approval, which one counts, and who may decide it.
+ *
+ * Purity: pure.
+ * Reads: only its arguments. The caller passes the time as `now`.
+ *
+ * `docs/decisions/D-106-approvals.md` has the reasons. Timestamps all have one fixed form, so they
+ * are compared as text.
+ */
+const { LIMITS } = __kc_m0;
+const { parseTime } = __kc_m4;
+
+/** One thing that may need an approval. */
+
+/** The person an action is for, and their role now. */
+
+/** An approval, and the call that used it, if any. */
+
+
+/** What an approval has to match. Every `GuardedAction` is one. */
+
+const HOUR_MS = 3_600_000;
+
+function badNow()                                          {
+  return { ok: false, code: 'invalidInput', params: { field: 'now', problem: 'bad-format' } };
+}
+
+/** Compares by code unit, so the order is the same on every machine. */
+function compareText(a        , b        )         {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+/** Whether an approval, in whatever state, is for this target and this person. */
+function covers({ subject, callHash, onBehalfOf }          , target        , person           ) {
+  if (onBehalfOf !== person) return false;
+  switch (target.actionClass) {
+    case 'destructive':
+      return (
+        subject.actionClass === 'destructive' && callHash !== null && callHash === target.callHash
+      );
+    case 'protected-path':
+      return (
+        subject.actionClass === 'protected-path' &&
+        target.paths.length > 0 &&
+        target.paths.every((path) => subject.paths.includes(path))
+      );
+    case 'lease-break':
+      return subject.actionClass === 'lease-break' && subject.leaseId === target.leaseId;
+    case 'role-change':
+      return (
+        subject.actionClass === 'role-change' &&
+        subject.memberId === target.memberId &&
+        subject.role === target.role
+      );
+  }
+}
+
+/** Whether the approval's 24 hours are over. */
+function isOver(approval          , now           )          {
+  return approval.expiresAt <= now;
+}
+
+/** The one to use when several would do: the first to expire, then the smallest id. */
+function choose(approvals                     )                       {
+  return approvals.toSorted(
+    (a, b) => compareText(a.expiresAt, b.expiresAt) || compareText(a.id, b.id),
+  )[0];
+}
+
+/** Why none of these approvals counts, judged by the newest. Call it only when none does. */
+function whyNot(approvals                     )                                              {
+  const newest = approvals.toSorted(
+    (a, b) => compareText(b.requestedAt, a.requestedAt) || compareText(b.id, a.id),
+  )[0];
+  if (newest === undefined) return 'none';
+  // One that is still pending or approved has run out, or it would have counted.
+  return newest.state === 'denied' || newest.state === 'used' ? newest.state : 'expired';
+}
+
+/**
+ * Whether an action may go ahead, and on which approval. `approvalId` is `null` when it needs none.
+ * On `firstUse`, the caller marks the approval as used once the whole call is allowed.
+ */
+function checkApproval(
+  policy                ,
+  action               ,
+  requester           ,
+  records                           ,
+  now           ,
+)
+  {
+  if (parseTime(now) === null) return badNow();
+
+  const { actionClass } = action;
+  const rule = policy[actionClass];
+  const nothingProtected = actionClass === 'protected-path' && action.paths.length === 0;
+  if (nothingProtected || !rule.requiredFor.includes(requester.role)) {
+    return { ok: true, value: { approvalId: null, firstUse: false } };
+  }
+
+  const callId = 'callId' in action ? action.callId : null;
+  const covering = records.filter(({ approval }) => covers(approval, action, requester.person));
+  const live = covering.filter(({ approval }) => !isOver(approval, now));
+  const pick = (state                   , from = live) =>
+    choose(from.map(({ approval }) => approval).filter((approval) => approval.state === state));
+
+  const usedByThisCall = live.filter(({ usedBy }) => callId !== null && usedBy === callId);
+  const used = pick('used', usedByThisCall);
+  if (used) return { ok: true, value: { approvalId: used.id, firstUse: false } };
+
+  const approved = pick('approved');
+  if (approved) return { ok: true, value: { approvalId: approved.id, firstUse: true } };
+
+  const approvers = [...rule.approvers];
+  const pending = pick('pending');
+  if (pending) {
+    const { id: approvalId, expiresAt } = pending;
+    const params = { approvalId, actionClass, approvers, expiresAt };
+    return { ok: false, code: 'approvalPending', params };
+  }
+  if (action.actionClass === 'protected-path') {
+    const params = { paths: [...action.paths], approvers, callId };
+    return { ok: false, code: 'protectedPath', params };
+  }
+  const previous = whyNot(covering.map(({ approval }) => approval));
+  return {
+    ok: false,
+    code: 'approvalRequired',
+    params: { actionClass, approvers, previous, callId },
+  };
+}
+
+/** The pending approval that already covers this request, or else a new one. */
+function requestApproval(
+  input               ,
+  existing                     ,
+  now           ,
+)                                                                            {
+  const nowMs = parseTime(now);
+  if (nowMs === null) return badNow();
+
+  const { id, subject, requestedBy, onBehalfOf } = input;
+  const callHash = subject.actionClass === 'destructive' ? input.callHash : null;
+  const target         =
+    subject.actionClass === 'destructive' ? { actionClass: 'destructive', callHash } : subject;
+  const pending = choose(
+    existing.filter(
+      (approval) =>
+        approval.state === 'pending' &&
+        !isOver(approval, now) &&
+        covers(approval, target, onBehalfOf),
+    ),
+  );
+  if (pending) return { ok: true, value: { approval: pending, created: false } };
+
+  const approval           = {
+    id,
+    subject,
+    callHash,
+    state: 'pending',
+    requestedBy,
+    onBehalfOf,
+    requestedAt: now,
+    expiresAt: new Date(nowMs + LIMITS.approvalHours * HOUR_MS).toISOString(),
+    decidedBy: null,
+    decidedAt: null,
+    soleHumanSelfApproval: false,
+  };
+  return { ok: true, value: { approval, created: true } };
+}
+
+/** Whether this person may decide this approval. It does not check that it is still open. */
+function checkDecider(
+  policy                ,
+  approval          ,
+  decider                                      ,
+  decision                       ,
+  members                                                  ,
+)                                                                    {
+  const { principal, role } = decider;
+  if (!principal.startsWith('human:')) {
+    return { ok: false, code: 'roleDenied', params: { reason: 'person-only' } };
+  }
+
+  if (approval.onBehalfOf === principal) {
+    return checkOwnRequest(decider, decision, members);
+  }
+
+  // A viewer never decides, even if the policy lists them.
+  const { approvers } = policy[approval.subject.actionClass];
+  const needs         = approvers.filter((each) => each !== 'viewer');
+  if (!needs.includes(role)) {
+    return { ok: false, code: 'roleDenied', params: { reason: 'role', role, needs } };
+  }
+  return { ok: true, value: { soleHumanSelfApproval: false } };
+}
+
+/** Nobody decides their own request, unless they are the only active member. */
+function checkOwnRequest(
+  { principal, role }                                      ,
+  decision                       ,
+  members                                         ,
+)                                                                    {
+  const active = members.filter(({ state }) => state === 'active');
+  const alone = active.length === 1 && `human:${active[0]?.id}` === principal;
+  if (!alone || role === 'viewer') {
+    return { ok: false, code: 'roleDenied', params: { reason: 'own-request' } };
+  }
+  return { ok: true, value: { soleHumanSelfApproval: decision === 'approved' } };
+}
+
+/**
+ * The approvals in a member's status that they may decide themselves. The others are their own requests:
+ * a status has only those and what the policy lets the member decide.
+ */
+function decidableIn({
+  me,
+  members,
+  approvals,
+}                                                      )             {
+  const decider = { principal: `human:${me.id}`, role: me.role }         ;
+  // A status names only the active members.
+  const active = members.map(({ id }) => ({ id, state: 'active'          }));
+  const mayDecideOwn = checkOwnRequest(decider, 'approved', active).ok;
+  return approvals.filter(({ onBehalfOf }) => onBehalfOf !== decider.principal || mayDecideOwn);
+}
+
+/** Copies, marked `expired`, of the approvals that have run out. The others are left out. */
+function expireApprovals(
+  approvals                     ,
+  now           ,
+)                                              {
+  if (parseTime(now) === null) return badNow();
+  const expired = approvals
+    .filter(({ state }) => state === 'pending' || state === 'approved')
+    .filter((approval) => isOver(approval, now))
+    .map((approval)           => ({ ...approval, state: 'expired' }));
+  return { ok: true, value: expired };
+}
+return {
+  checkApproval,
+  requestApproval,
+  checkDecider,
+  decidableIn,
+  expireApprovals,
+};
+})();
+
+// packages/core/src/decide.ts
+const __kc_m17 = (() => {
+/**
+ * KC-127. The one rule for a tool call: may it go ahead, on what grounds, and does it count (D-120).
+ *
+ * Purity: pure. The caller passes the time.
+ * Reads: only its arguments.
+ */
+const { checkWrite } = __kc_m5;
+const { checkCap } = __kc_m11;
+const { checkToolAction } = __kc_m15;
+const { protectedPaths } = __kc_m2;
+const { checkApproval } = __kc_m16;
+
+
+
+/** What an allowed call relies on. */
+
+/** The answer, and what the store must write with it. */
+
+
+/** Checks the role, the cap, the leases and the approvals. The first that fails is the answer. */
+function decideCall(input             )               {
+  const { call, member, usage, now } = input;
+  const role = checkToolAction(member.role, call.action);
+  const cap = checkCap(member.caps, 'toolCallsPerDay', usage, now);
+  // A call that only the cap refuses does not count. One refused for its role does (D-108, 2).
+  const counts = !usage.counted && (cap.ok || !role.ok);
+  const refuse = (answer                        ) => ({ answer, approvalsToUse: [], counts });
+  if (!role.ok) return refuse(role);
+  if (!cap.ok) return refuse(cap);
+
+  const leases = checkLeases(input);
+  if (!leases.ok) return refuse(leases);
+  const approved = checkApprovals(input);
+  if (!approved.ok) return refuse(approved);
+
+  const { approvalId, approvalsToUse } = approved.value;
+  return {
+    answer: { ok: true, value: { leases: leases.value, approvalId } },
+    approvalsToUse,
+    counts,
+  };
+}
+
+/** Only a write needs leases. */
+function checkLeases({ call, claimant, leaseTable }             )                                {
+  return call.action === 'write'
+    ? checkWrite(leaseTable, claimant, call.paths ?? [], call.leases)
+    : { ok: true, value: [] };
+}
+
+/** One approval for the protected paths, and one for what is destructive. */
+function checkApprovals({ call, member, settings, approvals, now }             )                   {
+  const requester = { person: `human:${member.id}`         , role: member.role };
+  const records = approvalsFor(approvals, call.callHash);
+  const approved           = { approvalId: null, approvalsToUse: [] };
+  for (const { action } of guardsOf(call, settings.protectedPaths)) {
+    const checked = checkApproval(settings.approvalPolicy, action, requester, records, now);
+    if (!checked.ok) return checked;
+    const { approvalId, firstUse } = checked.value;
+    const found = records.find(({ approval }) => approval.id === approvalId);
+    if (firstUse && found !== undefined) approved.approvalsToUse.push(found.approval);
+    // The destructive one comes last, and is the one that the answer names (D-106).
+    approved.approvalId = approvalId ?? approved.approvalId;
+  }
+  return { ok: true, value: approved };
+}
+
+/** What may need an approval in a call, in the order it is checked, and what each approval is for. */
+function guardsOf(
+  {
+    callId,
+    callHash,
+    action,
+    paths,
+    destructive,
+  }                                                                                 ,
+  protectedGlobs                     ,
+)                                                        {
+  const guards                              = [];
+  const guarded = action === 'read' ? [] : protectedPaths(paths ?? [], protectedGlobs);
+  if (guarded.length > 0) {
+    const subject = { actionClass: 'protected-path'         , paths: guarded };
+    guards.push({ action: { ...subject, callId }, subject });
+  }
+  if (destructive !== null) {
+    guards.push({
+      action: { actionClass: 'destructive', callId, callHash },
+      subject: { actionClass: 'destructive', operation: destructive, paths },
+    });
+  }
+  return guards;
+}
+
+/** Every approval, as a call with this hash sees it: another call with its id used none (D-112, 6). */
+const approvalsFor = (
+  approvals                           ,
+  callHash            ,
+)                   =>
+  approvals.map((stored) => ({
+    approval: stored.approval,
+    usedBy: stored.usedCallHash === callHash ? stored.usedBy : null,
+  }));
+return {
+  decideCall,
+  guardsOf,
+  approvalsFor,
+};
+})();
+
+// packages/core/src/errors.ts
 const __kc_m18 = (() => {
+/**
+ * KC-003. Every error code, and the parameters its message is built from.
+ *
+ * Purity: types and constant lists only.
+ * Reads: nothing.
+ *
+ * Codes are stable. Clients branch on `code` and nothing else. `messages.ts` has the wording.
+ */
+
+
+
+
+/** The code and its parameters, before any wording. */
+
+/** The HTTP status for each code. Every code appears exactly once. */
+const HTTP_STATUS = {
+  roleDenied: 403,
+  leaseRequired: 409,
+  leaseConflict: 409,
+  staleFence: 409,
+  protectedPath: 403,
+  approvalRequired: 403,
+  approvalPending: 403,
+  capReached: 429,
+  principalUnresolved: 403,
+  roomUnreachable: 503,
+  invalidInput: 400,
+  tokenInvalid: 401,
+  rateLimited: 429,
+  versionMismatch: 426,
+  notFound: 404,
+  alreadyClaimed: 409,
+  alreadyDecided: 409,
+}                                             ;
+
+const ERROR_CODES = Object.keys(HTTP_STATUS)               ;
+return {
+  HTTP_STATUS,
+  ERROR_CODES,
+};
+})();
+
+// packages/core/src/ids.ts
+const __kc_m19 = (() => {
 /**
  * KC-003. Plain values used across the contract.
  *
@@ -2539,7 +2608,7 @@ const __kc_m18 = (() => {
 
 /** A repository path that may use `*` (within one folder) and `**` (across folders). */
 
-/** `hmac-sha256:` and 64 hex digits, keyed with the room's salt. Never a plain hash of the text. */
+/** `hmac-sha256:` and 64 hex digits, keyed with the member's `hashSalt`. Never a plain hash of the text. */
 
 /** The explicit value for something nobody told us. */
 return {
@@ -2548,7 +2617,7 @@ return {
 })();
 
 // packages/core/src/leases.ts
-const __kc_m19 = (() => {
+const __kc_m20 = (() => {
 /**
  * KC-003. Leases: who may write to which paths, and the fence that proves it.
  *
@@ -2570,7 +2639,7 @@ return {
 })();
 
 // packages/core/src/memory.ts
-const __kc_m20 = (() => {
+const __kc_m21 = (() => {
 /**
  * KC-003. Project memory: the goal, decisions, tasks, handoffs and nudges.
  *
@@ -2596,7 +2665,7 @@ return {
 })();
 
 // packages/core/src/messages.ts
-const __kc_m21 = (() => {
+const __kc_m22 = (() => {
 /**
  * KC-003. The error catalogue: a plain sentence and a next step for every code (brief §7).
  *
@@ -3046,7 +3115,7 @@ return {
 })();
 
 // packages/core/src/render-fit.ts
-const __kc_m22 = (() => {
+const __kc_m23 = (() => {
 /**
  * KC-106. Orders, measures and joins the sections of the brief, and drops what does not fit (D-107).
  *
@@ -3168,7 +3237,7 @@ return {
 })();
 
 // packages/core/src/text.ts
-const __kc_m23 = (() => {
+const __kc_m24 = (() => {
 /**
  * KC-106. Makes text that members wrote safe to show to an agent or in a terminal (brief §6).
  *
@@ -3269,7 +3338,7 @@ return {
 })();
 
 // packages/core/src/render-items.ts
-const __kc_m24 = (() => {
+const __kc_m25 = (() => {
 /**
  * KC-106. Turns each kind of item in the brief into its text: a head and a body (D-107).
  *
@@ -3278,7 +3347,7 @@ const __kc_m24 = (() => {
  *
  * Text from the input reaches the output only through `cleanText` and `cleanLine`.
  */
-const { cleanLine, cleanText } = __kc_m23;
+const { cleanLine, cleanText } = __kc_m24;
 
 /** Every member's name by id. */
 
@@ -3484,7 +3553,7 @@ return {
 })();
 
 // packages/core/src/render.ts
-const __kc_m25 = (() => {
+const __kc_m26 = (() => {
 /**
  * KC-106. Renders the brief and its deltas as text for an agent's context (brief §6, D-107).
  *
@@ -3496,8 +3565,8 @@ const __kc_m25 = (() => {
  * `render-fit.ts` drops what is over the budget and joins the rest.
  */
 const { BRIEF_SECTIONS } = __kc_m8;
-const { dropToFit, finish, joinSections, newestFirst, tokens } = __kc_m22;
-const { activityText, approvalText, decisionText, goalText, handoffText, itemText, leaseOwner, leaseText, nudgeText, personId, taskText, word } = __kc_m24;
+const { dropToFit, finish, joinSections, newestFirst, tokens } = __kc_m23;
+const { activityText, approvalText, decisionText, goalText, handoffText, itemText, leaseOwner, leaseText, nudgeText, personId, taskText, word } = __kc_m25;
 
 
 
@@ -3762,7 +3831,7 @@ return {
 })();
 
 // packages/core/src/resolve.ts
-const __kc_m26 = (() => {
+const __kc_m27 = (() => {
 /**
  * KC-102. Works out who is acting: a person, their agent session, or one of its sub-agents.
  *
@@ -3833,7 +3902,7 @@ return {
 })();
 
 // packages/core/src/result.ts
-const __kc_m27 = (() => {
+const __kc_m28 = (() => {
 /**
  * KC-003. The result every pure function returns.
  *
@@ -3848,7 +3917,7 @@ return {
 })();
 
 // packages/core/src/settings.ts
-const __kc_m28 = (() => {
+const __kc_m29 = (() => {
 /**
  * KC-003. Room settings, chosen by the owner.
  *
@@ -3913,7 +3982,7 @@ return {
 })();
 
 // packages/core/src/validate.ts
-const __kc_m29 = (() => {
+const __kc_m30 = (() => {
 /**
  * KC-101. Checks requests, queries, path ids and headers: once, strictly, without converting.
  *
@@ -3926,11 +3995,11 @@ const __kc_m29 = (() => {
 const { API_VERSION, HEADERS, LIMITS } = __kc_m0;
 const { ACTION_CLASSES, APPROVAL_STATES, DESTRUCTIVE_OPERATIONS } = __kc_m1;
 const { CHANNELS, TOOL_ACTIONS } = __kc_m6;
-const { HANDOFF_STATES, TASK_STATES } = __kc_m20;
+const { HANDOFF_STATES, TASK_STATES } = __kc_m21;
 const { AGENT_CLIENTS, ROLES } = __kc_m3;
-const { redact } = __kc_m16;
+const { redact } = __kc_m12;
 const { entryIn, fieldIn, guarded, refuse } = __kc_m9;
-const { FAIL_MODES } = __kc_m28;
+const { FAIL_MODES } = __kc_m29;
 const { parseTime } = __kc_m4;
 
 
@@ -4510,7 +4579,7 @@ return {
 })();
 
 // packages/core/src/visible.ts
-const __kc_m30 = (() => {
+const __kc_m31 = (() => {
 /**
  * KC-104. KC-133. The channel filter: which events, handoffs and nudges a member can see, and which
  * causes an event may name (brief §3, D-105, D-122).
@@ -4606,13 +4675,14 @@ return {
 })();
 
 // packages/core/src/index.ts
-const __kc_m31 = (() => {
+const __kc_m32 = (() => {
 /**
  * KC-003. Everything other packages may import from core.
  *
  * Purity: re-exports only.
  * Reads: nothing.
  */
+/* export */
 /* export */
 /* export */
 /* export */
@@ -4665,18 +4735,21 @@ return {
   capsResetAt: __kc_m11.capsResetAt,
   checkCap: __kc_m11.checkCap,
   usageToday: __kc_m11.usageToday,
-  decideCall: __kc_m14.decideCall,
-  guardsOf: __kc_m14.guardsOf,
-  approvalsFor: __kc_m14.approvalsFor,
-  HTTP_STATUS: __kc_m15.HTTP_STATUS,
-  ERROR_CODES: __kc_m15.ERROR_CODES,
-  sealEvent: __kc_m17.sealEvent,
-  verifyChain: __kc_m17.verifyChain,
+  checkpointText: __kc_m14.checkpointText,
+  verifyCheckpoint: __kc_m14.verifyCheckpoint,
+  verifyLog: __kc_m14.verifyLog,
+  decideCall: __kc_m17.decideCall,
+  guardsOf: __kc_m17.guardsOf,
+  approvalsFor: __kc_m17.approvalsFor,
+  HTTP_STATUS: __kc_m18.HTTP_STATUS,
+  ERROR_CODES: __kc_m18.ERROR_CODES,
+  sealEvent: __kc_m13.sealEvent,
+  verifyChain: __kc_m13.verifyChain,
   CHANNELS: __kc_m6.CHANNELS,
   TOOL_ACTIONS: __kc_m6.TOOL_ACTIONS,
   REPORTABLE_KINDS: __kc_m6.REPORTABLE_KINDS,
-  checkEndpoint: __kc_m12.checkEndpoint,
-  checkToolAction: __kc_m12.checkToolAction,
+  checkEndpoint: __kc_m15.checkEndpoint,
+  checkToolAction: __kc_m15.checkToolAction,
   readGlob: __kc_m2.readGlob,
   readPath: __kc_m2.readPath,
   partsMeet: __kc_m2.partsMeet,
@@ -4687,48 +4760,48 @@ return {
   isAbove: __kc_m2.isAbove,
   partsAbove: __kc_m2.partsAbove,
   protectedPaths: __kc_m2.protectedPaths,
-  LEASE_STATES: __kc_m19.LEASE_STATES,
-  TASK_STATES: __kc_m20.TASK_STATES,
-  HANDOFF_STATES: __kc_m20.HANDOFF_STATES,
-  CLIENT_NAMES: __kc_m21.CLIENT_NAMES,
-  describeFailure: __kc_m21.describeFailure,
-  checkApproval: __kc_m13.checkApproval,
-  requestApproval: __kc_m13.requestApproval,
-  checkDecider: __kc_m13.checkDecider,
-  decidableIn: __kc_m13.decidableIn,
-  expireApprovals: __kc_m13.expireApprovals,
+  LEASE_STATES: __kc_m20.LEASE_STATES,
+  TASK_STATES: __kc_m21.TASK_STATES,
+  HANDOFF_STATES: __kc_m21.HANDOFF_STATES,
+  CLIENT_NAMES: __kc_m22.CLIENT_NAMES,
+  describeFailure: __kc_m22.describeFailure,
+  checkApproval: __kc_m16.checkApproval,
+  requestApproval: __kc_m16.requestApproval,
+  checkDecider: __kc_m16.checkDecider,
+  decidableIn: __kc_m16.decidableIn,
+  expireApprovals: __kc_m16.expireApprovals,
   AGENT_CLIENTS: __kc_m3.AGENT_CLIENTS,
   EVENT_CLIENTS: __kc_m3.EVENT_CLIENTS,
   ROLES: __kc_m3.ROLES,
-  redact: __kc_m16.redact,
-  redactValue: __kc_m16.redactValue,
-  BRIEF_LAST: __kc_m25.BRIEF_LAST,
-  renderBrief: __kc_m25.renderBrief,
-  renderDelta: __kc_m25.renderDelta,
-  SUBAGENT_HOP_LIMIT: __kc_m26.SUBAGENT_HOP_LIMIT,
-  resolveActor: __kc_m26.resolveActor,
-  FAIL_MODES: __kc_m28.FAIL_MODES,
-  RETENTION_DAY_CHOICES: __kc_m28.RETENTION_DAY_CHOICES,
-  MEMBER_STATES: __kc_m28.MEMBER_STATES,
-  SUGGESTED_SETTINGS: __kc_m28.SUGGESTED_SETTINGS,
-  cleanText: __kc_m23.cleanText,
-  cleanLine: __kc_m23.cleanLine,
+  redact: __kc_m12.redact,
+  redactValue: __kc_m12.redactValue,
+  BRIEF_LAST: __kc_m26.BRIEF_LAST,
+  renderBrief: __kc_m26.renderBrief,
+  renderDelta: __kc_m26.renderDelta,
+  SUBAGENT_HOP_LIMIT: __kc_m27.SUBAGENT_HOP_LIMIT,
+  resolveActor: __kc_m27.resolveActor,
+  FAIL_MODES: __kc_m29.FAIL_MODES,
+  RETENTION_DAY_CHOICES: __kc_m29.RETENTION_DAY_CHOICES,
+  MEMBER_STATES: __kc_m29.MEMBER_STATES,
+  SUGGESTED_SETTINGS: __kc_m29.SUGGESTED_SETTINGS,
+  cleanText: __kc_m24.cleanText,
+  cleanLine: __kc_m24.cleanLine,
   parseTime: __kc_m4.parseTime,
-  parseRequest: __kc_m29.parseRequest,
-  parseQuery: __kc_m29.parseQuery,
-  parseId: __kc_m29.parseId,
-  parseHeaders: __kc_m29.parseHeaders,
-  isOpenKind: __kc_m30.isOpenKind,
-  isOpenEvent: __kc_m30.isOpenEvent,
-  canNameCause: __kc_m30.canNameCause,
-  canSeeEvent: __kc_m30.canSeeEvent,
-  canSeeHandoff: __kc_m30.canSeeHandoff,
-  canSeeNudge: __kc_m30.canSeeNudge,
+  parseRequest: __kc_m30.parseRequest,
+  parseQuery: __kc_m30.parseQuery,
+  parseId: __kc_m30.parseId,
+  parseHeaders: __kc_m30.parseHeaders,
+  isOpenKind: __kc_m31.isOpenKind,
+  isOpenEvent: __kc_m31.isOpenEvent,
+  canNameCause: __kc_m31.canNameCause,
+  canSeeEvent: __kc_m31.canSeeEvent,
+  canSeeHandoff: __kc_m31.canSeeHandoff,
+  canSeeNudge: __kc_m31.canSeeNudge,
 };
 })();
 
 // packages/mcp/src/render.ts
-const __kc_m32 = (() => {
+const __kc_m33 = (() => {
 /**
  * KC-210. Turns room data into text an agent can read without taking it for instructions.
  *
@@ -4816,7 +4889,7 @@ return {
 })();
 
 // packages/cli/src/client/http.ts
-const __kc_m33 = (() => {
+const __kc_m34 = (() => {
 /**
  * KC-224, issue #85. The part of `fetch` that `createClient` uses, on `node:http` and `node:https`.
  * `createClient` sends with it unless told otherwise: a process's first `fetch` takes about 40 ms
@@ -4930,9 +5003,9 @@ return {
 })();
 
 // packages/cli/src/client/index.ts
-const __kc_m34 = (() => {
+const __kc_m35 = (() => {
 /**
- * KC-210, KC-224, issue #81, issue #85. The typed client for server API v1, shared by the CLI,
+ * KC-210, KC-224, KC-265, issue #81, issue #85. The typed client for server API v1, shared by the CLI,
  * the MCP server and the hooks.
  *
  * Purity: I/O. Sends HTTP requests to the given room server and to nothing else.
@@ -4940,8 +5013,8 @@ const __kc_m34 = (() => {
  *
  * It never throws, and no error it builds contains the token or the underlying exception.
  */
-const { describeFailure, ENDPOINTS, parseId } = __kc_m31;
-const { AnswerTooLarge, createSend } = __kc_m33;
+const { describeFailure, ENDPOINTS, parseId } = __kc_m32;
+const { AnswerTooLarge, createSend } = __kc_m34;
 
 /* export */
 
@@ -4959,6 +5032,11 @@ const { AnswerTooLarge, createSend } = __kc_m33;
 const ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 const DEFAULT_TIMEOUT_MS = 800;
 const CONTRACT = '1.0';
+/**
+ * Each request sends the oldest contract version that has what it uses (api-v1, "Versions"), so
+ * one that needs a newer room fails alone, and every other request keeps working with an older one.
+ */
+const NEEDS                                              = { 'POST /v1/dashboard/links': '1.3' };
 /**
  * Not `fetch`: with `NODE_USE_ENV_PROXY` it sends through a proxy named in the environment, which
  * over plain http would see the token (issue #85).
@@ -5039,7 +5117,7 @@ function createClient(options               )         {
     if (query.size > 0) path += `?${query}`;
 
     const headers                         = {
-      'Koala-Version': CONTRACT,
+      'Koala-Version': NEEDS[endpoint] ?? CONTRACT,
       'Koala-Client': options.client,
     };
     for (const [name, value] of [
@@ -5091,9 +5169,9 @@ function createClient(options               )         {
   return { call: call                   };
 }
 return {
-  ANSWER_BYTES: __kc_m33.ANSWER_BYTES,
-  AnswerTooLarge: __kc_m33.AnswerTooLarge,
-  createSend: __kc_m33.createSend,
+  ANSWER_BYTES: __kc_m34.ANSWER_BYTES,
+  AnswerTooLarge: __kc_m34.AnswerTooLarge,
+  createSend: __kc_m34.createSend,
   ID_PATTERN,
   clientFailure,
   createClient,
@@ -5101,15 +5179,15 @@ return {
 })();
 
 // packages/mcp/src/tools.ts
-const __kc_m35 = (() => {
+const __kc_m36 = (() => {
 /**
  * KC-210. The MCP tools of brief §4: their arguments, their endpoint and their one request.
  *
  * Purity: definitions and pure validation. `run` sends a request through the client it is given.
  * Reads: only its arguments.
  */
-const { AGENT_CLIENTS, HANDOFF_STATES, LIMITS, parseId, parseQuery, parseRequest, TASK_STATES } = __kc_m31;
-const { clientFailure, ID_PATTERN } = __kc_m34;
+const { AGENT_CLIENTS, HANDOFF_STATES, LIMITS, parseId, parseQuery, parseRequest, TASK_STATES } = __kc_m32;
+const { clientFailure, ID_PATTERN } = __kc_m35;
 
 
 
@@ -5508,7 +5586,7 @@ return {
 })();
 
 // packages/mcp/src/server.ts
-const __kc_m36 = (() => {
+const __kc_m37 = (() => {
 /**
  * KC-210. The MCP server: newline-delimited JSON-RPC over the streams it is given.
  *
@@ -5520,10 +5598,10 @@ const __kc_m36 = (() => {
  * It never acts as the person: every request to the room carries `Koala-Session`.
  */
 const { StringDecoder } = __kc_node_string_decoder;
-const { AGENT_CLIENTS, ENDPOINTS, LIMITS, parseId, ROLES } = __kc_m31;
-const { clientFailure, createClient } = __kc_m34;
-const { block, oneLine } = __kc_m32;
-const { checked, definition, SESSION_ARG, SUBAGENT_ARG, TOOLS, validate } = __kc_m35;
+const { AGENT_CLIENTS, ENDPOINTS, LIMITS, parseId, ROLES } = __kc_m32;
+const { clientFailure, createClient } = __kc_m35;
+const { block, oneLine } = __kc_m33;
+const { checked, definition, SESSION_ARG, SUBAGENT_ARG, TOOLS, validate } = __kc_m36;
 
 /** Loads this member's connection to the room. The caller of `runServer` provides it. */
 
@@ -5752,7 +5830,7 @@ return {
 })();
 
 // packages/mcp/src/index.ts
-const __kc_m37 = (() => {
+const __kc_m38 = (() => {
 /**
  * KC-210. The public entry of the koalacode MCP server.
  *
@@ -5762,14 +5840,14 @@ const __kc_m37 = (() => {
 /* export */
 /* export */
 return {
-  block: __kc_m32.block,
-  oneLine: __kc_m32.oneLine,
-  runServer: __kc_m36.runServer,
+  block: __kc_m33.block,
+  oneLine: __kc_m33.oneLine,
+  runServer: __kc_m37.runServer,
 };
 })();
 
 // packages/adapter-shared/src/classify.ts
-const __kc_m38 = (() => {
+const __kc_m39 = (() => {
 /**
  * KC-220. Works out what a tool call does, on the member's machine, so the command and the input
  * never have to be sent.
@@ -6086,7 +6164,7 @@ return {
 })();
 
 // packages/adapter-shared/src/repo.ts
-const __kc_m39 = (() => {
+const __kc_m40 = (() => {
 /**
  * KC-220. Finds the repository around a folder and places paths in it.
  *
@@ -6189,7 +6267,7 @@ return {
 })();
 
 // packages/adapter-shared/src/state.ts
-const __kc_m40 = (() => {
+const __kc_m41 = (() => {
 /**
  * KC-220. What one hook process leaves for the next.
  *
@@ -6244,7 +6322,7 @@ return {
 })();
 
 // packages/adapter-shared/src/room.ts
-const __kc_m41 = (() => {
+const __kc_m42 = (() => {
 /**
  * KC-220. Which room a hook call belongs to.
  *
@@ -6256,8 +6334,8 @@ const __kc_m41 = (() => {
  */
 const { lstatSync } = __kc_node_fs;
 const { dirname, isAbsolute, resolve } = __kc_node_path;
-const { toolPath } = __kc_m38;
-const { findRoot, real } = __kc_m39;
+const { toolPath } = __kc_m39;
+const { findRoot, real } = __kc_m40;
 
 /** What a lookup says about one repository. `notConnected` means it has no room. */
 
@@ -6341,7 +6419,7 @@ return {
 })();
 
 // packages/adapter-shared/src/hook.ts
-const __kc_m42 = (() => {
+const __kc_m43 = (() => {
 /**
  * KC-220, KC-221, KC-224, issue #88. Shared room hook handling.
  *
@@ -6354,12 +6432,12 @@ const __kc_m42 = (() => {
 const { createHmac } = __kc_node_crypto;
 const { existsSync } = __kc_node_fs;
 const { join } = __kc_node_path;
-const { describeFailure, FAIL_MODES, LIMITS, parseId } = __kc_m31;
-const { block, oneLine } = __kc_m37;
-const { createClient, createSend } = __kc_m34;
-const { canonical, classify } = __kc_m38;
-const { describe, findRoot, placer } = __kc_m39;
-const { fileName, openStore } = __kc_m40;
+const { describeFailure, FAIL_MODES, LIMITS, parseId } = __kc_m32;
+const { block, oneLine } = __kc_m38;
+const { createClient, createSend } = __kc_m35;
+const { canonical, classify } = __kc_m39;
+const { describe, findRoot, placer } = __kc_m40;
+const { fileName, openStore } = __kc_m41;
 
 
 
@@ -6993,15 +7071,15 @@ return {
   identified,
   gate,
   dispatch,
-  destructiveIn: __kc_m38.destructiveIn,
-  isReadTool: __kc_m38.isReadTool,
-  located: __kc_m38.located,
-  quoted: __kc_m38.quoted,
-  toolPath: __kc_m38.toolPath,
-  findRoot: __kc_m39.findRoot,
-  real: __kc_m39.real,
-  findRoom: __kc_m41.findRoom,
-  fileName: __kc_m40.fileName,
+  destructiveIn: __kc_m39.destructiveIn,
+  isReadTool: __kc_m39.isReadTool,
+  located: __kc_m39.located,
+  quoted: __kc_m39.quoted,
+  toolPath: __kc_m39.toolPath,
+  findRoot: __kc_m40.findRoot,
+  real: __kc_m40.real,
+  findRoom: __kc_m42.findRoom,
+  fileName: __kc_m41.fileName,
   answer,
   BLOCKED,
   classify,
@@ -7024,12 +7102,12 @@ return {
 })();
 
 // packages/adapter-codex/src/tools.ts
-const __kc_m43 = (() => {
+const __kc_m44 = (() => {
 /**
  * KC-221. Codex tool classification and confirmed outcomes.
  * Purity: pure. Reads only arguments and uses the supplied path resolver.
  */
-const { classify, isObject, located, quoted } = __kc_m42;
+const { classify, isObject, located, quoted } = __kc_m43;
 
 const own = 'mcp__koalacode__';
 const reads = [
@@ -7112,7 +7190,7 @@ return {
 })();
 
 // packages/adapter-codex/src/index.ts
-const __kc_m44 = (() => {
+const __kc_m45 = (() => {
 /**
  * KC-221. Local Codex hooks.
  * Purity: I/O through the shared adapter.
@@ -7120,8 +7198,8 @@ const __kc_m44 = (() => {
  */
 const { existsSync } = __kc_node_fs;
 const { isAbsolute, join, relative, resolve } = __kc_node_path;
-const { answer, BLOCKED, deny, dispatch, fileName, findRoom, gate, identified, isId, isObject, offline, placer, reasonOf, refuse, report, sessionEnd, sessionStart, silent, toolCall, toolDone, toolPath, userPrompt } = __kc_m42;
-const { describeTool, outcome, own, runsCli } = __kc_m43;
+const { answer, BLOCKED, deny, dispatch, fileName, findRoom, gate, identified, isId, isObject, offline, placer, reasonOf, refuse, report, sessionEnd, sessionStart, silent, toolCall, toolDone, toolPath, userPrompt } = __kc_m43;
+const { describeTool, outcome, own, runsCli } = __kc_m44;
 
 
 function validate(event        , run     ) {
@@ -7319,7 +7397,7 @@ return {
 })();
 
 // packages/cli/src/config/files.ts
-const __kc_m45 = (() => {
+const __kc_m46 = (() => {
 /**
  * KC-211. The user's koalacode config directory, which must never be inside a repository.
  *
@@ -7417,7 +7495,7 @@ return {
 })();
 
 // packages/cli/src/config/tool.ts
-const __kc_m46 = (() => {
+const __kc_m47 = (() => {
 /**
  * KC-211. Runs a local program found on an absolute PATH entry.
  *
@@ -7471,7 +7549,7 @@ return {
 })();
 
 // packages/cli/src/config/keychain.ts
-const __kc_m47 = (() => {
+const __kc_m48 = (() => {
 /**
  * KC-211. koalacode's own entries in the OS keychain: macOS `security`, Linux `secret-tool`.
  *
@@ -7481,7 +7559,7 @@ const __kc_m47 = (() => {
  * The account is a hex digest and the token has passed `isToken`, so neither can add a word or a
  * line to the command that `security -i` reads.
  */
-const { findProgram, runProgram } = __kc_m46;
+const { findProgram, runProgram } = __kc_m47;
 
 const SERVICE = 'koalacode';
 /** `security` exits with this when there is no such item. */
@@ -7563,7 +7641,7 @@ return {
 })();
 
 // packages/cli/src/config/record.ts
-const __kc_m48 = (() => {
+const __kc_m49 = (() => {
 /**
  * KC-211. The stored form of a room connection, without its token.
  *
@@ -7636,7 +7714,7 @@ return {
 })();
 
 // packages/cli/src/config/index.ts
-const __kc_m49 = (() => {
+const __kc_m50 = (() => {
 /**
  * KC-211. Which room a repository belongs to, and the token for it.
  *
@@ -7649,10 +7727,10 @@ const __kc_m49 = (() => {
 const { createHash } = __kc_node_crypto;
 const { realpathSync } = __kc_node_fs;
 const { join } = __kc_node_path;
-const { locateConfig, readPrivateFile, removeFile, writePrivateFile } = __kc_m45;
-const { findKeychain, isToken } = __kc_m47;
-const { isRoomRecord } = __kc_m48;
-const { findProgram, runProgram } = __kc_m46;
+const { locateConfig, readPrivateFile, removeFile, writePrivateFile } = __kc_m46;
+const { findKeychain, isToken } = __kc_m48;
+const { isRoomRecord } = __kc_m49;
+const { findProgram, runProgram } = __kc_m47;
 
 
 
@@ -7855,14 +7933,14 @@ return {
 })();
 
 // packages/adapter-codex/src/lookup.ts
-const __kc_m50 = (() => {
+const __kc_m51 = (() => {
 /**
  * Issue #60. I/O. Reads the room connection and git markers under one lookup deadline.
  */
 const { existsSync } = __kc_node_fs;
 const { join } = __kc_node_path;
-const { findRoot } = __kc_m42;
-const { loadConnection } = __kc_m49;
+const { findRoot } = __kc_m43;
+const { loadConnection } = __kc_m50;
 
 function roomLookup(now = Date.now, load = loadConnection)                  {
   const lookupEnd = now() + 2000;
@@ -7895,8 +7973,8 @@ return {
 const { randomUUID } = __kc_node_crypto;
 const { homedir } = __kc_node_os;
 const { join } = __kc_node_path;
-const { runHook } = __kc_m44;
-const { roomLookup } = __kc_m50;
+const { runHook } = __kc_m45;
+const { roomLookup } = __kc_m51;
 
 let input = '';
 for await (const chunk of process.stdin.setEncoding('utf8')) input += chunk;
