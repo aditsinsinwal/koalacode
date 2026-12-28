@@ -137,4 +137,30 @@ export const commandMutants = [
     'const cells = 1;',
     'wide characters count as one cell, so lines pass the edge',
   ),
+  change(
+    'everyday',
+    'wrap-depth',
+    '+ 4, columns - 2',
+    '+ 0, columns - 2',
+    'broken lines continue at the depth of their field, so room text passes for a field',
+  ),
+  {
+    id: 'cli.wrap-width',
+    gate: 'wrap-width',
+    file: 'packages/cli/src/main.ts',
+    search:
+      'columns: process.stdout.isTTY\n    ? process.stdout.columns\n    : process.stderr.isTTY\n      ? process.stderr.columns\n      : undefined,',
+    replacement: 'columns: undefined,',
+    description: 'the executable passes no width, so nothing is wrapped in a real terminal',
+    test: 'packages/cli/test/everyday.test.ts',
+  },
+  {
+    id: 'cli.wrap-pager',
+    gate: 'wrap-pager',
+    file: 'packages/cli/src/main.ts',
+    search: '? process.stderr.columns',
+    replacement: '? undefined',
+    description: 'output piped to a pager is not wrapped',
+    test: 'packages/cli/test/everyday.test.ts',
+  },
 ];

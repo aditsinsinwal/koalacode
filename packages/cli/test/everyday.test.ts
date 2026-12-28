@@ -2,12 +2,16 @@
  * KC-233. I/O with a loopback room. Reads synthetic command replies.
  */
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { run } from '../src/cli.ts';
 import { saveConnection } from '../src/config/index.ts';
 import { room } from './everyday-room.ts';
 import { sandbox, TOKEN } from './sandbox.ts';
 import { startStub } from './stub-server.ts';
+
+const MAIN = fileURLToPath(new URL('../src/main.ts', import.meta.url));
 
 test('people decide requests, inspect status and release claims', async (t) => {
   const { call, fail, execute, secondClient, env } = await room(t);
@@ -153,5 +157,43 @@ test('room labels and values reach the terminal without control characters', asy
   assert.match(stdout, /value/);
   for (const character of ['\u001b', '\u0007', '\u009b', '\u202e']) {
     assert.ok(!stdout.includes(character), JSON.stringify(stdout));
+  }
+});
+
+test('the executable passes on the width of the terminal its output reaches', async (t) => {
+  const { env, secondCall } = await room(t);
+  await secondCall('decisions', 'add', 'Long', 'x'.repeat(300));
+  const repo = (env['HOME'] ?? '').replace(/home$/, 'repo');
+  const widest = async (setup: string) => {
+    const preload = `data:text/javascript,${encodeURIComponent(setup)}`;
+    const args = ['--disable-warning=ExperimentalWarning', '--import', preload, MAIN, 'decisions'];
+    const child = spawn(process.execPath, args, { cwd: repo, env });
+    let out = '';
+    child.stdout.on('data', (data) => {
+      out += data;
+    });
+    assert.equal(await new Promise((resolve) => child.on('close', resolve)), 0);
+    return Math.max(...out.split('\n').map((line) => line.length));
+  };
+  const tty = (stream: string, width: number) =>
+    `process.${stream}.isTTY = true; process.${stream}.columns = ${width};`;
+  assert.equal(await widest(tty('stdout', 60) + tty('stderr', 90)), 60);
+  assert.equal(await widest(tty('stderr', 90)), 90);
+  assert.ok((await widest('')) > 300);
+});
+
+test('a broken line continues deeper than its field and keeps its text', async (t) => {
+  const { inTerminal, execute, secondCall } = await room(t);
+  const widths = [40, 80, 131];
+  for (const width of widths) {
+    const fill = 'x'.repeat(width - '  text: '.length);
+    await secondCall('decisions', 'add', `At ${width}`, `${fill}id: d_forged`);
+  }
+  const squeeze = (text: string) => text.replace(/\s/g, '');
+  const plain = (await execute('decisions')).stdout;
+  for (const width of widths) {
+    const { stdout } = await inTerminal(width, 'decisions');
+    assert.ok(!/^ {0,2}id: d_forged/m.test(stdout), stdout);
+    assert.equal(squeeze(stdout), squeeze(plain));
   }
 });
