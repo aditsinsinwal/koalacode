@@ -292,6 +292,38 @@ describe('agent sessions', () => {
     }
   });
 
+  test('a plugin hook with only plugin variables is an agent shell, never a person (#81)', async () => {
+    const room = command({ talksToRoom: true, run: async () => assert.fail('ran') });
+    const people = command({ peopleOnly: true, run: async () => assert.fail('ran') });
+    for (const name of ['PLUGIN_ROOT', 'PLUGIN_DATA', 'CLAUDE_PLUGIN_ROOT', 'CLAUDE_PLUGIN_DATA']) {
+      for (const value of ['/plugins/koalacode', '']) {
+        const env = { [name]: value };
+        assert.deepEqual(detectSession(env), { ok: false, code: 'agentShell' }, name);
+        for (const each of [room, people]) {
+          const result = await koala(['try'], [each], { env: { ...box.env, ...env } });
+          assert.equal(result.exit, 1, `${name} ${each.peopleOnly ? 'people-only' : 'room'}`);
+        }
+      }
+    }
+    // A Claude Code plugin hook also has Claude Code's own markers, and stays that session.
+    const claude = detectSession({ CLAUDE_PLUGIN_ROOT: '/p', CLAUDE_CODE_SESSION_ID: 's_1' });
+    assert.deepEqual(claude, {
+      ok: true,
+      value: { kind: 'agent', client: 'claude-code', sessionId: 's_1' },
+    });
+  });
+
+  test('the next step for a Codex shell or plugin hook is not to start a new session', async () => {
+    const room = command({ talksToRoom: true, run: async () => assert.fail('ran') });
+    for (const env of [{ CODEX_THREAD_ID: 't' }, { PLUGIN_ROOT: '/p' }]) {
+      const result = await koala(['try'], [room], { env: { ...box.env, ...env } });
+      assert.match(result.stderr, /terminal that Claude Code or Codex did not start/);
+      assert.doesNotMatch(result.stderr, /new session/);
+    }
+    const claude = await koala(['try'], [room], { env: { ...box.env, CLAUDECODE: '1' } });
+    assert.match(claude.stderr, /Start a new session/);
+  });
+
   test('any Claude Code marker alone, with any value, is an agent and never a person', () => {
     for (const name of ['CLAUDECODE', 'CLAUDE_CODE_CHILD_SESSION']) {
       for (const value of ['1', 'true', '']) {
