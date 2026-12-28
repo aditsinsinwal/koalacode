@@ -1638,8 +1638,9 @@ Response:
 **Who:** owner; people only.
 
 Changes only the settings you send. Each one replaces its whole old value. Shorter retention deletes
-older data at the next daily prune. Content is as old as its last change, and open tasks, open
-handoffs and the goal are deleted too. An item can name another that is gone, such as in `taskId`.
+older data at the next daily prune. Content is as old as its last change, and open tasks and open
+handoffs are deleted too. The current goal always stays. An item can name another that is gone, such
+as in `taskId`.
 
 Request:
 
