@@ -1778,9 +1778,9 @@ Response:
 
 **Who:** owner; people only.
 
-Everything in the room as one JSON document, private items included. It holds no tokens, invites or
-salt. Every list is oldest first. `goals` holds the current goal, or nothing. `checkpointPublicKey` is
-`null` before the first checkpoint.
+Everything in the room as one JSON document, private items and the text of all nudges included. It
+holds no tokens, invites or salt. Every list is oldest first. `goals` holds the current goal, or
+nothing. `checkpointPublicKey` is `null` before the first checkpoint.
 
 Response:
 

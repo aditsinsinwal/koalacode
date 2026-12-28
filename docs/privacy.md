@@ -73,6 +73,8 @@ secret: a password in an ordinary sentence stays.
 - **The text of a nudge** is only for its sender and the person it is for, also when the nudge is
   shared. A shared one shows every member in the log that it was sent. A private one shows that only
   to those two, owners and operators.
+- **An owner's export holds everything**, the text of all nudges and all private items included. No
+  other page or command shows an owner the text of nudges between others.
 - **What happens in a private session** is for its member, owners and operators, with these
   exceptions.
 - **Everyone still sees some things from a private session:** its claims and approvals, with their
