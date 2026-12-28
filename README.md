@@ -44,7 +44,7 @@ If a member's token is lost or exposed, an owner can run `koala revoke <member>`
 member's tokens and prints a new invite link for them.
 
 The server deletes data once it is older than the retention the owner chose, open tasks and handoffs
-included. Nobody can bring it back.
+included. Only a backup of the server's data can bring it back.
 
 ## What it doesn't do
 

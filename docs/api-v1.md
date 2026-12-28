@@ -77,6 +77,8 @@ agent session. This guards against mistakes. It is not a security boundary.
 - Within `/v1` the contract only grows. We add endpoints, optional request fields, response fields,
   event kinds, error codes and enum values. We never remove, rename or change the meaning of one.
   Each addition raises the minor version.
+  One exception: since 1.5, `checkpointId` in a `retention.pruned` event can be `null`. No server before
+  1.5 ever sent that event.
 - **Clients must accept what they don't know.** Ignore unknown response fields and event kinds.
   Treat a denial with an unknown code as a denial, and show its `message` and `next`.
 - **Treat an enum value you don't know as unknown.** Show the server's `message` and `next` instead of

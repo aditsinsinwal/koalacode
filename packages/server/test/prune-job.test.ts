@@ -268,7 +268,9 @@ test('25,000 events go in three batches, and a request in between gets its answe
   assert.equal(logOf(store).length, 25_000);
 
   // Each time the server asks for the time, a request is on its way before it goes on. It asks at the
-  // start of every batch.
+  // start of every batch. On a busy computer a batch takes longer than an idle connection is kept.
+  const server = listening.at(-1) ?? assert.fail('no server');
+  server.keepAliveTimeout = 0;
   const socket = connectSocket(room.port, '127.0.0.1');
   t.after(() => socket.destroy());
   await new Promise((done) => socket.once('connect', done));
@@ -276,7 +278,7 @@ test('25,000 events go in three batches, and a request in between gets its answe
   const batches = room.raw().prepare('select count(*) as count from checkpoints');
   const done = () => Number(batches.get()?.['count']);
   const answeredAfter: number[] = [];
-  listening.at(-1)?.on('request', (_request, response) => {
+  server.on('request', (_request, response) => {
     response.on('finish', () => {
       assert.equal(response.statusCode, 200);
       answeredAfter.push(done());
