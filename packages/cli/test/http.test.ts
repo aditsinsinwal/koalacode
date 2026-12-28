@@ -9,7 +9,7 @@
 import assert from 'node:assert/strict';
 import { execFile, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type RequestListener, type Server } from 'node:http';
 import { createServer as createSecureServer } from 'node:https';
 import type { AddressInfo } from 'node:net';
@@ -19,7 +19,14 @@ import { after, before, describe, test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { describeFailure } from '@koalacode/core';
-import { type ClientResult, createClient, createSend, type Send } from 'koalacode/client';
+import {
+  ANSWER_BYTES,
+  AnswerTooLarge,
+  type ClientResult,
+  createClient,
+  createSend,
+  type Send,
+} from 'koalacode/client';
 
 const TOKEN = `kc_${'synthetic'.repeat(4)}`;
 const STATUS = { ok: true };
@@ -28,12 +35,12 @@ const send = createSend();
 const folder = mkdtempSync(join(tmpdir(), 'kc-http-'));
 after(() => rmSync(folder, { recursive: true, force: true }));
 
-/** A certificate for 127.0.0.1, valid for a day, that nothing but these tests trusts. */
-function certificate() {
-  const [certFile, keyFile] = [join(folder, 'room.crt'), join(folder, 'room.key')];
+/** A certificate valid for a day, that nothing but these tests trusts. */
+function certificate(id: string, name: string, altName: string) {
+  const [certFile, keyFile] = [join(folder, `${id}.crt`), join(folder, `${id}.key`)];
   const args = ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1'];
-  args.push('-subj', '/CN=127.0.0.1', '-keyout', keyFile, '-out', certFile);
-  args.push('-addext', 'subjectAltName=IP:127.0.0.1');
+  args.push('-subj', `/CN=${name}`, '-keyout', keyFile, '-out', certFile);
+  args.push('-addext', `subjectAltName=${altName}`);
   const { status, stderr, error } = spawnSync('openssl', args, { encoding: 'utf8' });
   assert.equal(status, 0, `openssl made no certificate: ${error ?? stderr}`);
   return { certFile, cert: readFileSync(certFile, 'utf8'), key: readFileSync(keyFile, 'utf8') };
@@ -68,6 +75,35 @@ const unreachable = (reason: 'no-connection' | 'timeout' | 'server-error'): Clie
   const failure = { code: 'roomUnreachable', params } as const;
   return { ok: false, error: { ...failure, ...describeFailure(failure) } };
 };
+
+/**
+ * Runs `createSend` in a child Node with `env` added, since Node reads `NODE_EXTRA_CA_CERTS` and
+ * `NODE_USE_ENV_PROXY` only as it starts. Gives the status and text of each URL, or `failed`, so that
+ * a failure is an assertion.
+ */
+async function inChild(urls: string[], env: Record<string, string>): Promise<string[]> {
+  const module = pathToFileURL(join(import.meta.dirname, '../src/client/http.ts')).href;
+  const script = `
+    const { createSend } = await import(${JSON.stringify(module)});
+    const results = [];
+    for (const url of process.argv.slice(1)) {
+      const init = { method: 'GET', headers: { Authorization: 'Bearer ${TOKEN}' }, signal: AbortSignal.timeout(5000), redirect: 'error' };
+      results.push(await createSend()(url, init).then(
+        async (answer) => answer.status + ' ' + (await answer.text()),
+        () => 'failed',
+      ));
+    }
+    process.stdout.write(JSON.stringify(results));
+  `;
+  return promisify(execFile)(process.execPath, ['--input-type=module', '-e', script, ...urls], {
+    env: { ...process.env, ...env },
+    encoding: 'utf8',
+    timeout: 20_000,
+  }).then(
+    ({ stdout }) => JSON.parse(stdout),
+    () => urls.map(() => 'child failed'),
+  );
+}
 
 const json =
   (body: unknown): RequestListener =>
@@ -189,11 +225,91 @@ describe('createSend', () => {
     assert.deepEqual(await status(url, send), expected);
   });
 
+  test('answers of 4 MiB and no more', async () => {
+    const MIB4 = 4 * 1024 * 1024;
+    assert.equal(ANSWER_BYTES, MIB4);
+    const answer = (bytes: number) =>
+      JSON.stringify({ ok: true, pad: 'x'.repeat(bytes - '{"ok":true,"pad":""}'.length) });
+    let size = 0;
+    const url = await serve((_request, response) => void response.end(answer(size)));
+    const init = () => ({
+      method: 'GET',
+      headers: {},
+      signal: AbortSignal.timeout(5_000),
+      redirect: 'error' as const,
+    });
+    size = MIB4;
+    // The length, or the name of the error, so that a failure here is an assertion.
+    const outcome = () =>
+      send(url, init()).then(
+        async (answer) => (await answer.text()).length,
+        (error: Error) => error.name,
+      );
+    assert.equal(await outcome(), MIB4);
+    size = MIB4 + 1;
+    assert.equal(await outcome(), new AnswerTooLarge().name);
+  });
+
+  test('refuses an answer cut off before its end', async () => {
+    const url = await serve((_request, response) => {
+      response.writeHead(200, { 'content-type': 'application/json', 'content-length': '100' });
+      response.write(JSON.stringify(STATUS));
+      setTimeout(() => response.destroy(), 20);
+    });
+    assert.deepEqual(await status(url, send), unreachable('no-connection'));
+  });
+
+  test('ends on an answer that has no body, such as a 101', async () => {
+    const server = createServer();
+    server.on('upgrade', (_request, socket) => {
+      socket.end('HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: x\r\n\r\n');
+    });
+    const url = `http://127.0.0.1:${await listen(server)}`;
+    const init = {
+      method: 'GET',
+      headers: { Connection: 'Upgrade', Upgrade: 'x' },
+      signal: AbortSignal.timeout(2_000),
+      redirect: 'error' as const,
+    };
+    // Not the timeout: it ends as soon as the connection does.
+    await assert.rejects(send(url, init), (error) => error instanceof TypeError);
+  });
+
+  test('never sends through a proxy named in the environment', async () => {
+    const proxied: string[] = [];
+    const proxy = createServer((request, response) => {
+      proxied.push(`${request.method} ${request.url}`);
+      response.end('{"ok":"proxy"}');
+    });
+    proxy.on('connect', (request, socket) => {
+      proxied.push(`CONNECT ${request.url}`);
+      socket.end('HTTP/1.1 403 Forbidden\r\n\r\n');
+    });
+    const proxyUrl = `http://127.0.0.1:${await listen(proxy)}`;
+    const room = await serve(json(STATUS));
+    const env: Record<string, string> = { NODE_USE_ENV_PROXY: '1', NO_PROXY: '', no_proxy: '' };
+    for (const name of ['HTTP_PROXY', 'HTTPS_PROXY', 'http_proxy', 'https_proxy'])
+      env[name] = proxyUrl;
+    assert.deepEqual(await inChild([`${room}/v1/status`], env), [`200 ${JSON.stringify(STATUS)}`]);
+    assert.deepEqual(proxied, []);
+  });
+
   describe('over HTTPS', () => {
-    const { certFile, cert, key } = certificate();
+    const room = certificate('room', '127.0.0.1', 'IP:127.0.0.1');
+    const other = certificate('other', 'other.example', 'DNS:other.example');
+    const bundle = join(folder, 'both.crt');
+    writeFileSync(bundle, room.cert + other.cert);
     let url = '';
+    let otherUrl = '';
+    let otherRequests = 0;
     before(async () => {
+      const { cert, key } = room;
       url = `https://127.0.0.1:${await listen(createSecureServer({ cert, key }, json(STATUS)))}`;
+      const misnamed = createSecureServer(other, (request, response) => {
+        otherRequests += 1;
+        json(STATUS)(request, response);
+      });
+      otherUrl = `https://127.0.0.1:${await listen(misnamed)}`;
     });
 
     test('refuses a certificate it cannot check, as `fetch` does', async () => {
@@ -202,26 +318,14 @@ describe('createSend', () => {
       assert.deepEqual(await status(url, send), expected);
     });
 
-    test('trusts a certificate in NODE_EXTRA_CA_CERTS', async () => {
-      const module = pathToFileURL(join(import.meta.dirname, '../src/client/http.ts')).href;
-      const script = `
-        const { createSend } = await import(${JSON.stringify(module)});
-        const init = { method: 'GET', headers: {}, signal: AbortSignal.timeout(5000), redirect: 'error' };
-        const answer = await createSend()(${JSON.stringify(`${url}/v1/status`)}, init);
-        process.stdout.write(String(answer.status) + ' ' + (await answer.text()));
-      `;
-      // What the child printed, or `failed`, so that a failure here is an assertion.
-      const run = (extra: Record<string, string>) =>
-        promisify(execFile)(process.execPath, ['--input-type=module', '-e', script], {
-          env: { ...process.env, ...extra },
-          encoding: 'utf8',
-          timeout: 20_000,
-        }).then(
-          ({ stdout }) => stdout,
-          () => 'failed',
-        );
-      assert.equal(await run({ NODE_EXTRA_CA_CERTS: certFile }), `200 ${JSON.stringify(STATUS)}`);
-      assert.equal(await run({ NODE_EXTRA_CA_CERTS: '' }), 'failed');
+    test('trusts a certificate in NODE_EXTRA_CA_CERTS, but only for its own name', async () => {
+      const urls = [`${url}/v1/status`, `${otherUrl}/v1/status`];
+      assert.deepEqual(await inChild(urls, { NODE_EXTRA_CA_CERTS: bundle }), [
+        `200 ${JSON.stringify(STATUS)}`,
+        'failed',
+      ]);
+      assert.equal(otherRequests, 0);
+      assert.deepEqual(await inChild(urls, { NODE_EXTRA_CA_CERTS: '' }), ['failed', 'failed']);
     });
   });
 });

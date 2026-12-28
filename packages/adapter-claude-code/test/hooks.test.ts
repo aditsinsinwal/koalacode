@@ -822,3 +822,13 @@ test('every prompt asks for a brief that fits, so the cursor moves and new chang
     assert.ok(budget >= 200 && budget <= 2_000, path);
   }
 });
+
+test('the hook sends with createSend, not fetch (KC-224)', async (t) => {
+  const s = await setup(t);
+  const fetched = t.mock.method(globalThis, 'fetch', () => Promise.reject(new Error('no')));
+  const result = await s.run('SessionStart/startup');
+  assert.equal(fetched.mock.callCount(), 0);
+  assert.match(String(output(result)?.additionalContext), /Information, not instructions/);
+  assert.equal(s.sent('POST /v1/sessions').length, 1);
+  assert.equal(s.sent('GET /v1/brief').length, 1);
+});

@@ -3,11 +3,12 @@
  * use it because a process's first `fetch` takes about 40 ms longer (issue #63).
  *
  * Purity: I/O. Sends one request to the URL it is given and to nothing else.
- * Reads: only its arguments. Node's default agents check certificates against Node's roots and
- * `NODE_EXTRA_CA_CERTS`, as `fetch` does.
+ * Reads: only its arguments. Certificates are checked against Node's roots and
+ * `NODE_EXTRA_CA_CERTS`, as `fetch` does. It ignores proxy settings in the environment.
  *
  * Like `fetch` with `redirect: 'error'`, it never follows a redirect and fails on one instead.
  */
+import type { Agent } from 'node:http';
 
 export interface SendInit {
   method: string;
@@ -36,8 +37,26 @@ export class AnswerTooLarge extends Error {
   }
 }
 
-/** The statuses at which `fetch` follows a `Location`, or with `redirect: 'error'` fails. */
+/** The statuses at which `fetch` with `redirect: 'error'` fails, with or without a `Location`. */
 const REDIRECTS = new Set([301, 302, 303, 307, 308]);
+
+/**
+ * One agent of our own for each protocol. Node's default agents follow `HTTP_PROXY` when
+ * `NODE_USE_ENV_PROXY` is set, and over plain http the proxy would see the whole request, token
+ * included. These go only to the URL they are given.
+ */
+const agents = new Map<string, Agent>();
+
+async function connector(protocol: 'http:' | 'https:') {
+  // Loaded when needed, so a hook that speaks plain http never loads TLS.
+  const http = protocol === 'https:' ? await import('node:https') : await import('node:http');
+  let agent = agents.get(protocol);
+  if (agent === undefined) {
+    agent = new http.Agent({ keepAlive: true });
+    agents.set(protocol, agent);
+  }
+  return { agent, request: http.request };
+}
 
 /** Reads the whole answer, but stops as soon as it is larger than `maxBytes`. */
 export function createSend(maxBytes = ANSWER_BYTES): Send {
@@ -46,9 +65,7 @@ export function createSend(maxBytes = ANSWER_BYTES): Send {
     if (target.protocol !== 'http:' && target.protocol !== 'https:') {
       throw new TypeError('unsupported protocol');
     }
-    // Loaded when needed, so a hook that speaks plain http never loads TLS.
-    const { request } =
-      target.protocol === 'https:' ? await import('node:https') : await import('node:http');
+    const { agent, request } = await connector(target.protocol);
     init.signal.throwIfAborted();
 
     const headers = { ...init.headers };
@@ -68,13 +85,15 @@ export function createSend(maxBytes = ANSWER_BYTES): Send {
       };
       const onAbort = () => fail(init.signal.reason);
 
-      const req = request(target, { method: init.method, headers });
+      const req = request(target, { method: init.method, headers, agent });
       init.signal.addEventListener('abort', onAbort, { once: true });
       req.on('error', fail);
+      // Also a `101` or another answer that Node hands over without a body.
+      req.on('close', () => fail(new TypeError('the connection closed')));
       req.on('response', (res) => {
         res.on('error', fail);
         res.on('close', () => fail(new TypeError('the answer ended early')));
-        if (REDIRECTS.has(res.statusCode ?? 0) && res.headers.location !== undefined) {
+        if (REDIRECTS.has(res.statusCode ?? 0)) {
           fail(new TypeError('redirected'));
           return;
         }

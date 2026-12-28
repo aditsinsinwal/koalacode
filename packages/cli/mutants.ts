@@ -23,7 +23,7 @@ function change(
   };
 }
 
-export const cliMutants = [
+export const sendMutants = [
   change(
     'send.size',
     'answer size limit',
@@ -46,8 +46,8 @@ export const cliMutants = [
     'send.certificate',
     'certificate check',
     'http',
-    'request(target, { method: init.method, headers })',
-    'request(target, { method: init.method, headers, rejectUnauthorized: false })',
+    'request(target, { method: init.method, headers, agent })',
+    'request(target, { method: init.method, headers, agent, rejectUnauthorized: false })',
     'Accept any certificate.',
     'http',
   ),
@@ -64,18 +64,9 @@ export const cliMutants = [
     'send.redirect',
     'no redirects',
     'http',
-    'if (REDIRECTS.has(res.statusCode ?? 0) && res.headers.location !== undefined) {',
+    'if (REDIRECTS.has(res.statusCode ?? 0)) {',
     'if (false) {',
     'Treat a redirect as an ordinary answer.',
-    'http',
-  ),
-  change(
-    'send.refused',
-    'connection errors',
-    'http',
-    "req.on('error', fail);",
-    "req.on('error', () => {});",
-    'Ignore a refused connection or a TLS failure.',
     'http',
   ),
   change(
@@ -95,5 +86,61 @@ export const cliMutants = [
     "url.protocol === 'http:'",
     'Send the token over plain http to any host.',
     'client',
+  ),
+  change(
+    'send.proxy',
+    'no proxy',
+    'http',
+    'request(target, { method: init.method, headers, agent })',
+    'request(target, { method: init.method, headers })',
+    "Use Node's default agent, which follows a proxy named in the environment.",
+    'http',
+  ),
+  change(
+    'send.hostname',
+    'certificate check',
+    'http',
+    'request(target, { method: init.method, headers, agent })',
+    'request(target, { method: init.method, headers, agent, checkServerIdentity: () => undefined })',
+    'Accept a trusted certificate for another name.',
+    'http',
+  ),
+  change(
+    'send.size-boundary',
+    'answer size limit',
+    'http',
+    'if (size > maxBytes) fail(new AnswerTooLarge());',
+    'if (size >= maxBytes) fail(new AnswerTooLarge());',
+    'Refuse an answer of exactly the limit.',
+    'http',
+  ),
+  change(
+    'send.default-limit',
+    'answer size limit',
+    'http',
+    'export const ANSWER_BYTES = 4 * 1024 * 1024;',
+    'export const ANSWER_BYTES = Number.POSITIVE_INFINITY;',
+    'No limit unless one is given.',
+    'http',
+  ),
+  change(
+    'send.closed',
+    'connection errors',
+    'http',
+    "req.on('close', () => fail(new TypeError('the connection closed')));",
+    '',
+    'Wait forever for an answer that has no body.',
+    'http',
+  ),
+  ...['claude-code', 'codex'].map(
+    (adapter): Mutant => ({
+      id: `cli.hook-fetch.${adapter}`,
+      gate: 'hooks send with createSend',
+      file: 'packages/adapter-shared/src/hook.ts',
+      search: 'send(url, {',
+      replacement: 'fetch(url, {',
+      description: 'Send the hook requests with fetch again.',
+      test: `packages/adapter-${adapter}/test/hooks.test.ts`,
+    }),
   ),
 ];
