@@ -7,7 +7,7 @@
  * The caller gives the whole log, read as an owner or operator, with its chain already checked.
  */
 import { LIMITS } from './api.ts';
-import type { LeaseEventData, RoomEvent } from './events.ts';
+import { type LeaseEventData, type RoomEvent, TOOL_ACTIONS } from './events.ts';
 import { type Parts, partsMeet, readGlob, readPath } from './glob.ts';
 import type { Id, RepoGlob, RepoPath, Timestamp, Unknown } from './ids.ts';
 import type { HumanPrincipal, Principal } from './principals.ts';
@@ -92,7 +92,10 @@ interface Commit {
   parents: readonly string[];
   authored: number;
   committed: number;
-  /** When the newest commit up to this one that lacks a parent was authored. What is older may be missing. */
+  /**
+   * When the newest commit up to this one that lacks a parent was made. What is older may be missing.
+   * Not when it was authored: a rebase keeps that time, and its new parents can be younger.
+   */
   gap: number;
 }
 
@@ -284,7 +287,7 @@ function setStarts(history: Map<string, Commit>, places: Map<string, Place>): vo
       .filter((parent) => parent < rank),
   );
   for (const [rank, commit] of order.entries()) {
-    if (commit.parents.some((sha) => !history.has(sha))) commit.gap = commit.authored;
+    if (commit.parents.some((sha) => !history.has(sha))) commit.gap = commit.committed;
     for (const parent of parents[rank] ?? []) {
       commit.gap = Math.max(commit.gap, order[parent]?.gap ?? commit.gap);
     }
@@ -343,14 +346,18 @@ function parentsOf(commit: Commit, history: Map<string, Commit>): Commit[] {
 
 /** Whether the audit can read what it needs. An event left out would make a change look unexplained. */
 function isReadable(event: RoomEvent): boolean {
-  if (parseTime(event.ts) === null) return false;
+  const { event_id, actor_id, on_behalf_of } = event;
+  if (parseTime(event.ts) === null || !isTexts([event_id, actor_id, on_behalf_of])) return false;
   if (isLeaseEvent(event)) {
-    const { leaseId, globs, expiresAt } = event.data;
-    return typeof leaseId === 'string' && isTexts(globs) && parseTime(expiresAt) !== null;
+    const { leaseId, fence, globs, expiresAt } = event.data;
+    if (event.kind === 'lease.pending' && typeof event.data.reservedFor !== 'string') return false;
+    const isKnown = typeof leaseId === 'string' && Number.isSafeInteger(fence);
+    return isKnown && isTexts(globs) && parseTime(expiresAt) !== null;
   }
   if (event.kind === 'tool.decided') {
-    const { decision, paths } = event.data;
-    return (decision === 'allow' || decision === 'deny') && (paths === null || isTexts(paths));
+    const { decision, action, paths } = event.data;
+    const isKnown = (decision === 'allow' || decision === 'deny') && TOOL_ACTIONS.includes(action);
+    return isKnown && (paths === null || isTexts(paths));
   }
   if (event.kind === 'tool.completed' || event.kind === 'tool.failed') {
     const { offline, occurredAt, paths } = event.data;

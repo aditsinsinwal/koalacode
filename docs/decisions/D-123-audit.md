@@ -22,7 +22,8 @@ part. The CLI reads git and the log (KC-233).
 5. **A change is `offline` when no decision explains it, but a tool outcome that was synced later names the path.** Its time is `occurredAt`.
    The log doesn't say whether that call wrote or read, so this is weaker than `attributed`.
 6. **A change is also `unknown` when the log or the history can't tell.** `missing-history`: a parent isn't in the list, and the call may belong to a commit
-   that is missing. That holds for calls up to the time the commit with the missing parent was authored. `path-too-deep`: the path has more than 64 parts, which no event can name.
+   that is missing. That holds for calls up to the time the commit with the missing parent was made, because a rebase keeps when it
+   was authored and can put it on younger commits. `path-too-deep`: the path has more than 64 parts, which no event can name.
    `before-log`: the commit was authored before the log starts. The log starts with its first event, which
    is later than the room when old events were deleted.
 7. **Every other change is `unattributed`.** It comes with what a person needs to judge it: how many allowed commands with unknown paths ran in the
@@ -50,6 +51,8 @@ part. The CLI reads git and the log (KC-233).
     - At the moment of a takeover both holders count.
     - A lease that is past its time is still held until the log says that it ended, because the server extends leases on its own.
     - What can't be read is refused, a commit with its hash and the events as a whole. Skipping an event would make a change look unexplained.
+      Of an event, the audit checks only what it uses. The codes `invalidCommit` and `invalidEvents` stay inside the program, so they are not in
+      the API's error catalogue.
     - Parents that form a cycle can't come from git. The audit still ends, but windows there may start too early.
     - A path given twice in one commit is reported once. Two spellings that differ in case are two findings, but they are
       matched as one path, as leases are. A hash given twice is refused before its times are read.
@@ -61,7 +64,11 @@ part. The CLI reads git and the log (KC-233).
 - A write that was allowed and then failed still explains a change.
 - When the window began before the log, leases that are not named again are missing too, not only writes.
 - A squash or an amended ancestor can move a window, and then a change can be reported wrongly in either direction.
-- A clock that is wrong by more than five minutes has the same effect.
+- **A member's clock that runs behind the server's can link a commit's last write to the next commit**, even when it is only seconds behind. The
+  write then seems to come after the first commit, inside the window of the next one, which is reported as `attributed`. The first commit gets
+  `clock`, unless an earlier write explains it. The slack isn't used on this side of the window: agents often write again within five minutes of a
+  commit, and all those changes would be `unknown`.
+- A clock that is wrong by more than five minutes can make a change wrong in either direction.
 
 ## Considered
 

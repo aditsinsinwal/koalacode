@@ -441,6 +441,27 @@ test('a call that may belong to a commit missing from the list leaves the change
   );
 });
 
+test('a rebased commit with a missing parent hides what came before it was made', () => {
+  // Authored at 9 and rebased at 12, onto a commit from 11 that is not in the list.
+  const moved = { parents: ['c_missing'], committedAt: at(12) };
+  const rebased = [commit('c_new', at(9), moved)];
+  const child = [
+    commit('c_new', at(20), { parents: ['c_moved'] }),
+    commit('c_moved', at(9), { ...moved, paths: ['src/b.ts'] }),
+  ];
+  const early = { id: 'e_write' };
+  for (const commits of [rebased, child]) {
+    for (const events of [
+      log(decided(at(10, 55 * MINUTE), early)),
+      log(outcome(at(60), at(10, 55 * MINUTE), early)),
+      log(decided(at(12, 999), early)),
+    ]) {
+      assert.equal(verdict(events, commits), 'unknown missing-history');
+    }
+  }
+  assert.equal(verdict(log(decided(at(12, 1_000), early)), child), 'attributed e_write');
+});
+
 test('a cycle in the parents ends', () => {
   const commits = [
     commit('c_1', at(10), { parents: ['c_3'] }),
@@ -756,6 +777,9 @@ test('a lease first named when it is released or broken has an unknown holder', 
   const unknown = [{ leaseId: 'l_1', fence: 4, holder: 'unknown' }];
   assert.deepEqual(leasesOf(leased('lease.released', at(12), { fence: 4 })), unknown);
   assert.deepEqual(leasesOf(broken(at(12), { fence: 4 })), unknown);
+  // Nobody knows how long it was held before that.
+  assert.deepEqual(leasesOf(leased('lease.released', at(20, SLACK + 1))), []);
+  assert.deepEqual(leasesOf(broken(at(20, SLACK + 1))), []);
 });
 
 test('a lease past its time is held until the log says it ended', () => {
@@ -896,6 +920,11 @@ test('a path with more parts than an event can name is unknown', () => {
 
 // Refusals
 
+const damaged = (event: RoomEvent, data: object) => ({
+  ...event,
+  data: { ...event.data, ...data },
+});
+
 test('what can not be read is refused, and nothing throws', () => {
   const thrower = new Proxy({}, { get: () => assert.fail('a getter that throws') });
   const refused = (sha: string | null) => ({
@@ -930,6 +959,14 @@ test('what can not be read is refused, and nothing throws', () => {
     [leased('lease.expired', at(12), { expiresAt: 'soon' })],
     [decided(at(12), { paths: [7] as never })],
     [leased('lease.granted', at(12), { globs: null as never })],
+    [leased('lease.granted', at(12), { fence: '1' as never })],
+    [pending(at(12), undefined as never)],
+    ...[undefined, 'WRITE', 7].map((action) => [damaged(decided(at(12)), { action })]),
+    ...[undefined, 'ask', true].map((decision) => [damaged(decided(at(12)), { decision })]),
+    ...[undefined, 'true', 1].map((offline) => [damaged(outcome(at(12), at(12)), { offline })]),
+    ...['event_id', 'actor_id', 'on_behalf_of'].map((field) => [
+      { ...decided(at(12)), [field]: undefined },
+    ]),
   ];
   for (const [index, events] of wrongEvents.entries()) {
     assert.deepEqual(
