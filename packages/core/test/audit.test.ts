@@ -562,6 +562,14 @@ test('an outcome explains nothing when it was not offline or names another path'
   }
 });
 
+test('the slack of the window counts for calls synced later', () => {
+  const seen = (hours: number, ms: number) => verdict(log(outcome(at(30), at(hours, ms))));
+  assert.equal(seen(20, SLACK), 'offline e_other');
+  assert.equal(seen(20, SLACK + 1), 'unattributed');
+  assert.equal(seen(10, -SLACK), 'offline e_other');
+  assert.equal(seen(10, -SLACK - 1), 'unattributed');
+});
+
 test('a decision wins over a newer call synced later', () => {
   const events = log(decided(at(12), { id: 'e_write' }), outcome(at(30), at(18)));
   assert.equal(verdict(events), 'attributed e_write');

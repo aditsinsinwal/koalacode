@@ -1,5 +1,5 @@
 /**
- * KC-123. KC-127. Pure data. Reads only the literal changes below, one per fresh copy.
+ * KC-122. KC-123. KC-127. Pure data. Reads only the literal changes below, one per fresh copy.
  */
 import type { Mutant } from '../../scripts/kit/mutants.ts';
 
@@ -774,5 +774,77 @@ export const coreMutants = [
     'usedBy: stored.usedCallHash === callHash ? stored.usedBy : null,',
     'usedBy: stored.usedBy,',
     'Let another call with the same id use an approval again.',
+  ),
+  change(
+    'audit.denied',
+    'audit',
+    'audit',
+    "decision !== 'allow' || at === null",
+    'at === null',
+    'Let a denied write explain a change.',
+  ),
+  change(
+    'audit.reads',
+    'audit',
+    'audit',
+    "else if (action === 'write') addPaths",
+    'else addPaths',
+    'Let a read explain a change.',
+  ),
+  change(
+    'audit.window',
+    'audit',
+    'audit',
+    'last.at >= window.from && ',
+    '',
+    'Let one write explain every later change.',
+  ),
+  change(
+    'audit.slack',
+    'audit',
+    'audit',
+    'AUDIT_SLACK_MS = 5 * 60_000',
+    'AUDIT_SLACK_MS = 0',
+    'Leave no room for clocks that differ.',
+  ),
+  change(
+    'audit.offline',
+    'audit',
+    'audit',
+    'if (offline && paths && at !== null)',
+    'if (paths && at !== null)',
+    'Take a call that no decision explains for an offline one.',
+  ),
+  change(
+    'audit.before-log',
+    'audit',
+    'audit',
+    'log.start === null || commit.authored < log.start',
+    'log.start === null',
+    'Accuse someone of a change from before the log.',
+  ),
+  change(
+    'audit.partial',
+    'audit',
+    'audit',
+    'partial: exact.from < log.start,',
+    'partial: false,',
+    'Hide that older writes may be missing.',
+  ),
+  change(
+    'audit.others',
+    'audit',
+    'audit',
+    'spans().filter((span) => span.holder !== source.onBehalfOf)',
+    'spans()',
+    "List a member's own lease as someone else's.",
+  ),
+  change(
+    'audit.guess',
+    'audit',
+    'audit',
+    "expired ? event.on_behalf_of : 'unknown'",
+    'event.on_behalf_of',
+    'Name whoever broke a lease as its holder.',
   ),
 ];

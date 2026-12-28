@@ -157,8 +157,7 @@ function judge(change: Change, log: Log, spans: () => Span[]): AuditFinding {
 
   const write = newestOn(log.writes, place, slack);
   if (write) return { ...found, status: 'attributed', source: sourceOf(write) };
-  // A member's own clock wrote both of these times, so there is no slack.
-  const outcome = newestOn(log.outcomes, place, exact);
+  const outcome = newestOn(log.outcomes, place, slack);
   if (outcome) {
     const source = sourceOf(outcome);
     const others = spans().filter((span) => span.holder !== source.onBehalfOf);
