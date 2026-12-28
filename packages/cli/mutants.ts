@@ -1626,3 +1626,126 @@ export const settingsMutants = [
     'Send only the kind that was given, which the room refuses.',
   ),
 ];
+
+function ownerCommand(
+  command: 'export' | 'forget',
+  id: string,
+  search: string,
+  replacement: string,
+  description: string,
+): Mutant {
+  return {
+    id: `cli.owner.${command}.${id}`,
+    gate: `koala ${command}`,
+    file: `packages/cli/src/${command}.ts`,
+    search,
+    replacement,
+    description,
+    test: 'packages/cli/test/owner.test.ts',
+  };
+}
+
+export const ownerCommandMutants = [
+  ownerCommand(
+    'export',
+    'agent',
+    'peopleOnly: true',
+    'peopleOnly: false',
+    'Let an agent export the room.',
+  ),
+  ownerCommand('export', 'mode', 'mode: 0o600', 'mode: 0o400', 'Make the export read-only.'),
+  ownerCommand(
+    'export',
+    'exclusive',
+    "flag: 'wx'",
+    "flag: 'w'",
+    'Overwrite existing exports and follow links.',
+  ),
+  ownerCommand('export', 'path', ' || !file)', ')', 'Try to save to an empty path.'),
+  ownerCommand(
+    'export',
+    'format',
+    "result.value.format !== 'koalacode-export-1'",
+    'false',
+    'Accept an unknown export format.',
+  ),
+  ownerCommand(
+    'export',
+    'json',
+    'value: { file }',
+    'value: result.value',
+    'Print the room in JSON mode.',
+  ),
+  ownerCommand(
+    'export',
+    'text',
+    'text: `Saved',
+    'text: JSON.stringify(result.value) + `Saved',
+    'Print the room in text mode.',
+  ),
+  ownerCommand(
+    'export',
+    'denial',
+    'if (!result.ok) return { ok: false, error: roomError(result.error) };',
+    "if (!result.ok) return { ok: true, value: {}, text: '' };",
+    'Report success after a refusal.',
+  ),
+  ownerCommand(
+    'forget',
+    'agent',
+    'peopleOnly: true',
+    'peopleOnly: false',
+    'Let an agent forget a member.',
+  ),
+  ownerCommand('forget', 'target', 'if (!target)', 'if (false)', 'Proceed without a member.'),
+  ownerCommand(
+    'forget',
+    'denial',
+    'if (!listed.ok) return { ok: false, error: roomError(listed.error) };',
+    "if (!listed.ok) return { ok: true, value: {}, text: '' };",
+    'Ignore an owner-only refusal.',
+  ),
+  ownerCommand(
+    'forget',
+    'last-owner',
+    'if (!result.ok)',
+    'if (false)',
+    'Report success after a rejected deletion.',
+  ),
+  ownerCommand('forget', 'unique', 'matches.length !== 1 ||', '', 'Pick the first duplicate name.'),
+  ownerCommand(
+    'forget',
+    'present',
+    "item.state !== 'forgotten' &&",
+    '',
+    'Allow an already forgotten member.',
+  ),
+  ownerCommand(
+    'forget',
+    'id',
+    "!parseId('id', member.id).ok ||",
+    '',
+    'Accept an invalid member id.',
+  ),
+  ownerCommand(
+    'forget',
+    'name',
+    '!memberName.test(member.name)',
+    'false',
+    'Show an unsafe name in the prompt.',
+  ),
+  ownerCommand(
+    'forget',
+    'missing',
+    'if (!agreed.ok) return agreed;\n    if (!agreed.value)',
+    'if (agreed.ok && !agreed.value)',
+    'Delete without an answer when there is no prompt.',
+  ),
+  ownerCommand(
+    'forget',
+    'declined',
+    'if (!agreed.value)',
+    'if (false)',
+    'Delete after a negative answer.',
+  ),
+];

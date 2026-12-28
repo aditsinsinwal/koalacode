@@ -3,7 +3,7 @@
 The `koala` command, also installed as `koalacode`.
 
 Commands include `koala help`, `koala --version`, `koala init`, `koala join`, `koala uninstall`,
-`koala revoke`, `koala dashboard` and `koala settings retention`.
+`koala revoke`, `koala export`, `koala forget`, `koala dashboard` and `koala settings retention`.
 The full list of names is in [D-203](../../docs/decisions/D-203-cli-names.md).
 
 ## Creating a room
@@ -112,6 +112,19 @@ link. `--network` works as it does for `koala init`.
 - If the revoke answer is lost, the error says the outcome is unknown. If the invite fails after
   the revoke, its `params` include `revoked: true` and the `memberId`. Either way `next` gives the
   command to run again, with the same `--network`. Running it again is safe.
+
+## Exporting a room and forgetting a member
+
+Only an owner can run these commands. Both refuse agent sessions.
+
+- `koala export [--out <file>] [--json]` saves the whole room, including private items and nudges,
+  as JSON. Choose a new file outside the repository. The default is `koala-export.json` in the
+  current directory. The file has mode `0600`. Existing files and links are refused. The terminal
+  shows only a receipt, and `--json` returns the file name. The reply limit is 4 MiB.
+- `koala forget <member> [--yes] [--json]` takes a unique name or id. It revokes access, replaces
+  the name and permanently deletes the member's content. Events and earlier exports remain.
+  Confirm at the prompt or pass `--yes`. With `--json` or without a terminal, `--yes` is required.
+  The last owner cannot be forgotten.
 
 ## How long the room keeps data
 
