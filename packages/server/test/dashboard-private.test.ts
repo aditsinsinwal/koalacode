@@ -16,6 +16,7 @@ import {
   HANDOFFS,
   HOME,
   items,
+  type Page,
   page,
   STYLE,
   signedIn,
@@ -33,7 +34,7 @@ import {
   type Team,
 } from './decide-helpers.ts';
 import { at } from './helpers.ts';
-import { events, joined, ok } from './http-helpers.ts';
+import { events, joined, ok, type Person } from './http-helpers.ts';
 
 const HIDDEN = {
   channel: 'private' as const,
@@ -54,15 +55,23 @@ const linksIn = ({ root }: { root: Parameters<typeof all>[0] }): string[] =>
     .map(({ attrs }) => attrs['href'] ?? '')
     .filter((href) => !href.startsWith('#'));
 
+/** Status, headers and body. Only the date may differ. */
+const sentAs = ({ status, headers: { date: _, ...headers }, text }: Page): string =>
+  JSON.stringify([status, headers, text]);
+
+/** What the API can filter by, but no link does. */
+const UNLINKED = ['open', 'accepted'].map((state) => `${HANDOFFS}?state=${state}`);
+UNLINKED.push(`${HANDOFFS}?to=me`);
+
 /** Every page that links lead to, by its address, as it was sent. */
 async function everyPage(web: Browser): Promise<Map<string, string>> {
   const found = new Map<string, string>();
-  const waiting = [HOME];
+  const waiting = [HOME, ...UNLINKED];
   for (let path = waiting.pop(); path !== undefined; path = waiting.pop()) {
     if (found.has(path) || path === STYLE) continue;
     assert.ok(found.size < 50, 'it never ends');
     const shown = await page(web, path);
-    found.set(path, shown.text);
+    found.set(path, sentAs(shown));
     waiting.push(...linksIn(shown));
   }
   return found;
@@ -128,6 +137,10 @@ test('for an outsider, every page is the same with and without private items', a
   for (const each of [...ON_PAGES, ...NOWHERE, handoff, note, ...hidden]) {
     assert.equal(seen.includes(each), false, each);
   }
+  // The one it is for sees the handoff, but not what the sender did in a private session.
+  const his = [...(await everyPage(await signedIn(room, room.ben))).values()].join('\n');
+  assert.ok(his.includes(HIDDEN.done));
+  for (const each of [CALL.toolName, ...CALL.paths]) assert.equal(his.includes(each), false, each);
   // The same words are there for those who may see them. So the check above can fail.
   for (const person of [room.ana, people.owner, people.operator]) {
     const shown = [...(await everyPage(await signedIn(room, person))).values()].join('\n');
@@ -181,5 +194,18 @@ test('an address with a hidden id gives the same page as one with an id that doe
         assert.deepEqual([status, text], [unknown.status, unknown.text], address);
       }
     }
+  }
+});
+
+test('there is no link to older items when only hidden ones are left', async (t) => {
+  const { room, people } = await everyRole(t);
+  for (let index = 0; index < 51; index += 1) await secrets(room, `x_hidden-${index}`);
+  const older = async (person: Person, path: string) =>
+    linksIn(await page(await signedIn(room, person), path)).filter((href) =>
+      /[?&](?:cursor|after)=/.test(href),
+    ).length;
+  for (const path of [HANDOFFS, ACTIVITY]) {
+    assert.equal(await older(people.viewer, path), 0, path);
+    assert.equal(await older(people.owner, path), 1, `${path}: the owner sees them`);
   }
 });
