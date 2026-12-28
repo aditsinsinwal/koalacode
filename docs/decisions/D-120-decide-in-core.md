@@ -18,7 +18,7 @@ D-113 allows, and the server answers nobody else in that time.
 3. **A write with an empty list of paths needs `outsideRepo: true`.** Otherwise it is `invalidInput` for `paths`, `not-allowed`, like
    a write whose paths are `null`.
 4. **The globs of one claim have at most 2,048 characters together, and those of a member's leases 8,192.** Both are half of what D-113 says.
-   The time grows with the product of the two, so each member costs about a quarter. 50 globs of 40 characters still fit.
+   The time grows with the product of the two, so each member costs between a quarter and a third of before. 50 globs of 40 characters still fit.
 5. **The room has no limit of its own.** Two or three greedy members could use it up, and nobody else could claim anything.
 6. **One function says whether an address is this computer**, for the server, the checks and `--host`. It understands every way of writing it.
 

@@ -40,7 +40,7 @@ how it finds the call that an approval is asked for.
 - The cost of comparing grows with the number of members who hold the most they can. The slowest claim that was found takes
   0.06 to 0.08 s for each of them, and the slowest `POST /v1/decide`, with 200 paths of 64 parts, 0.8 to 1 s. Ordinary
   globs are far from this. KC-115 then measured up to 0.145 s for each member. All of these are from before D-120, which halved
-  both limits, so a claim should take about a quarter. It also decides that the room gets no limit of its own.
+  both limits, so a claim takes between a quarter and a third of that. It also decides that the room gets no limit of its own.
 
 ## Considered
 
