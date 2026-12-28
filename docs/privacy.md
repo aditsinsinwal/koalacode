@@ -132,7 +132,7 @@ kept. Nothing is chosen for them.
 | Everything in the room                        | stop the server and delete `room.sqlite`, the `-wal` and `-shm` files beside it, and any copies                              |
 | The room's token and address on your computer | run `koala uninstall` in the repository                                                                                      |
 | The hooks' state on your computer             | delete it by hand, for all rooms at once: `~/.koalacode/hooks/codex` for Codex, and the plugin's data folder for Claude Code |
-| One member's content                          | not possible yet                                                                                                             |
+| One member's content                          | the owner sends `POST /v1/members/{id}/forget` to the server. There is no command for it yet                                 |
 
 - **Test for `koala uninstall`:** `packages/cli/test/join.test.ts`,
   `packages/cli/test/config.test.ts`
@@ -142,4 +142,18 @@ the room.
 
 `koala revoke <member>` cancels a member's tokens. It deletes nothing that they wrote.
 
-There is no command yet that exports everything as JSON.
+**Forgetting a member** ([D-130](decisions/D-130-export-and-forget.md)) deletes their decisions, the
+tasks they made, the handoffs and nudges they sent, and the current goal if they set it. It ends
+their access and replaces their name with one such as `forgotten-1`.
+
+- **What stays:** what others wrote, also to them or about them, and changes they made to someone
+  else's task. Events, claims and approvals stay for as long as events are kept, with the member's
+  id, file paths and times.
+- **Copies stay too:** backups, exports, and what other members' agents have read already.
+- **Test:** `packages/server/test/http-forget.test.ts`
+
+**The owner can export everything as JSON** with `GET /v1/export`. There is no command for it yet.
+The file holds private handoffs and nudges too, so keep it as safe as the room itself. It holds no
+tokens, invites or keys that anyone could sign in or sign with.
+
+- **Test:** `packages/server/test/http-export.test.ts`

@@ -1,5 +1,5 @@
 /**
- * KC-119. The goal, decisions, tasks, handoffs and nudges inside a transaction (D-115).
+ * KC-119. KC-121. The goal, decisions, tasks, handoffs and nudges inside a transaction (D-115).
  *
  * Reads and writes: the store's file, through a `Connection`. It gives out private items too, so the
  * caller has to filter them.
@@ -77,6 +77,13 @@ export class MemoryReads {
 }
 
 export class MemoryWrites extends MemoryReads {
+  /** All that a member wrote, whoever it was for. Returns how many items went. */
+  deleteAllBy(memberId: Id): number {
+    return ['goal', 'decisions', 'tasks', 'handoffs', 'nudges']
+      .map((table) => this.db.run(`delete from ${table} where member_id = ?`, memberId))
+      .reduce((sum, count) => sum + count, 0);
+  }
+
   /** Replaces the one before it. */
   saveGoal({ createdBy, onBehalfOf, createdAt, text }: Goal): void {
     this.db.runOne(

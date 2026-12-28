@@ -1,5 +1,5 @@
 /**
- * KC-110. KC-111. KC-112. KC-113. KC-114. KC-119. KC-120. KC-125. KC-126. KC-127. KC-128. KC-130. KC-131. KC-132. KC-133. KC-136. KC-137. KC-139. KC-147. Pure data. Reads only the literal changes below, one per fresh copy.
+ * KC-110. KC-111. KC-112. KC-113. KC-114. KC-119. KC-120. KC-121. KC-125. KC-126. KC-127. KC-128. KC-130. KC-131. KC-132. KC-133. KC-136. KC-137. KC-139. KC-147. Pure data. Reads only the literal changes below, one per fresh copy.
  */
 import type { Mutant } from '../../scripts/kit/mutants.ts';
 
@@ -1253,5 +1253,98 @@ export const serverMutants = [
     'return event;',
     'Let an address tell that a hidden event exists.',
     'dashboard-private',
+  ),
+  change(
+    'forget.access',
+    'tokens end when a member is forgotten',
+    'routes/members',
+    `  endAccess(call, tx, memberId);
+`,
+    '',
+    'Forget a member without ending their tokens, sessions and claims.',
+    'http-forget',
+  ),
+  change(
+    'forget.last-owner',
+    'an owner who can get in always stays',
+    'routes/members',
+    'tx.usableTokens(other.id) > 0',
+    'tx.usableTokens(other.id) >= 0',
+    'Count an owner who can no longer get in as another owner.',
+    'http-revoke',
+  ),
+  change(
+    'forget.content',
+    'forgetting deletes what the member wrote, and nothing else',
+    'store/memory',
+    `'handoffs', 'nudges']
+`,
+    `'handoffs']
+`,
+    'Keep the nudges that a forgotten member sent.',
+    'http-forget',
+  ),
+  change(
+    'forget.goal',
+    'forgetting deletes what the member wrote, and nothing else',
+    'store/memory',
+    "['goal', 'decisions',",
+    "['decisions',",
+    'Keep the goal that a forgotten member set.',
+    'http-forget',
+  ),
+  change(
+    'forget.others',
+    'forgetting deletes what the member wrote, and nothing else',
+    'store/memory',
+    ' where member_id = ?`, memberId))',
+    ' where ? is not null`, memberId))',
+    'Delete what everyone wrote.',
+    'http-forget',
+  ),
+  change(
+    'forget.name',
+    'forgetting deletes what the member wrote, and nothing else',
+    'routes/members',
+    'name: freeTombstone(tx), state',
+    'state',
+    'Keep the name of a forgotten member.',
+    'http-forget',
+  ),
+  change(
+    'forget.file',
+    'forgetting deletes what the member wrote, and nothing else',
+    'routes/index',
+    'write: forgetMember, stored: emptyLog',
+    'write: forgetMember',
+    'Leave what was deleted in the write-ahead log.',
+    'http-forget',
+  ),
+  change(
+    'export.pages',
+    'the export is whole and holds no secret',
+    'routes/export',
+    'while (page.length === EVENTS_PER_READ)',
+    'while (false)',
+    'Export only the first events.',
+    'http-export',
+  ),
+  change(
+    'export.key',
+    'the export is whole and holds no secret',
+    'routes/export',
+    'tx.checkpointKey()',
+    "tx.key('checkpoint_key' as never)",
+    "Export the room's private key.",
+    'http-export',
+  ),
+  change(
+    'export.expired',
+    'the export is whole and holds no secret',
+    'routes/export',
+    'leases: currentLeases(tx)',
+    'leases: tx.leaseTable().leases',
+    'Export claims that ran out as if they counted.',
+    'http-export',
   ),
 ];

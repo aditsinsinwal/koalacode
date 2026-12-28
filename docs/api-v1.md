@@ -1,6 +1,6 @@
 # Server API v1
 
-Contract version: **1.5**. The exact shapes are the types in `packages/core/src/api.ts`. This page
+Contract version: **1.6**. The exact shapes are the types in `packages/core/src/api.ts`. This page
 explains how they behave. A test keeps the examples here equal to the type-checked ones.
 
 All example data is made up.
@@ -1624,8 +1624,11 @@ Response:
 
 **Who:** owner; people only.
 
-Does everything `revoke` does, deletes what the member wrote, and replaces their name. Events stay,
-because they hold no text. The last owner can't be forgotten.
+Does everything `revoke` does, deletes what the member wrote, and replaces their name with
+`forgotten-` and a number. That covers their decisions, the tasks they made, the handoffs and nudges
+they sent, and the current goal if they set it. What others wrote stays, also when it was for them.
+Events stay, because they hold no text. The last owner can't be forgotten: `invalidInput`,
+`last-owner`. A member who is forgotten already is `notFound`.
 
 Errors: `notFound`.
 
@@ -1775,7 +1778,8 @@ Response:
 **Who:** owner; people only.
 
 Everything in the room as one JSON document, private items included. It holds no tokens, invites or
-salt.
+salt. Every list is oldest first. `goals` holds the current goal, or nothing. `checkpointPublicKey` is
+`null` before the first checkpoint.
 
 Response:
 
