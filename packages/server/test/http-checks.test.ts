@@ -81,6 +81,7 @@ const ANSWERED: Endpoint[] = [
   'POST /v1/members/{id}/revoke',
   'GET /v1/settings',
   'PATCH /v1/settings',
+  'POST /v1/dashboard/links',
 ];
 const GUARDED = (Object.keys(ENDPOINTS) as Endpoint[]).filter((name) => !OPEN.includes(name));
 

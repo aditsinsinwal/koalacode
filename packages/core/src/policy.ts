@@ -1,5 +1,5 @@
 /**
- * KC-105. The approval policy: what needs an approval, which one counts, and who may decide it.
+ * KC-105. KC-130. The approval policy: what needs an approval, which one counts, and who may decide it.
  *
  * Purity: pure.
  * Reads: only its arguments. The caller passes the time as `now`.
@@ -7,7 +7,7 @@
  * `docs/decisions/D-106-approvals.md` has the reasons. Timestamps all have one fixed form, so they
  * are compared as text.
  */
-import { LIMITS } from './api.ts';
+import { LIMITS, type StatusResponse } from './api.ts';
 import type { Approval, ApprovalPolicy, ApprovalSubject } from './approvals.ts';
 import type { ErrorParams, Failure } from './errors.ts';
 import type { Id, RepoPath, SaltedHash, Timestamp } from './ids.ts';
@@ -218,12 +218,7 @@ export function checkDecider(
   }
 
   if (approval.onBehalfOf === principal) {
-    const active = members.filter(({ state }) => state === 'active');
-    const alone = active.length === 1 && `human:${active[0]?.id}` === principal;
-    if (!alone || role === 'viewer') {
-      return { ok: false, code: 'roleDenied', params: { reason: 'own-request' } };
-    }
-    return { ok: true, value: { soleHumanSelfApproval: decision === 'approved' } };
+    return checkOwnRequest(decider, decision, members);
   }
 
   // A viewer never decides, even if the policy lists them.
@@ -233,6 +228,36 @@ export function checkDecider(
     return { ok: false, code: 'roleDenied', params: { reason: 'role', role, needs } };
   }
   return { ok: true, value: { soleHumanSelfApproval: false } };
+}
+
+/** Nobody decides their own request, unless they are the only active member. */
+function checkOwnRequest(
+  { principal, role }: { principal: Principal; role: Role },
+  decision: 'approved' | 'denied',
+  members: readonly Pick<Member, 'id' | 'state'>[],
+): Result<{ soleHumanSelfApproval: boolean }, Failure<'roleDenied'>> {
+  const active = members.filter(({ state }) => state === 'active');
+  const alone = active.length === 1 && `human:${active[0]?.id}` === principal;
+  if (!alone || role === 'viewer') {
+    return { ok: false, code: 'roleDenied', params: { reason: 'own-request' } };
+  }
+  return { ok: true, value: { soleHumanSelfApproval: decision === 'approved' } };
+}
+
+/**
+ * The approvals in a member's status that they may decide themselves. The others are their own requests:
+ * a status has only those and what the policy lets the member decide.
+ */
+export function decidableIn({
+  me,
+  members,
+  approvals,
+}: Pick<StatusResponse, 'me' | 'members' | 'approvals'>): Approval[] {
+  const decider = { principal: `human:${me.id}`, role: me.role } as const;
+  // A status names only the active members.
+  const active = members.map(({ id }) => ({ id, state: 'active' as const }));
+  const mayDecideOwn = checkOwnRequest(decider, 'approved', active).ok;
+  return approvals.filter(({ onBehalfOf }) => onBehalfOf !== decider.principal || mayDecideOwn);
 }
 
 /** Copies, marked `expired`, of the approvals that have run out. The others are left out. */

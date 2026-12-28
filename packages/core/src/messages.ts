@@ -102,7 +102,11 @@ function isCount(value: unknown): value is number {
   return Number.isSafeInteger(value) && Number(value) >= 0;
 }
 
-const CLIENT_NAMES: Record<AgentClient, string> = { 'claude-code': 'Claude Code', codex: 'Codex' };
+/** What people call each agent. */
+export const CLIENT_NAMES: Record<AgentClient, string> = {
+  'claude-code': 'Claude Code',
+  codex: 'Codex',
+};
 
 const DOCTOR = 'Run `koala doctor` to find the problem.';
 const COMPARE = 'Run `koala doctor` to compare versions.';
