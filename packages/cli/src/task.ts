@@ -21,12 +21,14 @@ import { type Connection, loadConnection } from './config/index.ts';
 import { type CliError, EXIT, localError, printable, roomError, usageError } from './errors.ts';
 import {
   addWorktree,
+  branchExists,
   defaultWorktreePath,
   describeHere,
   findGit,
   type Git,
   listWorktrees,
   placeWorktree,
+  removeBranch,
   validBranch,
 } from './worktree.ts';
 
@@ -43,6 +45,8 @@ const fromRoom = (error: Parameters<typeof roomError>[0]): Outcome => ({
   error: roomError(error),
 });
 const shown = (text: string) => `\`${printable(text)}\``;
+/** Quotes for a POSIX shell. */
+const quote = (text: string) => `'${text.replaceAll("'", `'\\''`)}'`;
 
 // -- Reading tasks ------------------------------------------------------------------------------
 
@@ -143,8 +147,15 @@ function setUp(context: Context): { ok: true; value: Setup } | { ok: false; outc
   return { ok: true, value: { git, connection: saved.value, client } };
 }
 
+/**
+ * The member a lease belongs to, as the room decides who may release it: a pending lease is kept
+ * for `reservedFor`, which after a handoff is not the `memberId` that made it.
+ */
+const ownerOf = (lease: Lease) =>
+  lease.state === 'pending' && lease.reservedFor !== null ? lease.reservedFor : lease.memberId;
+
 const myTaskLeases = (leases: readonly Lease[], memberId: string, taskId: string) =>
-  leases.filter((lease) => lease.memberId === memberId && lease.taskId === taskId);
+  leases.filter((lease) => ownerOf(lease) === memberId && lease.taskId === taskId);
 
 // -- koala task start ---------------------------------------------------------------------------
 
@@ -249,17 +260,16 @@ async function start(context: Context, taskId: string): Promise<Outcome> {
     );
   }
 
-  // Leases held before the claim, so a failure afterwards gives back only one this command made.
-  const before = await client.call('GET /v1/leases');
-  if (!before.ok) return fromRoom(before.error);
-  const held = new Set(before.value.items.map(({ id }) => id));
-  const claimed = await client.call('POST /v1/leases', { body: { globs, taskId: task.id } });
-  if (!claimed.ok) return fromRoom(claimed.error);
-  const lease = claimed.value;
-  const giveBack = async () => {
-    if (!held.has(lease.id)) await client.call('DELETE /v1/leases/{id}', { id: lease.id });
-  };
+  if (placement.kind === 'missing') {
+    return failure(
+      'worktreeMissing',
+      `Git still lists a worktree at ${shown(placement.path)}, but its folder is gone.`,
+      `Run \`git worktree prune\` to forget it, then run \`koala task start ${printable(task.id)}\` again.`,
+    );
+  }
 
+  // The task is taken first. Its assignee is compared and set in one step, so of two starts at once
+  // only one goes on, and the other has made nothing it would need to undo.
   const change: {
     state?: 'in-progress';
     branch?: string;
@@ -269,22 +279,73 @@ async function start(context: Context, taskId: string): Promise<Outcome> {
   if (task.state !== 'in-progress') change.state = 'in-progress';
   if (task.branch !== branch) change.branch = branch;
   if (task.assigneeId === null) Object.assign(change, { assigneeId: me, expectedAssigneeId: null });
-  if (Object.keys(change).length > 0) {
+  const changed = Object.keys(change).length > 0;
+  const undo: Undo = { git, cwd, client, task, me, branch, changed, lease: null, newBranch: false };
+  if (changed) {
     const taken = await client.call('PATCH /v1/tasks/{id}', { id: task.id, body: change });
     if (!taken.ok) {
-      await giveBack();
-      return fromRoom(taken.error);
+      if (taken.error.code !== 'roomUnreachable') return fromRoom(taken.error);
+      // The change may have reached the room even though its answer did not.
+      return stopped(task.id, roomError(taken.error), [
+        {
+          left: `task ${name} may now be in progress and assigned to you`,
+          fix: 'rerun',
+          room: true,
+        },
+      ]);
     }
   }
+
+  // Leases held before the claim, so a failure afterwards gives back only one this command made.
+  const before = await client.call('GET /v1/leases');
+  if (!before.ok) return stopped(task.id, roomError(before.error), await rollBack(undo));
+  const held = new Set(before.value.items.map(({ id }) => id));
+  const claimed = await client.call('POST /v1/leases', { body: { globs, taskId: task.id } });
+  if (!claimed.ok) {
+    const unknown: Left[] =
+      claimed.error.code === 'roomUnreachable'
+        ? [
+            {
+              left: 'a claim on those paths may have been made',
+              fix: 'run `koala status`',
+              room: true,
+            },
+          ]
+        : [];
+    return stopped(task.id, roomError(claimed.error), [...(await rollBack(undo)), ...unknown]);
+  }
+  const lease = claimed.value;
+  if (!held.has(lease.id)) undo.lease = lease;
 
   let created = false;
   if (placement.kind === 'create') {
     if (!addWorktree(git, cwd, placement, branch)) {
-      await giveBack();
-      return failure(
-        'gitFailed',
-        `Git could not create a worktree for ${shown(branch)} at ${shown(placement.path)}.`,
-        `Check that folder, then run \`koala task start ${printable(task.id)}\` again.`,
+      const failed = `Git could not create a worktree for ${shown(branch)} at ${shown(placement.path)}.`;
+      // Git can stop with an error after it made the worktree, as when a hook fails. What is
+      // there then is kept and named, since it may be another start's or hold the hook's work.
+      const there = listWorktrees(git, cwd)?.find(
+        (tree) => tree.branch === branch && !tree.prunable,
+      );
+      if (there) {
+        return failure(
+          'gitFailed',
+          `Git stopped with an error, and the branch ${shown(branch)} is now checked out in ${shown(there.path)}. That worktree, your claim and task ${name} are kept.`,
+          `Read what git printed, as a hook may have failed. Then run \`koala task start ${printable(task.id)}\` to use that worktree, or \`git worktree remove ${quote(there.path)}\` to remove it.`,
+        );
+      }
+      undo.newBranch = placement.newBranch;
+      const left = await rollBack(undo);
+      if (left.length === 0) {
+        return failure(
+          'gitFailed',
+          `${failed} Nothing it made is left behind.`,
+          `Check that folder, then run \`koala task start ${printable(task.id)}\` again.`,
+        );
+      }
+      return stopped(
+        task.id,
+        { message: failed, next: '', exit: EXIT.refused, code: 'gitFailed' },
+        left,
       );
     }
     created = true;
@@ -304,13 +365,109 @@ async function start(context: Context, taskId: string): Promise<Outcome> {
     `Started task ${printable(task.id)}: ${printable(task.title)}`,
     `Branch: ${printable(branch)}${value.branchCreated ? ' (new)' : ''}`,
     `Worktree: ${printable(placement.path)}${created ? ' (new)' : ' (already there)'}`,
-    `Claimed: ${globs.map(printable).join(', ')} until ${lease.expiresAt}${
+    `Claimed: ${globs.map(printable).join(', ')} until ${printable(lease.expiresAt)}${
       pending ? ', kept for you until a session of yours claims the same paths' : ''
     }`,
     'koala never commits, pushes or merges for you.',
     `Next: cd into the worktree and start your agent there. Run \`koala task finish\` when you stop.`,
   ].join('\n');
   return { ok: true, value, text };
+}
+
+// -- Undoing a start that failed ----------------------------------------------------------------
+
+/** What a failed start made, so only that is undone. */
+interface Undo {
+  git: Git;
+  cwd: string;
+  client: Client;
+  task: Task;
+  me: string;
+  branch: string;
+  /** This run changed the task. */
+  changed: boolean;
+  /** A claim this run made. `null` when it renewed one held before. */
+  lease: Lease | null;
+  /** This run made the branch. */
+  newBranch: boolean;
+}
+
+/**
+ * Something a failed start could not undo, and how the member can. `fix` is `rerun` when starting
+ * again sets it right, and needs the room when `room` is true.
+ */
+interface Left {
+  left: string;
+  fix: string | 'rerun';
+  room: boolean;
+}
+
+/** Undoes what the run made, last first. Returns each thing that is still there. */
+async function rollBack(undo: Undo): Promise<Left[]> {
+  const { git, cwd, client, task, me, branch } = undo;
+  const left: Left[] = [];
+  const branchThere = () => branchExists(git, cwd, branch);
+  if (undo.newBranch && branchThere() && !removeBranch(git, cwd, branch)) {
+    left.push({
+      left: `the branch ${shown(branch)} is still there`,
+      fix: `run \`git branch -d ${quote(branch)}\``,
+      room: false,
+    });
+  }
+  if (undo.lease !== null) {
+    const { id, globs } = undo.lease;
+    const released = await client.call('DELETE /v1/leases/{id}', { id });
+    if (!released.ok) {
+      left.push({
+        left: `your claim ${shown(id)} on ${globs.map(printable).join(', ')} is still held`,
+        fix: `run \`koala release ${printable(id)}\``,
+        room: true,
+      });
+    }
+  }
+  if (undo.changed) {
+    const back: {
+      state?: Task['state'];
+      branch?: string | null;
+      assigneeId?: null;
+      expectedAssigneeId?: string;
+    } = {};
+    if (task.state !== 'in-progress') back.state = task.state;
+    if (task.branch !== branch) back.branch = task.branch;
+    if (task.assigneeId === null) Object.assign(back, { assigneeId: null, expectedAssigneeId: me });
+    const restored = await client.call('PATCH /v1/tasks/{id}', { id: task.id, body: back });
+    if (!restored.ok) {
+      const missing = branchThere() ? '' : ', which does not exist';
+      left.push({
+        left: `task ${shown(task.id)} is still in progress and assigned to you, with the branch ${shown(branch)}${missing}`,
+        fix: 'rerun',
+        room: true,
+      });
+    }
+  }
+  return left;
+}
+
+/** A failed start that names exactly what is left behind and how to deal with it. */
+function stopped(
+  taskId: string,
+  cause: Pick<CliError, 'code' | 'message' | 'next' | 'exit'>,
+  left: readonly Left[],
+): Outcome {
+  if (left.length === 0) return failure(cause.code, cause.message, cause.next, cause.exit);
+  const said = cause.message.trimEnd().replace(/[.]?$/, '.');
+  const list = left.map(({ left: what }) => what).join('; ');
+  const later = ' when the room can be reached';
+  // Starting again uses a claim and a branch that are left, and makes what is missing.
+  const next = left.some(({ fix }) => fix === 'rerun')
+    ? `Run \`koala task start ${printable(taskId)}\` again${later}. It uses what is left and makes what is missing.`
+    : `${left.map(({ fix, room }) => `${fix}${room ? later : ''}`).join(', and ')}.`;
+  return failure(
+    cause.code,
+    `${said} Not undone: ${list}.`,
+    `${next.charAt(0).toUpperCase()}${next.slice(1)}`,
+    cause.exit,
+  );
 }
 
 // -- koala task finish --------------------------------------------------------------------------
@@ -352,8 +509,6 @@ function draftText(header: string[], given: Partial<Parts>): string {
     ...SECTIONS.flatMap(([part, title]) => [title, given[part] ?? '', '']),
   ].join('\n');
 }
-
-const quote = (text: string) => `'${text.replaceAll("'", `'\\''`)}'`;
 
 async function finish(context: Context, named: string | undefined): Promise<Outcome> {
   const { cwd, flags, prompt } = context;
@@ -458,10 +613,10 @@ async function finish(context: Context, named: string | undefined): Promise<Outc
     if (!released.ok) kept.push(lease);
   }
   if (kept.length > 0) {
-    const stored = handoff === null ? '' : 'The handoff is stored, but ';
+    const stored = handoff === null ? 'The room' : 'The handoff is stored, but the room';
     return failure(
       'releaseFailed',
-      `${stored}${kept.length} of your claims for task ${shown(task.id)} are still held.`,
+      `${stored} could not release ${kept.length} of your claims for task ${shown(task.id)}, so they are still held.`,
       `Run \`koala task finish ${printable(task.id)} --release-only\` when the room can be reached.`,
     );
   }

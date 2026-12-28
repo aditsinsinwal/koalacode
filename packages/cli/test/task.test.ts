@@ -6,7 +6,7 @@
  */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { type TestContext, test } from 'node:test';
 import type { Lease, Task } from '@koalacode/core';
@@ -102,6 +102,8 @@ async function room(t: TestContext) {
   return {
     box,
     koala,
+    /** The second member's `koala`, run in their own repository. */
+    theirs: commands(second),
     git,
     me: mine.member.id,
     otherId: theirs.member.id,
@@ -215,13 +217,17 @@ test('start gives back its claim and branch when git cannot make the worktree', 
   // Nothing can be written in it, so the sandbox can still remove it.
   const result = await r.koala(['task', 'start', id, '--worktree', join(locked, 'tree')]);
   assert.equal(result.exit, 1);
-  assert.match(result.stderr, /Git could not create a worktree/);
+  assert.match(result.stderr, /Git could not create a worktree[\s\S]*Nothing it made is left/);
   sentenceAndNext(result.stderr);
   assert.deepEqual(await r.leases(), [], 'the claim was given back');
   assert.ok(
     !r.git(['show-ref', '--verify', `refs/heads/koala/${id}`]).ok,
     'the new branch is gone',
   );
+  const after = await r.task(id);
+  assert.equal(after.state, 'open', 'the task was given back');
+  assert.equal(after.assigneeId, null);
+  assert.equal(after.branch, null);
 });
 
 test('start refuses tasks that are closed, taken by someone else, or in a state it does not know', async (t) => {
@@ -317,8 +323,14 @@ test('finish stores a handoff and releases the claims, and never commits or push
   const remote = withRemote(r);
   const { id } = await r.newTask();
   const path = (await started(r, id)).worktree;
+  writeFileSync(join(path, 'tracked.txt'), 'committed\n');
+  assert.ok(r.git(['add', 'tracked.txt'], path).ok);
   commit(r, path, 'Add the endpoint');
   writeFileSync(join(path, 'draft.txt'), 'not committed');
+  writeFileSync(join(path, 'tracked.txt'), 'changed, not committed\n');
+  writeFileSync(join(path, 'staged.txt'), 'staged');
+  assert.ok(r.git(['add', 'staged.txt'], path).ok);
+  const status = r.git(['status', '--porcelain'], path).out;
   const unrelated = await r.koala(['task', 'start', (await r.newTask(['lib/**'])).id, '--json']);
   assert.equal(unrelated.exit, 0, unrelated.stdout);
   const before = refs(r, remote);
@@ -341,7 +353,7 @@ test('finish stores a handoff and releases the claims, and never commits or push
   );
   assert.equal(result.exit, 0, result.stdout);
   const value = JSON.parse(result.stdout) as { released: string[]; uncommitted: number };
-  assert.equal(value.uncommitted, 1);
+  assert.equal(value.uncommitted, 3);
   assert.equal(value.released.length, 1);
 
   const [handoff] = await r.handoffs();
@@ -363,7 +375,12 @@ test('finish stores a handoff and releases the claims, and never commits or push
 
   assert.deepEqual(refs(r, remote), before, 'no ref changed, here or on the remote');
   assert.equal(r.git(['rev-parse', 'HEAD'], path).out, head);
-  assert.match(r.git(['status', '--porcelain'], path).out, /\?\? draft\.txt/);
+  // Changed, staged and untracked files are all as they were.
+  assert.equal(r.git(['status', '--porcelain'], path).out, status);
+  assert.match(status, /\?\? draft\.txt/);
+  assert.match(status, /^ M tracked\.txt$/m);
+  assert.match(status, /^A {2}staged\.txt$/m);
+  assert.equal(readFileSync(join(path, 'tracked.txt'), 'utf8'), 'changed, not committed\n');
 });
 
 test('finish opens the editor on a prepared draft, and stops when Done is empty', async (t) => {
@@ -531,4 +548,343 @@ test('the draft parser keeps the three parts and nothing else', () => {
   assert.equal(parseDraft('stray\n[Done]\nA\n[Remaining]\n[Open questions]\n'), undefined);
   assert.equal(parseDraft('[Done]\nA\n[Remaining]\n'), undefined);
   assert.equal(parseDraft('[Done]\nA\n[Done]\n[Remaining]\n[Open questions]\n'), undefined);
+});
+
+// -- What a failed start leaves, and what it reports ---------------------------------------------
+
+/** Makes the room unreachable for the requests `when` picks, and passes the rest on. */
+function cutOff(t: TestContext, when: (url: string, method: string) => boolean) {
+  const send = globalThis.fetch;
+  const mocked = t.mock.method(globalThis, 'fetch', async (...args: Parameters<typeof fetch>) => {
+    if (when(String(args[0]), args[1]?.method ?? 'GET')) throw new TypeError('fetch failed');
+    return send(...args);
+  });
+  return () => mocked.mock.restore();
+}
+
+/** A folder nothing can be made in. The sandbox can still remove it, as it stays empty. */
+function lockedFolder(r: Room) {
+  const locked = join(r.box.root, 'locked');
+  mkdirSync(locked, { mode: 0o555 });
+  return join(locked, 'tree');
+}
+
+test('start refuses a worktree whose folder was deleted, and names the fix', async (t) => {
+  const r = await room(t);
+  const { id } = await r.newTask();
+  const path = (await started(r, id)).worktree;
+  rmSync(path, { recursive: true, force: true });
+  const gone = await r.koala(['task', 'start', id]);
+  assert.equal(gone.exit, 1, gone.stdout);
+  assert.match(gone.stderr, /folder is gone[\s\S]*git worktree prune/);
+  sentenceAndNext(gone.stderr);
+  assert.doesNotMatch(gone.stdout, /already there/);
+  // Asked for another folder, the branch is still taken by the entry whose folder is gone.
+  const another = join(r.box.root, 'another');
+  const moved = await r.koala(['task', 'start', id, '--worktree', another]);
+  assert.equal(moved.exit, 1, moved.stdout);
+  assert.ok(moved.stderr.includes(`worktree at \`${path}\`, but its folder is gone`), moved.stderr);
+  sentenceAndNext(moved.stderr);
+  assert.ok(!existsSync(another));
+
+  assert.ok(r.git(['worktree', 'prune']).ok);
+  const again = await started(r, id);
+  assert.ok(again.worktreeCreated);
+  assert.equal(again.branchCreated, false);
+  assert.ok(existsSync(path));
+});
+
+test('start keeps a claim it did not make when git fails', async (t) => {
+  const r = await room(t);
+  const { id } = await r.newTask();
+  const before = await r.koala(['claim', 'src/api/**', '--json']);
+  assert.equal(before.exit, 0, before.stdout);
+  const [held] = await r.leases();
+  assert.ok(held);
+  const result = await r.koala(['task', 'start', id, '--worktree', lockedFolder(r)]);
+  assert.equal(result.exit, 1);
+  assert.match(result.stderr, /Nothing it made is left/);
+  assert.deepEqual(
+    (await r.leases()).map(({ id: lease }) => lease),
+    [held.id],
+    'the claim held before is kept',
+  );
+  assert.equal((await r.task(id)).assigneeId, null);
+});
+
+test('start gives the task back when the claim is refused', async (t) => {
+  const r = await room(t);
+  const { id } = await r.newTask();
+  assert.ok((await r.other.call('POST /v1/leases', { body: { globs: ['src/api/**'] } })).ok);
+  const result = await r.koala(['task', 'start', id]);
+  assert.equal(result.exit, 1, result.stderr);
+  assert.match(result.stderr, /member-two holds `src\/api\/\*\*`/);
+  const after = await r.task(id);
+  assert.equal(after.state, 'open');
+  assert.equal(after.assigneeId, null);
+  assert.equal(after.branch, null);
+  assert.ok(!existsSync(worktreeOf(r, id)));
+  assert.ok(!r.git(['show-ref', '--verify', `refs/heads/koala/${id}`]).ok);
+});
+
+test('start says exactly what it could not undo, and starting again sets it right', async (t) => {
+  const r = await room(t);
+  const { id } = await r.newTask();
+  // The room goes away after the claim, so neither the claim nor the task can be given back.
+  let claimed = false;
+  const restore = cutOff(t, (url, method) => {
+    if (method === 'POST' && url.includes('/v1/leases')) claimed = true;
+    return claimed && (method === 'DELETE' || method === 'PATCH');
+  });
+  const result = await r.koala(['task', 'start', id, '--worktree', lockedFolder(r)]);
+  restore();
+  assert.equal(result.exit, 1);
+  sentenceAndNext(result.stderr);
+  const [lease] = await r.leases();
+  assert.ok(lease);
+  const [message = '', next = ''] = result.stderr.split('\n');
+  assert.match(message, /Git could not create a worktree/);
+  assert.match(message, new RegExp(`Not undone: your claim \`${lease.id}\``));
+  assert.match(
+    message,
+    /still in progress and assigned to you, with the branch `koala\/[^`]+`, which does not exist/,
+  );
+  assert.match(next, /koala task start .* again when the room can be reached/);
+  const left = await r.task(id);
+  assert.equal(left.assigneeId, r.me);
+  assert.equal(left.state, 'in-progress');
+  assert.ok(!r.git(['show-ref', '--verify', `refs/heads/koala/${id}`]).ok);
+
+  const again = await started(r, id);
+  assert.ok(again.worktreeCreated && again.branchCreated);
+  assert.equal(again.lease.id, lease.id);
+});
+
+test('start reports a claim it could not give back, and keeps a branch with commits', async (t) => {
+  const r = await room(t);
+  const { id } = await r.newTask();
+  const branch = `koala/${id}`;
+  // A branch with its own commit appears while the task is being taken, so `worktree add -b` fails.
+  const send = globalThis.fetch;
+  let other = '';
+  t.mock.method(globalThis, 'fetch', async (...args: Parameters<typeof fetch>) => {
+    const method = args[1]?.method ?? 'GET';
+    if (method === 'DELETE') throw new TypeError('fetch failed');
+    if (method === 'PATCH' && other === '') {
+      const tree = r.git(['rev-parse', 'HEAD^{tree}']).out;
+      other = r.git([
+        ...['-c', 'user.name=t', '-c', 'user.email=t@example.invalid'],
+        ...['commit-tree', tree, '-p', 'HEAD', '-m', 'their work'],
+      ]).out;
+      assert.ok(r.git(['branch', branch, other]).ok);
+    }
+    return send(...args);
+  });
+  const result = await r.koala(['task', 'start', id]);
+  t.mock.restoreAll();
+  assert.equal(result.exit, 1);
+  sentenceAndNext(result.stderr);
+  assert.equal(r.git(['rev-parse', branch]).out, other, 'their commit is kept');
+  const [lease] = await r.leases();
+  assert.ok(lease);
+  assert.match(result.stderr, new RegExp(`the branch \`${branch}\` is still there`));
+  assert.match(result.stderr, new RegExp(`your claim \`${lease.id}\`[^;]* is still held`));
+  assert.match(result.stderr, /git branch -d[\s\S]*koala release/);
+});
+
+test('start names a worktree git made before a hook failed, and keeps it', async (t) => {
+  const r = await room(t);
+  const { id } = await r.newTask();
+  const hooks = join(r.box.root, 'hooks');
+  mkdirSync(hooks);
+  writeFileSync(join(hooks, 'post-checkout'), '#!/bin/sh\nexit 1\n');
+  chmodSync(join(hooks, 'post-checkout'), 0o755);
+  assert.ok(r.git(['config', 'core.hooksPath', hooks]).ok);
+  const result = await r.koala(['task', 'start', id]);
+  assert.equal(result.exit, 1);
+  sentenceAndNext(result.stderr);
+  const path = worktreeOf(r, id);
+  assert.ok(existsSync(path));
+  assert.ok(result.stderr.includes(`checked out in \`${path}\``), result.stderr);
+  assert.match(result.stderr, /your claim and task .* are kept[\s\S]*git worktree remove/);
+  assert.equal((await r.leases()).length, 1);
+  assert.equal((await r.task(id)).assigneeId, r.me);
+
+  assert.ok(r.git(['config', '--unset', 'core.hooksPath']).ok);
+  const again = await started(r, id);
+  assert.equal(again.worktreeCreated, false);
+});
+
+test('of two starts at once, one wins and keeps its claim', async (t) => {
+  const r = await room(t);
+  const { id } = await r.newTask();
+  // Both read the task before either takes it.
+  const send = globalThis.fetch;
+  let reads = 0;
+  let release: () => void = () => {};
+  const bothRead = new Promise<void>((done) => {
+    release = done;
+  });
+  t.mock.method(globalThis, 'fetch', async (...args: Parameters<typeof fetch>) => {
+    const method = args[1]?.method ?? 'GET';
+    const url = String(args[0]);
+    if (method === 'GET' && url.includes('/v1/tasks') && ++reads === 2) release();
+    if (method === 'PATCH') await bothRead;
+    return send(...args);
+  });
+  const results = await Promise.all([
+    r.koala(['task', 'start', id]),
+    r.koala(['task', 'start', id]),
+  ]);
+  t.mock.restoreAll();
+  const exits = results.map(({ exit }) => exit).sort();
+  assert.deepEqual(exits, [0, 1], JSON.stringify(results));
+  const winner = results.find(({ exit }) => exit === 0);
+  const loser = results.find(({ exit }) => exit === 1);
+  assert.match(winner?.stdout ?? '', /Claimed: src\/api\/\*\*/);
+  // The loser stops when it tries to take the task, before it has claimed anything.
+  assert.match(loser?.stderr ?? '', /member-one already has this task/);
+  assert.doesNotMatch(loser?.stderr ?? '', /Not undone/);
+  const leases = await r.leases();
+  assert.equal(leases.length, 1, 'the claim the winner reported is there');
+  assert.equal(leases[0]?.taskId, id);
+  assert.ok(existsSync(worktreeOf(r, id)));
+});
+
+test('start prints a title with control characters as plain text', async (t) => {
+  const r = await room(t);
+  const { id } = await r.newTask();
+  const send = globalThis.fetch;
+  t.mock.method(globalThis, 'fetch', async (...args: Parameters<typeof fetch>) => {
+    const response = await send(...args);
+    if (!String(args[0]).includes('/v1/tasks') || (args[1]?.method ?? 'GET') !== 'GET') {
+      return response;
+    }
+    const body = (await response.json()) as { items: Record<string, unknown>[] };
+    for (const item of body.items) item['title'] = 'Add\u001b[31m the\nendpoint';
+    return new Response(JSON.stringify(body), { status: 200 });
+  });
+  const result = await r.koala(['task', 'start', id]);
+  t.mock.restoreAll();
+  assert.equal(result.exit, 0, result.stderr);
+  assert.ok(!result.stdout.includes('\u001b'), 'no escape code is printed');
+  assert.match(result.stdout, new RegExp(`^Started task ${id}: Add\\[31m theendpoint$`, 'm'));
+});
+
+// -- What finish releases ------------------------------------------------------------------------
+
+test("finish releases a claim handed over to the member, and never another member's", async (t) => {
+  const r = await room(t);
+  const { id } = await r.newTask();
+  const given = await r.other.call('POST /v1/leases', {
+    body: { globs: ['src/api/**'], taskId: id },
+  });
+  assert.ok(given.ok);
+  const handed = await r.other.call('POST /v1/handoffs', {
+    body: {
+      to: { memberId: r.me, client: null },
+      draftedBy: 'member',
+      confirmedByMember: true,
+      done: 'Half of it.',
+      remaining: 'The rest.',
+      openQuestions: '',
+      taskId: id,
+      leaseIds: [given.value.id],
+    },
+  });
+  assert.ok(handed.ok);
+  const mine = await started(r, id);
+  assert.equal(mine.lease.id, given.value.id, 'start renews the claim handed over');
+  assert.equal(mine.lease.memberId, r.otherId);
+  assert.equal(mine.lease.reservedFor, r.me);
+  // The other member also claims a path for this task, which is theirs alone.
+  const theirs = await r.other.call('POST /v1/leases', {
+    body: { globs: ['docs/**'], taskId: id },
+  });
+  assert.ok(theirs.ok);
+
+  // The giver has nothing of this task's to release.
+  const giver = await r.theirs(['task', 'finish', id, '--release-only']);
+  assert.equal(giver.exit, 0, giver.stderr);
+  assert.match(giver.stdout, /Released: docs\/\*\*/);
+  assert.deepEqual(
+    (await r.leases()).map(({ id: lease }) => lease),
+    [given.value.id],
+    'the claim handed over is kept for its new holder',
+  );
+  assert.ok(
+    (await r.other.call('POST /v1/leases', { body: { globs: ['docs/**'], taskId: id } })).ok,
+  );
+
+  const result = await r.koala(['task', 'finish', id, '--release-only']);
+  assert.equal(result.exit, 0, result.stderr);
+  assert.match(result.stdout, /Released: src\/api\/\*\*$/m);
+  const left = await r.leases();
+  assert.deepEqual(
+    left.map(({ globs }) => globs),
+    [['docs/**']],
+    "only the other member's own claim is left",
+  );
+});
+
+test('finish says so when a claim could not be released', async (t) => {
+  const r = await room(t);
+  const { id } = await r.newTask();
+  const path = (await started(r, id)).worktree;
+  const restore = cutOff(t, (_url, method) => method === 'DELETE');
+  const result = await r.koala(['task', 'finish', '--release-only'], { cwd: path });
+  restore();
+  assert.equal(result.exit, 1, result.stdout);
+  assert.match(result.stderr, /could not release 1 of your claims for task .* still held/);
+  sentenceAndNext(result.stderr);
+  assert.equal((await r.leases()).length, 1);
+});
+
+test('finish refuses to guess between two tasks on one branch', async (t) => {
+  const r = await room(t);
+  const { id } = await r.newTask();
+  const path = (await started(r, id)).worktree;
+  const twin = await r.newTask(['lib/**']);
+  const body = { branch: `koala/${id}`, assigneeId: r.me, expectedAssigneeId: null };
+  assert.ok((await r.other.call('PATCH /v1/tasks/{id}', { id: twin.id, body })).ok);
+  const result = await r.koala(
+    ['task', 'finish', '--done', 'x', '--remaining', '', '--questions', '', '--yes'],
+    { cwd: path },
+  );
+  assert.equal(result.exit, 1);
+  assert.match(result.stderr, /More than one task of yours uses the branch/);
+  sentenceAndNext(result.stderr);
+  assert.deepEqual(await r.handoffs(), []);
+  assert.equal((await r.leases()).length, 1);
+});
+
+test('finish offers the draft kept from an earlier try', async (t) => {
+  const r = await room(t);
+  const { id } = await r.newTask();
+  const path = (await started(r, id)).worktree;
+  const editor = join(r.box.root, 'editor');
+  const seen = join(r.box.root, 'seen.txt');
+  const writeEditor = (body: string) => {
+    writeFileSync(
+      editor,
+      `#!${process.execPath}\nconst fs = require('node:fs');\nconst file = process.argv[2];\nfs.copyFileSync(file, ${JSON.stringify(seen)});\n${body}\n`,
+    );
+    chmodSync(editor, 0o755);
+  };
+  const env = { ...r.box.env, EDITOR: editor };
+  const ask = async () => 'y';
+
+  writeEditor(
+    `fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('[Done]\\n', '[Done]\\nWritten on the first try.\\n'));\nprocess.exit(1);`,
+  );
+  const failed = await r.koala(['task', 'finish'], { cwd: path, env, ask });
+  assert.equal(failed.exit, 1);
+  assert.match(failed.stderr, /editor stopped with an error/);
+
+  writeEditor('');
+  const result = await r.koala(['task', 'finish'], { cwd: path, env, ask });
+  assert.equal(result.exit, 0, result.stderr);
+  assert.match(readFileSync(seen, 'utf8'), /Written on the first try\./);
+  const [handoff] = await r.handoffs();
+  assert.equal(handoff?.done, 'Written on the first try.');
 });

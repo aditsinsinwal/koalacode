@@ -5,7 +5,8 @@
  * Reads: the repository the folder belongs to, and nothing else.
  *
  * It creates a branch and a worktree, and never commits, pushes, merges, fetches or resets. The only
- * thing it deletes is a branch it made a moment before, when git then failed to make the worktree.
+ * thing it deletes is a branch it made a moment before, when git then failed to make the worktree,
+ * and only with `git branch -d`, which refuses a branch with commits HEAD does not have.
  */
 import { basename, dirname, join, resolve } from 'node:path';
 import { findProgram, runProgram } from './config/tool.ts';
@@ -30,6 +31,8 @@ export interface Worktree {
   path: string;
   /** `null` when its HEAD is detached. */
   branch: string | null;
+  /** Git still lists it, but its folder is gone. */
+  prunable: boolean;
 }
 
 /** Every worktree of the repository. The main one comes first, as git lists it. */
@@ -38,9 +41,12 @@ export function listWorktrees(git: Git, cwd: string): Worktree[] | undefined {
   if (!listed.ok) return undefined;
   const found: Worktree[] = [];
   for (const line of listed.out.split('\0')) {
-    if (line.startsWith('worktree ')) found.push({ path: line.slice(9), branch: null });
+    if (line.startsWith('worktree ')) {
+      found.push({ path: line.slice(9), branch: null, prunable: false });
+    }
     const last = found.at(-1);
     if (last && line.startsWith('branch refs/heads/')) last.branch = line.slice(18);
+    if (last && (line === 'prunable' || line.startsWith('prunable '))) last.prunable = true;
   }
   return found;
 }
@@ -60,11 +66,13 @@ export type Placement =
   | { kind: 'reuse'; path: string }
   | { kind: 'create'; path: string; newBranch: boolean }
   | { kind: 'elsewhere'; path: string }
-  | { kind: 'taken'; path: string };
+  | { kind: 'taken'; path: string }
+  | { kind: 'missing'; path: string };
 
 /**
  * Decides, without changing anything, where the task's branch is or will be checked out.
  * A branch already checked out is used where it is. A folder that exists is never written into.
+ * A worktree git still lists after its folder was deleted is reported, never taken for one there.
  */
 export function placeWorktree(
   git: Git,
@@ -77,6 +85,9 @@ export function placeWorktree(
 ): Placement {
   const target = wanted === undefined ? fallback : resolve(cwd, wanted);
   const current = worktrees.find((tree) => tree.branch === branch);
+  if (current?.prunable) return { kind: 'missing', path: current.path };
+  const stale = worktrees.find((tree) => tree.prunable && resolve(tree.path) === target);
+  if (stale) return { kind: 'missing', path: stale.path };
   if (current) {
     if (wanted === undefined || resolve(current.path) === target) {
       return { kind: 'reuse', path: current.path };
@@ -87,10 +98,7 @@ export function placeWorktree(
   return { kind: 'create', path: target, newBranch: !branchExists(git, cwd, branch) };
 }
 
-/**
- * `git worktree add`. A new branch starts at the commit `cwd` has checked out. When git fails after
- * making the new branch, that branch is deleted again, so nothing is left half made.
- */
+/** `git worktree add`. A new branch starts at the commit `cwd` has checked out. */
 export function addWorktree(
   git: Git,
   cwd: string,
@@ -100,10 +108,15 @@ export function addWorktree(
   const args = placement.newBranch
     ? ['worktree', 'add', '--quiet', '-b', branch, placement.path, 'HEAD']
     : ['worktree', 'add', '--quiet', placement.path, branch];
-  if (git.run(args, cwd).ok) return true;
-  if (placement.newBranch && branchExists(git, cwd, branch)) git.run(['branch', '-d', branch], cwd);
-  return false;
+  return git.run(args, cwd).ok;
 }
+
+/**
+ * Deletes a branch `addWorktree` made before git failed. `-d` refuses one with commits HEAD
+ * does not have, so a branch someone else made in the meantime keeps their work. False when it is left.
+ */
+export const removeBranch = (git: Git, cwd: string, branch: string) =>
+  git.run(['branch', '-d', branch], cwd).ok;
 
 export interface Here {
   /** The top folder of the worktree `cwd` is in. */

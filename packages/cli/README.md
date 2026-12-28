@@ -116,7 +116,12 @@ not collide.
   is recorded on the task, and the task becomes yours and `in-progress`.
 - The worktree goes next to the repository as `<repository>-<task>`, or where `--worktree <path>`
   says. An existing branch is reused, and a branch that is already checked out is used where it is.
-  A folder that is in the way is never written into.
+  A folder that is in the way is never written into, and a worktree whose folder was deleted is
+  reported, with `git worktree prune` as the fix.
+- It takes the task before it claims, so of two starts at once only one goes on. When a later step
+  fails, it undoes only what this run made: the claim, the task change, and a new branch with
+  `git branch -d`. Whatever it cannot undo is named, with how to deal with it. When git fails after
+  making the worktree, as when a hook fails, the worktree, claim and task are kept and named.
 
 `koala task finish`, run in the task's worktree, finds the task from the branch, or takes
 `koala task finish <task>`. You write the handoff: in `$VISUAL` or `$EDITOR` on a prepared draft
@@ -124,7 +129,7 @@ when you are at a terminal, by answering questions, or with `--done`, `--remaini
 `--questions`. It shows the handoff and asks before storing it, and `--yes` answers. It is for
 yourself unless `--to <member>` says otherwise, and `--client` picks claude-code or codex. It names
 the branch, the commit checked out and the worktree's folder name. Then it releases your claims for
-the task. `--release-only` releases them without a handoff.
+the task, including one handed over to you, and never another member's. `--release-only` releases them without a handoff.
 
 Neither command ever commits, pushes or merges. Both change what other members see, so an agent
 session is refused. Agents claim paths and post handoffs through their MCP tools instead.
