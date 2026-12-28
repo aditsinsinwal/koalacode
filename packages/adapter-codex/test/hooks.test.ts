@@ -376,6 +376,30 @@ test('a patch on the repository folder itself is refused in words (#88)', async 
   assert.equal(s.sent(decide).length, 0);
 });
 
+test('a patch on the repository folder is refused even when an open room is unreachable (#92)', async (t) => {
+  const s = setup(t);
+  s.replies.set(register, [{ ...EXAMPLES[register].response, failMode: 'open' }]);
+  await s.run(start);
+  const root = patchCall('*** Update File: .\n@@\n-a\n+b');
+  const file = patchCall('*** Update File: a\n@@\n-a\n+b');
+  // A known session, a new one that must register first, and a sub-agent not yet linked.
+  const outage = () => {
+    for (const endpoint of [register, decide, child] as Endpoint[]) {
+      s.replies.set(endpoint, ['roomUnreachable']);
+    }
+  };
+  for (const change of [{}, { session_id: 'synthetic-session_02' }, { agent_id: agent }]) {
+    const label = JSON.stringify(change);
+    outage();
+    const open = await s.run(pre, { ...change, ...file });
+    assert.deepEqual([open.exitCode, open.stdout], [0, ''], label);
+    outage();
+    const result = output(await s.run(pre, { ...change, ...root }));
+    assert.equal(result?.permissionDecision, 'deny', label);
+    assert.match(String(result?.permissionDecisionReason), /repository folder itself/, label);
+  }
+});
+
 for (const [label, header] of [
   ['leading spaces', '  *** Delete File: src/secret.ts'],
   ['leading tab', '\t*** Delete File: src/secret.ts'],

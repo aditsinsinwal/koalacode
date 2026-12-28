@@ -79,6 +79,30 @@ test('an edit or write on the repository folder itself is refused in words (#88)
   );
 });
 
+test('a write on the repository folder is refused even when an open room is unreachable (#92)', async (t) => {
+  const s = await setup(t);
+  s.stub.replies.set('POST /v1/sessions', {
+    body: { ...EXAMPLES['POST /v1/sessions'].response, failMode: 'open' },
+  });
+  await s.run('SessionStart/startup');
+  s.outage();
+  const root = { tool_input: { file_path: s.repo, content: 'x' } };
+  const file = { tool_input: { file_path: 'a.ts', content: 'x' } };
+  // A known session, a new one that must register first, and a sub-agent not yet linked.
+  for (const change of [
+    {},
+    { session_id: 'example-session-02' },
+    { agent_id: 'agent-example02' },
+  ]) {
+    const label = JSON.stringify(change);
+    const open = await s.run('PreToolUse/write', { ...change, ...file });
+    assert.deepEqual([open.exitCode, open.stdout], [0, ''], label);
+    const result = output(await s.run('PreToolUse/write', { ...change, ...root }));
+    assert.equal(result?.permissionDecision, 'deny', label);
+    assert.match(String(result?.permissionDecisionReason), /repository folder itself/, label);
+  }
+});
+
 for (const field of ['session_id', 'agent_id']) {
   for (const tool of ['read', 'edit']) {
     test(`block a ${tool} with a redacted ${field} before asking the room`, async (t) => {
