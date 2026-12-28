@@ -224,7 +224,15 @@ export function removeConnection(
     if (!place.ok) return place;
     const { account, commonDir, tokenFile } = place.value;
     const file = readPrivateFile(place.value.record);
-    if (file.state === 'missing') return { ok: true, value: { removed: false } };
+    if (file.state === 'missing') {
+      const keychain = findKeychain(system);
+      const orphan = keychain?.load(account);
+      if (orphan?.ok && !keychain?.remove(account)) return fail('tokenStoreFailed');
+      if (!orphan?.ok && readPrivateFile(tokenFile).state === 'missing')
+        return { ok: true, value: { removed: false } };
+      removeFile(tokenFile);
+      return { ok: true, value: { removed: true } };
+    }
     const record = file.state === 'read' ? parseRecord(file.text, commonDir) : undefined;
     const keychain = findKeychain(system);
     if (record && record.tokenStore !== 'file') {

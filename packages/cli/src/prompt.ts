@@ -12,7 +12,7 @@ export type Ask = (question: string) => Promise<string | null>;
 export type Answer<T> = { ok: true; value: T } | { ok: false; error: CliError };
 
 export interface Prompt {
-  answer: (flag: string, question: string) => Promise<Answer<string>>;
+  answer: (flag: string, question: string, suggestion?: string) => Promise<Answer<string>>;
   /** Yes or no. The flag means yes. */
   confirm: (flag: string, question: string) => Promise<Answer<boolean>>;
 }
@@ -31,9 +31,13 @@ export function createPrompt(flags: Record<string, unknown>, ask: Ask | null): P
     return value === null ? missing(flag) : { ok: true, value };
   };
   return {
-    answer: async (flag, question) => {
+    answer: async (flag, question, suggestion) => {
       const value = flags[flag];
-      return typeof value === 'string' ? { ok: true, value } : typed(flag, `${question} `);
+      if (typeof value === 'string') return { ok: true, value };
+      if (suggestion === undefined) return typed(flag, `${question} `);
+      if (!ask) return { ok: true, value: suggestion };
+      const reply = await typed(flag, `${question} [${suggestion}] `);
+      return reply.ok && reply.value === '' ? { ok: true, value: suggestion } : reply;
     },
     confirm: async (flag, question) => {
       if (flags[flag] === true) return { ok: true, value: true };
