@@ -1558,8 +1558,15 @@ export const revokeMutants = [
     'init',
   ),
   revoke(
+    'invite-token-length',
+    '{43,}',
+    '{20,}',
+    'Refuse valid invites that happen to contain a short token fragment.',
+    'init',
+  ),
+  revoke(
     'invite-token',
-    '    code.search(TOKEN_IN_INVITE) >= 0 ||\n',
+    '    isToken(code) ||\n',
     '',
     'Take a token-shaped invite code for an invite.',
     'init',

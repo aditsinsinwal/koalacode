@@ -10,6 +10,7 @@ import { after, beforeEach, test } from 'node:test';
 import { describeFailure, type Failure } from '@koalacode/core';
 import { run } from '../src/cli.ts';
 import { saveConnection } from '../src/config/index.ts';
+import { inviteLink } from '../src/init.ts';
 import type { Ask } from '../src/prompt.ts';
 import { sandbox, TOKEN } from './sandbox.ts';
 import { startStub } from './stub-server.ts';
@@ -347,9 +348,22 @@ test('the printed retry uses the address that was chosen, and works as printed',
   }
 });
 
+test('invite links distinguish whole tokens from incidental and embedded matches', () => {
+  const link = (code: string) =>
+    inviteLink(stub.url, { code, expiresAt: '2027-03-07T09:00:00.000Z' });
+  const prefix = OTHER_TOKEN.slice(0, 3);
+  const valid = `inv_${'a'.repeat(20)}${prefix}${'A'.repeat(20)}`;
+  assert.equal(link(valid), `${stub.url}/join#${valid}`);
+  assert.equal(link(`${prefix}x`), undefined);
+  const partial = `x${prefix}${'a'.repeat(42)}`;
+  assert.equal(link(partial), `${stub.url}/join#${partial}`);
+  assert.equal(link(`${partial}-`), undefined);
+  assert.equal(link(`${partial}__`), undefined);
+});
+
 test('an invite that contains a token is not a link, and is never printed', async () => {
   stub.replies.set('POST /v1/members/{id}/invites', {
-    body: { code: `prefix${OTHER_TOKEN}.suffix`, expiresAt: '2027-03-07T09:00:00.000Z' },
+    body: { code: `prefix${OTHER_TOKEN}123456-.suffix`, expiresAt: '2027-03-07T09:00:00.000Z' },
   });
   for (const json of [[], ['--json']]) {
     const { exit, stdout, stderr } = await revoke('sam', '--yes', ...json);

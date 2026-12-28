@@ -25,6 +25,7 @@ import {
   saveConnection,
   type TokenStore,
 } from './config/index.ts';
+import { isToken } from './config/keychain.ts';
 import { timestamp, validName, validServerUrl } from './config/record.ts';
 import { type CliError, localError, roomError, usageError } from './errors.ts';
 import { parseInvite, parseServerUrl } from './invite.ts';
@@ -89,7 +90,7 @@ async function askMembers({ prompt }: Context, owner: string): Promise<Answer<Ne
   return { ok: true, value: members };
 }
 
-const TOKEN_IN_INVITE = new RegExp('kc' + '_[A-Za-z0-9_-]');
+const TOKEN_IN_INVITE = new RegExp('kc' + '_[A-Za-z0-9_-]{43,}');
 
 /** The link for an invite from the server, or `undefined` when the invite cannot be used. */
 export function inviteLink(base: string, invite: Invite, setupCode?: string): string | undefined {
@@ -98,6 +99,7 @@ export function inviteLink(base: string, invite: Invite, setupCode?: string): st
   if (
     typeof code !== 'string' ||
     code.search(TOKEN_IN_INVITE) >= 0 ||
+    isToken(code) ||
     code === setupCode ||
     !parseInvite(link) ||
     !timestamp(invite.expiresAt)
