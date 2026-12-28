@@ -7,6 +7,7 @@
 export * from './api.ts';
 export * from './approvals.ts';
 export * from './arbiter.ts';
+export * from './audit.ts';
 export * from './brief.ts';
 export * from './canonical.ts';
 export * from './caps.ts';
