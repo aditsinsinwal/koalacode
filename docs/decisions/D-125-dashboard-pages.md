@@ -24,7 +24,7 @@ starts at the oldest event, so finding the newest ones means reading the whole l
    "Private", in words. Whether a member sees it is the API's decision.
 7. **Activity** has one sentence for each event, with the time, the person and the agent. Every kind of event has its sentence, and a new kind doesn't compile without one.
    Sentences are made only from what the event holds: no text a member wrote, and an id only where nothing better is known. A private event says "Private".
-8. **A person who has left** is "a former member", because the API names only active ones.
+8. **Someone who has left, or hasn't joined yet,** is "a member who is not active", because the API names only active ones. The page can't tell which it is.
 9. **Text from members** keeps its line breaks. Paths, branches and worktrees show their invisible characters, as in D-124, point 10.
 10. **Showing a page changes nothing.** Reading a handoff here doesn't accept it, and nothing counts as read.
 

@@ -502,7 +502,11 @@ const page = {
 const QUERIES: {
   readonly [E in Endpoint as QueryOf<E> extends null ? never : E]: Fields<QueryOf<E>>;
 } = {
-  'GET /v1/events': { after: param(id), limit: page.limit },
+  'GET /v1/events': {
+    after: param(id),
+    limit: page.limit,
+    order: param(oneOf('oldest', 'newest')),
+  },
   'GET /v1/approvals': {
     ...page,
     state: param(oneOf(...APPROVAL_STATES)),

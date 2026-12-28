@@ -1,5 +1,5 @@
 /**
- * KC-130. Pure data. The dashboard's style sheet.
+ * KC-130. KC-137. Pure data. The dashboard's style sheet.
  *
  * Reads and writes: nothing. Text has a contrast of at least 4.5:1, and borders of controls and the focus
  * outline at least 3:1, in both colour schemes.
@@ -93,6 +93,77 @@ a {
 code {
   font-family: ui-monospace, monospace;
   overflow-wrap: anywhere;
+}
+h2 {
+  margin: 0;
+  font-size: 1.125rem;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+main nav {
+  margin-bottom: 1rem;
+}
+article {
+  padding: 1rem 0;
+  border-top: 1px solid var(--line);
+}
+.text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+article > .text {
+  margin: 0.5rem 0 0;
+}
+.mark {
+  display: inline-block;
+  padding: 0 0.5rem;
+  border: 1px solid var(--line);
+  border-radius: 0.25rem;
+  font-size: 0.875rem;
+}
+article > .mark {
+  margin-top: 0.5rem;
+}
+dl {
+  margin: 0.5rem 0 0;
+}
+dl > div {
+  margin-top: 0.25rem;
+}
+dt {
+  color: var(--quiet);
+}
+dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+dd ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.log {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.log li {
+  padding: 0.5rem 0;
+  border-top: 1px solid var(--line);
+}
+.log p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.log time {
+  color: var(--quiet);
+}
+@media (min-width: 48rem) {
+  dl > div,
+  .log li {
+    display: grid;
+    grid-template-columns: 14rem minmax(0, 1fr);
+  }
 }
 .skip {
   position: absolute;

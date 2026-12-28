@@ -57,7 +57,7 @@ const KINDS: { [K in EventKind]: [data: Data<K>, ...says: RegExp[]] } = {
   ],
   'member.forgotten': [
     ({ zoe }) => ({ memberId: zoe, itemsDeleted: 3 }),
-    ...[/a former member/, /forg[eo]t|delet|remov|eras/i],
+    ...[/a member who is not active/, /forg[eo]t|delet|remov|eras/i],
   ],
   'session.started': [
     () => ({ ...session, client: 'codex', resumed: false }),
@@ -204,7 +204,7 @@ test('a sentence names the person, their agent when one acted, and says when it 
     [{ actor_id: AGENT }, /\bana\b/, /\bCodex\b/],
     [{ actor_id: 'subagent:codex:a_1' }, /\bana\b/, /\bCodex\b/],
     [{ actor_id: 'agent:claude-code:s_x', ...of(ana.id) }, /\bana\b/, /\bClaude Code\b/],
-    [{ actor_id: `human:${zoe.id}`, ...of(zoe.id) }, /a former member/i, null],
+    [{ actor_id: `human:${zoe.id}`, ...of(zoe.id) }, /a member who is not active/i, null],
     [{ actor_id: AGENT, channel: 'private' }, /\bana\b/, /\bCodex\b/],
   ];
   for (const [over] of cases) add(room, { kind: 'goal.set', data: { characters: 5 }, ...over });

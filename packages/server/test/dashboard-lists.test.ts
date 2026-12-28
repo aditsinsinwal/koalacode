@@ -80,7 +80,7 @@ const addHandoffs = (room: Room, ...list: Handoff[]): void =>
   });
 
 const nameIn = (members: MemberSummary[], id: Id): string =>
-  members.find((member) => member.id === id)?.name ?? 'a former member';
+  members.find((member) => member.id === id)?.name ?? 'a member who is not active';
 const isPrivate = (item: Element): boolean => /\bprivate\b/i.test(wordsOf(item));
 /** The exact times in it, in the order of the page. */
 const timesIn = (item: Element) => all(item, 'time').map(({ attrs }) => attrs['datetime']);
@@ -316,9 +316,14 @@ test('"Older" keeps the filter and reaches every item once, 50 at a time', async
     );
     assert.deepEqual(pages.flat(), expected, path);
   }
-  for (const path of [`${TASKS}?limit=100`, `${HANDOFFS}?limit=100`, `${ACTIVITY}?limit=100`]) {
-    const { status, ...rest } = await web.get(path);
-    assert.ok(status === 400 || items({ status, ...rest }).length <= 50, path);
+  // The page's own fields come a second time, and the API refuses that.
+  const own: [string, string][] = [
+    ...LISTS.map((path): [string, string] => [`${path}?limit=100`, 'limit']),
+    [`${ACTIVITY}?order=oldest`, 'order'],
+  ];
+  for (const [path, field] of own) {
+    const params = { field, problem: 'not-allowed' } as const;
+    refusedPage(await web.get(path), { code: 'invalidInput', params }, path);
   }
 });
 
