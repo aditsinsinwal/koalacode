@@ -153,7 +153,9 @@ test('list is stable, filters combine ids and gates, and an unmatched pattern fa
 
 test('every package with a catalogue counts, and one that is passed on counts once', (t) => {
   const { kc, root, write } = fixture(t);
-  for (const name of ['extra', 'no-catalogue']) mkdirSync(join(root, 'packages', name));
+  for (const name of ['alone', 'extra', 'no-catalogue']) mkdirSync(join(root, 'packages', name));
+  // No other package passes this one on.
+  write('packages/alone/mutants.ts', `export const own = [${JSON.stringify(mutant('own', '0'))}];`);
   write(
     'packages/extra/mutants.ts',
     `export const extra = [${JSON.stringify(mutant('new', '0'))}];`,
@@ -165,7 +167,7 @@ test('every package with a catalogue counts, and one that is passed on counts on
   const { catalogue } = JSON.parse(kc('--list').stdout);
   assert.deepEqual(
     catalogue.map(({ id }: Mutant) => id),
-    ['new', 'broken', 'still-good'],
+    ['new', 'own', 'broken', 'still-good'],
   );
 });
 
