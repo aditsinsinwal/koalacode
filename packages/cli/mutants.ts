@@ -1609,6 +1609,12 @@ export const decideMutants: Mutant[] = [
     'Show the request with its hidden characters as they came.',
   ),
   decideCheck(
+    'ignorable',
+    '\\p{Z}\\p{Default_Ignorable_Code_Point}]',
+    '\\p{Z}]',
+    'Show a request with letters that print as nothing, such as U+3164, as they came.',
+  ),
+  decideCheck(
     'who-asks',
     // biome-ignore lint/suspicious/noTemplateCurlyInString: the source text the mutant changes
     'return name === undefined ? text(principal) : `${text(name)} (${text(id)})`;',

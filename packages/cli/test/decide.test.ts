@@ -168,4 +168,9 @@ test('visible writes out every character that could hide text', () => {
   assert.equal(visible('\u001b[31m'), '\\u{1B}[31m');
   assert.equal(visible('a b c d‍e﻿'), 'a\\u{A0}b\\u{2028}c\\u{2029}d\\u{200D}e\\u{FEFF}');
   assert.equal(visible('\\u{202E}'), '\\\\u{202E}');
+  // Letters that print as nothing: a Hangul filler, a grapheme joiner and a variation selector.
+  assert.equal(
+    visible('a\u3164b\u115Fc\u034Fd\uFE0Fe'),
+    'a\\u{3164}b\\u{115F}c\\u{34F}d\\u{FE0F}e',
+  );
 });

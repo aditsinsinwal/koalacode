@@ -256,7 +256,7 @@ export const PEOPLE_ONLY: readonly string[] = [
 ];
 
 /** The `koala` executable, its Windows forms, or the CLI's own entry file. */
-const KOALA = /^(koala|koalacode)(\.(exe|cmd|ps1))?$/i;
+const KOALA = /^(koala|koalacode)(@[^@/\\\s]*)?(\.(exe|cmd|ps1))?$/i;
 const KOALA_ENTRY = /(^|[/\\])(koalacode|cli)[/\\]src[/\\]main\.[cm]?[jt]s$/i;
 
 /**
@@ -282,8 +282,10 @@ export function peopleOnlyIn(command: string, powershell: boolean): string | nul
         // As the CLI reads it: the first word that is not a flag names the command.
         const sub = args.find((arg) => !arg.startsWith('-'));
         if (sub !== undefined && PEOPLE_ONLY.includes(sub)) found ??= sub;
-      } else if (RUNNERS.includes(name.toLowerCase())) {
-        for (const line of args.filter((arg) => /\s/.test(arg))) {
+      } else if (RUNNERS.includes(name.toLowerCase()) || name === 'env') {
+        // `env -S 'koala approve p_1'` splits its string into a command, as a runner does.
+        for (const arg of args.filter((arg) => /\s/.test(arg))) {
+          const line = name === 'env' ? arg.replace(/^(-S|--split-string=)/, '') : arg;
           quoted(line, powershell, tooDeep).forEach(inspect);
         }
       }

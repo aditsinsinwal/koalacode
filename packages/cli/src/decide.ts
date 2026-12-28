@@ -21,7 +21,7 @@ import { EXIT, localError, roomError, usageError } from './errors.ts';
  * cannot make one path look like another.
  */
 export function visible(text: string): string {
-  return text.replace(/[\\\p{C}\p{Z}]/gu, (character) =>
+  return text.replace(/[\\\p{C}\p{Z}\p{Default_Ignorable_Code_Point}]/gu, (character) =>
     character === ' '
       ? ' '
       : character === '\\'

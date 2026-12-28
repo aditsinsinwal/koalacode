@@ -254,4 +254,22 @@ export const peopleOnlyMutants: Mutant[] = [
     'if (typeof command',
     'Read the command field of a tool that runs no shell.',
   ),
+  peopleCheck(
+    'env-split',
+    "RUNNERS.includes(name.toLowerCase()) || name === 'env')",
+    'RUNNERS.includes(name.toLowerCase()))',
+    'Let env -S run koala approve.',
+  ),
+  peopleCheck(
+    'env-flag',
+    "arg.replace(/^(-S|--split-string=)/, '')",
+    'arg',
+    'Let env -S with its string attached run koala approve.',
+  ),
+  peopleCheck(
+    'version',
+    '(koala|koalacode)(@[^@/\\\\\\s]*)?',
+    '(koala|koalacode)',
+    'Let npx koalacode@latest run koala approve.',
+  ),
 ];

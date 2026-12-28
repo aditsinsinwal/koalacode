@@ -371,7 +371,9 @@ is missing. **Fix:** use a unique name or id from `koala status`.
 
 `init`, `join`, `uninstall`, `revoke`, `dashboard`, `approve`, `deny`, `task`, `watch` and
 `handoff send` are for people. `koala` treats a shell as an agent's when Claude Code or Codex has set its variables, for
-example in a terminal opened from inside the agent.
+example in a terminal opened from inside the agent. The Claude Code and Codex hooks also stop all of
+them except `handoff send` before they run. `handoff send` gets past the hooks and is refused by
+`koala` itself, with the message below.
 
 > Only a person can do this, not an agent.
 
@@ -411,8 +413,9 @@ You run `koala` in your own terminal.
 
 **Cause:** the Claude Code or Codex hook found a people-only command, such as `koala approve` or
 `koala deny`, in a shell command the agent was about to run. `{what}` names it, for example
-"`koala approve` is for people only". The hook looks behind `env`, `command`, `exec`, `sudo`, `npx`,
-`xargs` and the like, and inside `sh -c` and `bash -c`. It refuses before it asks the room, in any
+"`koala approve` is for people only". It covers every people-only command listed above except
+`handoff send`. The hook looks behind `env` (also `env -S`), `command`, `exec`, `sudo`, `npx`
+(also `npx koalacode@latest`), `xargs` and the like, and inside `sh -c` and `bash -c`. It refuses before it asks the room, in any
 repository. It reads command text, so it is a guardrail, not a security boundary. **Fix:** run the
 command yourself in your own terminal. The agent can tell you the approval id it is waiting for.
 
