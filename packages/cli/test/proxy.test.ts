@@ -61,3 +61,74 @@ test('koala join and koala doctor never send through a proxy named in the enviro
   const status = stub.seen.find((seen) => seen.endpoint === 'GET /v1/status');
   assert.equal(status?.headers['authorization'], `Bearer ${TOKEN}`);
 });
+
+test('koala init sends the setup code and the owner token to the room, never to a proxy', async () => {
+  const fresh = sandbox(['security', 'secret-tool']);
+  try {
+    stub.replies.set('POST /v1/room', {
+      body: {
+        room: { id: 'r_1', name: 'Harbour app' },
+        member: { id: 'm_sam', name: 'sam', role: 'owner' },
+        token: TOKEN,
+        expiresAt: null,
+      },
+    });
+    const before = stub.seen.length;
+    const setupCode = 'setup_synthetic_0123456789';
+    const init = await koala(
+      [
+        'init',
+        '--server',
+        stub.url,
+        '--setup-code',
+        setupCode,
+        '--name',
+        'Harbour app',
+        '--owner',
+        'sam',
+        '--members',
+        'pat:operator',
+        '--retention',
+        '7,30',
+        '--json',
+      ],
+      fresh,
+    );
+    assert.deepEqual(proxy.seen, []);
+    const sent = stub.seen.slice(before);
+    const room = sent.find((seen) => seen.endpoint === 'POST /v1/room');
+    assert.ok(room, `${init.stdout}${init.stderr}`);
+    assert.equal((room?.body as { setupCode?: unknown } | null)?.setupCode, setupCode);
+    assert.ok(
+      sent.some(
+        (seen) =>
+          seen.endpoint !== 'POST /v1/room' && seen.headers['authorization'] === `Bearer ${TOKEN}`,
+      ),
+      `init sent no request with the owner token: ${sent.map((seen) => seen.endpoint).join(', ')} ${init.stdout}${init.stderr}`,
+    );
+  } finally {
+    fresh.remove();
+  }
+});
+
+test('an everyday command such as koala status never sends through a proxy', async () => {
+  const saved = saveConnection(
+    fileBox.repo,
+    {
+      serverUrl: stub.url,
+      token: TOKEN,
+      room: { id: 'r_1', name: 'Harbour app' },
+      member: { id: 'm_sam', name: 'sam' },
+      expiresAt: null,
+    },
+    { platform: 'linux', env: fileBox.env },
+  );
+  assert.ok(saved.ok);
+  const before = stub.seen.length;
+  const status = await koala(['status', '--json'], fileBox);
+  assert.equal(status.exit, 0, status.stderr);
+  assert.deepEqual(proxy.seen, []);
+  assert.ok(
+    stub.seen.slice(before).some((seen) => seen.headers['authorization'] === `Bearer ${TOKEN}`),
+  );
+});
