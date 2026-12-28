@@ -1,5 +1,6 @@
 /**
- * KC-210, KC-224, issue #81. The typed client for server API v1, shared by the CLI and the MCP server.
+ * KC-210, KC-224, issue #81, issue #85. The typed client for server API v1, shared by the CLI,
+ * the MCP server and the hooks.
  *
  * Purity: I/O. Sends HTTP requests to the given room server and to nothing else.
  * Reads: only its arguments. No files, no environment.
@@ -20,7 +21,7 @@ import {
   type RequestOf,
   type ResponseOf,
 } from '@koalacode/core';
-import { AnswerTooLarge, type Send } from './http.ts';
+import { AnswerTooLarge, createSend, type Send } from './http.ts';
 
 export { ANSWER_BYTES, AnswerTooLarge, createSend, type Send } from './http.ts';
 
@@ -44,7 +45,7 @@ export interface ClientOptions {
   correlationId?: Id | undefined;
   model?: string | undefined;
   timeoutMs?: number | undefined;
-  /** How requests are sent: `fetch` unless told otherwise. The hooks use `createSend`. */
+  /** How requests are sent: `createSend` unless told otherwise. Tests may pass `fetch`. */
   fetch?: Send | undefined;
   /** Allows plain http to another machine, for an encrypting private network (brief §9). */
   allowPlainHttp?: boolean | undefined;
@@ -71,6 +72,11 @@ export interface Client {
 export const ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 const DEFAULT_TIMEOUT_MS = 800;
 const CONTRACT = '1.0';
+/**
+ * Not `fetch`: with `NODE_USE_ENV_PROXY` it sends through a proxy named in the environment, which
+ * over plain http would see the token (issue #85).
+ */
+const SEND = createSend();
 
 export function clientFailure(failure: Failure): { ok: false; error: ClientError } {
   return { ok: false, error: { ...failure, ...describeFailure(failure) } };
@@ -124,7 +130,7 @@ function denial(body: unknown): { ok: false; error: ClientError } | undefined {
 }
 
 export function createClient(options: ClientOptions): Client {
-  const send: Send = options.fetch ?? globalThis.fetch;
+  const send: Send = options.fetch ?? SEND;
 
   async function call(
     endpoint: Endpoint,

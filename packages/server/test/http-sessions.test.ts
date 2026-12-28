@@ -487,7 +487,7 @@ test('finding who acts does not read every session and sub-agent of the room', a
   assert.ok(most < 60, `${most} rows at once`);
 });
 
-test('a request of the person about a private session is recorded as the session, and private', async (t) => {
+test('a request of the person about a private session is recorded as the session, and only its leases are shared', async (t) => {
   const room = await newTeam(t);
   const { ana } = room;
   addLease(room, ana, 's_quiet', ['l_1', 1, 'a/**']);
@@ -506,7 +506,10 @@ test('a request of the person about a private session is recorded as the session
       ...[actor_id, on_behalf_of, channel],
       ...[client, kind],
     ]),
-    recorded.map((kind) => [...by('s_quiet', ana, 'private'), 'codex', kind]),
+    recorded.map((kind) => [
+      ...by('s_quiet', ana, kind.startsWith('lease.') ? 'shared' : 'private'),
+      ...['codex', kind],
+    ]),
   );
 });
 

@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { after, test } from 'node:test';
 import { saveConnection } from 'koalacode/config';
 import { sandbox, TOKEN } from '../../cli/test/sandbox.ts';
-import { startStub } from '../../cli/test/stub-server.ts';
+import { startProxy, startStub } from '../../cli/test/stub-server.ts';
 
 const script = join(import.meta.dirname, '..', 'src', 'main.ts');
 const stub = await startStub();
@@ -21,8 +21,8 @@ after(async () => {
 });
 
 /** Starts the executable, calls one tool and returns everything it printed. */
-function callStatus(project: string): Promise<string> {
-  const env = { ...box.env, CLAUDE_CODE_SESSION_ID: 's_1', CLAUDE_PROJECT_DIR: project };
+function callStatus(project: string, more: Record<string, string> = {}): Promise<string> {
+  const env = { ...box.env, CLAUDE_CODE_SESSION_ID: 's_1', CLAUDE_PROJECT_DIR: project, ...more };
   const child = spawn(process.execPath, [script], { env, cwd: box.root });
   let printed = '';
   for (const stream of [child.stdout, child.stderr]) {
@@ -44,7 +44,7 @@ test('a folder with no saved room says how to join, and sends nothing', async ()
   assert.equal(stub.seen.length, 0);
 });
 
-test('the saved room is used, and the token is never printed', async () => {
+function saveRoom() {
   const saved = saveConnection(
     box.repo,
     {
@@ -57,8 +57,24 @@ test('the saved room is used, and the token is never printed', async () => {
     { env: box.env, platform: process.platform },
   );
   assert.ok(saved.ok);
+}
+
+test('the saved room is used, and the token is never printed', async () => {
+  saveRoom();
   const printed = await callStatus(box.repo);
   assert.ok(stub.seen.length > 0);
   assert.doesNotMatch(printed, /"isError":true/);
   assert.ok(!printed.includes(TOKEN));
+});
+
+test('never sends through a proxy named in the environment (issue #85)', async (t) => {
+  const proxy = await startProxy();
+  t.after(proxy.close);
+  saveRoom();
+  stub.seen.length = 0;
+  const printed = await callStatus(box.repo, proxy.env);
+  assert.doesNotMatch(printed, /"isError":true/);
+  assert.deepEqual(proxy.seen, []);
+  const status = stub.seen.find((seen) => seen.endpoint === 'GET /v1/status');
+  assert.equal(status?.headers['authorization'], `Bearer ${TOKEN}`);
 });

@@ -30,7 +30,7 @@ that ran out are ended, how a call is counted without reading the whole log, and
 9. **A folder above a protected path is protected too**, like a folder above a lease (D-104). Deleting `docs` asks for
    the same approval as deleting `docs/secret/a.md`. It works for the leading parts of a glob without `*`. Approvals for protected
    paths are asked for writes and for commands whose paths are known, never for reads.
-10. **A `causation_id` is kept only if the member can see that event.** Otherwise the answer would tell them that a
+10. **A `causation_id` is kept only if the member can see that event** (stricter since [D-122](D-122-what-events-tell.md), 2)**.** Otherwise the answer would tell them that a
     hidden event exists.
 11. **The number of calls shown in `GET /v1/status` comes from the same table** as the cap (KC-113).
 12. **`subagent.ended` may name only a sub-agent of the session that reports it.**
