@@ -337,12 +337,20 @@ started by Claude Code or Codex.
 
 > Start a new session in this folder, then try again.
 
-**Cause:** the shell has a Claude Code session id the room cannot use, or has Codex's
-`CODEX_THREAD_ID` or `CODEX_SESSION_ID`. koala never uses the Codex ones as a session id, so it
-refuses room commands wherever they are set. That Codex sets them in its shells is read from its
-source, not its documentation. Where they are missing, koala cannot tell a Codex shell from your
-own terminal. **Fix:** in an agent, use the koalacode MCP tools such as `room_status`. As a
-person, use your own terminal.
+**Cause:** the shell has a Claude Code session id that the room cannot use. **Fix:** start a new
+Claude Code session in this folder. In an agent, use the koalacode MCP tools such as `room_status`.
+As a person, use your own terminal.
+
+> This was run by Codex or by a plugin hook, and koala cannot tell which session it is.
+
+> Run the command yourself, in a terminal that Claude Code or Codex did not start.
+
+**Cause:** the shell has Codex's `CODEX_THREAD_ID` or `CODEX_SESSION_ID`, or only the variables a
+plugin hook gets. koala never uses the Codex ones as a session id, so it refuses room commands
+wherever they are set. That Codex sets them in its shells is read from its source, not its
+documentation. Where they are missing, koala cannot tell a Codex shell from your own terminal.
+**Fix:** in an agent, use the koalacode MCP tools such as `room_status`. As a person, use your own
+terminal.
 
 > The koala command cannot identify this agent. Use room_status or the corresponding koalacode MCP tool.
 
