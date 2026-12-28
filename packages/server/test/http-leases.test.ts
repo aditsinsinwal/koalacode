@@ -287,6 +287,31 @@ test('the leases of one member have at most 8,192 characters', async (t) => {
   refused(await claim(room, ana, as('s_ana'), ['x']), tooLong, 'full once more');
 });
 
+test('one member has at most 200 leases, however short', async (t) => {
+  const room = await newTeam(t);
+  const { ana, ben } = room;
+  const tooMany = invalid('globs', 'too-many');
+  for (let n = 1; n < 199; n += 1) addLease(room, ana, 's_ana', [`l_${n}`, n, `${n}`]);
+  const kept = { state: 'pending', reservedFor: ana.id } as const;
+  addLease(room, ben, 's_ben', ['l_kept', 199, 'kept', 'too'], kept);
+  const { id } = ok(await claim(room, ana, as('s_ana'), ['last', 'one']));
+  await allRefused(room, [
+    ['the same session', () => claim(room, ana, as('s_ana'), ['x']), tooMany],
+    ['another session', () => claim(room, ana, as('s_ana2'), ['x']), tooMany],
+    ['the person', () => claim(room, ana, as(), ['x']), tooMany],
+    ['a lease split in two', () => claim(room, ana, as('s_ana'), ['one']), tooMany],
+  ]);
+  // Nobody else is limited by this, and what adds no lease isn't either.
+  ok(await claim(room, ben, as('s_ben'), ['x']));
+  ok(await claim(room, ana, as('s_ana'), ['last', 'one']));
+  ok(await claim(room, ana, as('s_ana'), ['kept', 'too']));
+  ok(await claim(room, ana, as('s_ana'), ['1', '2']));
+  ok(await claim(room, ana, as('s_ana'), ['y']));
+  refused(await claim(room, ana, as('s_ana'), ['z']), tooMany, 'full again');
+  ok(await release(room, ana, id));
+  ok(await claim(room, ana, as('s_ana'), ['z']));
+});
+
 test('a conflict is reported before the limit of the member', async (t) => {
   const room = await newTeam(t);
   const { ana, ben } = room;
