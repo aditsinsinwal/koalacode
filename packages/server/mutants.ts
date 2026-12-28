@@ -1,5 +1,5 @@
 /**
- * KC-110. KC-111. KC-112. KC-113. KC-114. KC-119. KC-125. KC-128. Pure data. Reads only the literal changes below, one per fresh copy.
+ * KC-110. KC-111. KC-112. KC-113. KC-114. KC-119. KC-125. KC-126. KC-128. Pure data. Reads only the literal changes below, one per fresh copy.
  */
 import type { Mutant } from '../../scripts/kit/mutants.ts';
 
@@ -300,7 +300,7 @@ export const serverMutants = [
   change(
     'lease.break-approval',
     'approval for a lease break',
-    'routes/leases',
+    'rules',
     "(named ?? id) === id || state !== 'approved'",
     'true',
     'Accept the wrong approval for a break.',
@@ -309,8 +309,8 @@ export const serverMutants = [
   change(
     'lease.break-used',
     'approval used once',
-    'routes/leases',
-    'if (found !== undefined) useApproval(tx, call, found.approval, lease.id);',
+    'rules',
+    'if (found !== undefined) useApproval(tx, by, found.approval, usedBy);',
     '',
     'Leave an approval open after its break.',
     'http-leases',
@@ -591,6 +591,78 @@ export const serverMutants = [
           call = check();`,
     'Check in one transaction and write in another.',
     'http-checks',
+  ),
+  change(
+    'member.last-owner',
+    'last owner',
+    'routes/members',
+    "if (member.role === 'owner' && !hasOtherOwner(tx, memberId))",
+    'if (false)',
+    'Let the last owner give up the role.',
+    'http-member-changes',
+  ),
+  change(
+    'member.role-approval',
+    'approval for a role change',
+    'routes/members',
+    'useApprovalFor(tx, call, action, named)',
+    '(void [action, named], null)',
+    'Change a role without the approval it needs.',
+    'http-member-changes',
+  ),
+  change(
+    'member.role-used',
+    'approval used once',
+    'rules',
+    'if (found !== undefined) useApproval(tx, by, found.approval, usedBy);',
+    '',
+    'Leave an approval open after its role change.',
+    'http-member-changes',
+  ),
+  change(
+    'member.name-taken',
+    'name used once',
+    'routes/members',
+    'if (next.name !== member.name) refuseTakenName(tx, next.name);',
+    '',
+    'Leave it to the database to refuse a name in use.',
+    'http-member-changes',
+  ),
+  change(
+    'member.viewer-leases',
+    'a viewer holds no leases',
+    'routes/members',
+    "if (role === 'viewer') releaseLeases(call, tx, memberId);",
+    '',
+    'Let a new viewer keep their leases.',
+    'http-member-changes',
+  ),
+  change(
+    'member.editor-leases',
+    'an editor keeps their leases',
+    'routes/members',
+    "if (role === 'viewer') releaseLeases(call, tx, memberId);",
+    "if (role !== 'operator') releaseLeases(call, tx, memberId);",
+    'Take the leases from a new contributor or owner.',
+    'http-member-changes',
+  ),
+  change(
+    'settings.list-order',
+    'the order of a list matters',
+    'rules',
+    'need(canonicalJson(one)) === need(canonicalJson(other));',
+    '[one, other].map((v) => need(canonicalJson(Array.isArray(v) ? [...v].sort() : v))).every((v, _i, [first]) => v === first);',
+    'Take protected paths in another order for the same ones.',
+    'http-settings',
+  ),
+  change(
+    'room.name',
+    'redaction',
+    'rules',
+    'storedText(name, LIMITS.roomName)',
+    'name',
+    'Store the name of the room with the secret in it.',
+    'http-settings',
   ),
   change(
     'start.tls',

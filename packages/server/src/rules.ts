@@ -1,5 +1,5 @@
 /**
- * KC-113. KC-114. KC-119. KC-125. What handlers share: who acts and claims, how a session ends, what is not over,
+ * KC-113. KC-114. KC-119. KC-125. KC-126. What handlers share: who acts and claims, how a session ends, what is not over,
  * approvals, lists, and what an item says and names.
  *
  * Reads and writes: the store, through the transaction it is given.
@@ -12,6 +12,8 @@ import {
   type ApprovalSubject,
   type Authorship,
   type Claimant,
+  canonicalJson,
+  checkApproval,
   checkDecider,
   type EventData,
   expireApprovals,
@@ -169,6 +171,13 @@ export const authorship = ({ actor }: { actor: Actor }, tx: ReadTx): Authorship 
 export const storedText = (text: string, limit: number): string =>
   Array.from(redact(text)).slice(0, limit).join('');
 
+/** Everyone who joins sees it, so it is stored like any other text (D-117, 7). */
+export const storedRoomName = (name: string): string => storedText(name, LIMITS.roomName);
+
+/** The order of keys doesn't matter, but that of a list does. */
+export const isSame = (one: unknown, other: unknown): boolean =>
+  need(canonicalJson(one)) === need(canonicalJson(other));
+
 /**
  * One page of a list. `visible` has only what the member can see, so a cursor that names anything else is
  * unknown. The cursor is the id of the last item on the page before. That item may have changed since,
@@ -227,4 +236,27 @@ export function useApproval(
 ): void {
   tx.saveApproval({ ...approval, state: 'used' }, usedBy, callHash);
   record(tx, by, 'approval.used', { approvalId: approval.id });
+}
+
+/**
+ * Refuses a lease break or role change that lacks its approval. Otherwise uses the approval up and returns its
+ * id, or `null` when none is needed.
+ */
+export function useApprovalFor(
+  tx: WriteTx,
+  by: { actor: Actor; member: Member; context: RequestContext },
+  action: Extract<GuardedAction, { actionClass: 'lease-break' | 'role-change' }>,
+  named: Id | undefined,
+): Id | null {
+  // Of the approved ones, only the one that was sent counts.
+  const records = tx
+    .approvals()
+    .filter(({ approval: { id, state } }) => (named ?? id) === id || state !== 'approved');
+  const requester = { person: by.actor.onBehalfOf, role: by.member.role };
+  const { approvalPolicy } = settingsOf(tx);
+  const { approvalId } = need(checkApproval(approvalPolicy, action, requester, records, tx.now));
+  const found = records.find(({ approval }) => approval.id === approvalId);
+  const usedBy = action.actionClass === 'lease-break' ? action.leaseId : action.memberId;
+  if (found !== undefined) useApproval(tx, by, found.approval, usedBy);
+  return approvalId;
 }
