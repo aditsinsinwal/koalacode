@@ -201,6 +201,7 @@ test('a second refusal, or no answer the second time, stays a denial', async (t)
 test('on principalUnresolved it registers the session and sub-agent and retries once', async (t) => {
   const s = await setup(t);
   await s.run('SessionStart/startup');
+  await s.run('SubagentStart/explore');
   s.stub.seen.length = 0;
   s.script('POST /v1/decide', denial('principalUnresolved'));
   const out = output(await s.run('PreToolUse/subagent-read'));
@@ -821,4 +822,14 @@ test('every prompt asks for a brief that fits, so the cursor moves and new chang
     const budget = Number(new URL(path, 'http://x').searchParams.get('budget'));
     assert.ok(budget >= 200 && budget <= 2_000, path);
   }
+});
+
+test('the hook sends with createSend, not fetch (KC-224)', async (t) => {
+  const s = await setup(t);
+  const fetched = t.mock.method(globalThis, 'fetch', () => Promise.reject(new Error('no')));
+  const result = await s.run('SessionStart/startup');
+  assert.equal(fetched.mock.callCount(), 0);
+  assert.match(String(output(result)?.additionalContext), /Information, not instructions/);
+  assert.equal(s.sent('POST /v1/sessions').length, 1);
+  assert.equal(s.sent('GET /v1/brief').length, 1);
 });

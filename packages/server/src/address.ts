@@ -1,12 +1,24 @@
 /**
- * KC-111. KC-128. Pure. Addresses and names: which are this machine, which belong together, which are expected.
+ * KC-111. KC-127. KC-128. Pure. Addresses and names: which are this machine, which belong together, which are expected.
  *
  * Reads: only its arguments.
  */
+import { BlockList, isIP } from 'node:net';
 
-/** For an address or a host. `127.0.0.1.evil.example` is neither. */
-export const isLoopback = (address: string): boolean =>
-  /^(?:(?:::ffff:)?127(?:\.\d{1,3}){3}|::1|localhost)$/i.test(address);
+const LOOPBACK = new BlockList();
+LOOPBACK.addSubnet('127.0.0.0', 8);
+LOOPBACK.addAddress('::1', 'ipv6');
+
+/**
+ * Whether an address, in whatever way it is written, or `localhost` is this computer. No other name is,
+ * such as `127.0.0.1.evil.example`, and no address with a zone.
+ */
+export function isLoopback(address: string): boolean {
+  if (address.toLowerCase() === 'localhost') return true;
+  const version = isIP(address);
+  if (version === 0 || address.includes('%')) return false;
+  return LOOPBACK.check(address, version === 6 ? 'ipv6' : 'ipv4');
+}
 
 /** What requests are counted by: an IPv4 address, or the first half of an IPv6 one, as Node writes it. */
 export function addressKey(address: string): string {

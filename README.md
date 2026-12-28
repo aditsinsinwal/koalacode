@@ -26,6 +26,9 @@ One member runs a small room server on a private network. Each person runs their
 `codex`, signed in with their own account. Hooks and an MCP server connect it to the room. The room
 server coordinates. It never calls a model and never sees anyone's credentials.
 
+See [How it works](docs/how-it-works.md) for a walkthrough and the [glossary](docs/glossary.md)
+for room terms.
+
 ## Quick start
 
 Not available yet.
@@ -47,6 +50,11 @@ Not available yet.
 ## Security
 
 - Room members should be trusted collaborators. What they write reaches your agent.
+- Room notes shown to a member's agent also reach that member's model provider.
+- The room stores what members write to share, and facts about activity such as tool names, file
+  paths, branch and worktree names, commit identifiers, model names and hashes. It doesn't store
+  prompts, tool input or output, or file contents. Keep sensitive information out of names and
+  paths.
 - Hooks are guardrails, not a security boundary.
 - Report vulnerabilities privately. See [SECURITY.md](SECURITY.md).
 

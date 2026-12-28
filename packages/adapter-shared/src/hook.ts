@@ -1,5 +1,5 @@
 /**
- * KC-220, KC-221. Shared room hook handling.
+ * KC-220, KC-221, KC-224. Shared room hook handling.
  *
  * Purity: I/O. Calls the room server through `koalacode/client`, and reads and writes `stateDir`.
  * Reads: the payload it is given, the repository of its room (the one `locate` gives, else the one
@@ -28,6 +28,7 @@ import {
   type ClientOptions,
   type ClientResult,
   createClient,
+  createSend,
 } from 'koalacode/client';
 import { type Classification, canonical, classify } from './classify.ts';
 import { describe, findRoot, placer } from './repo.ts';
@@ -61,6 +62,7 @@ export interface HookResult {
 }
 
 const DEFAULT_TIMEOUT_MS = 800;
+const send = createSend();
 /** Claude Code cuts `additionalContext` here, so we stay under it. */
 const CONTEXT_CHARS = 10_000;
 const NOTE_CHARS = 500;
@@ -189,10 +191,11 @@ function open(
         ? { model: undefined }
         : {}),
       timeoutMs: deps.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+      // Not `fetch`: a process's first `fetch` takes about 40 ms longer (KC-224).
       fetch: (url, init) =>
-        fetch(url, {
+        send(url, {
           ...init,
-          signal: AbortSignal.any([deadline, ...(init?.signal ? [init.signal] : [])]),
+          signal: AbortSignal.any([deadline, init.signal]),
         }),
     });
     return {
@@ -567,6 +570,11 @@ export async function gate(
   allowed: () => HookResult,
 ): Promise<HookResult> {
   const { toolName, input, callId } = call;
+  const deep = what.paths?.findIndex((path) => path.split('/').length > LIMITS.pathParts) ?? -1;
+  if (deep >= 0)
+    return deny(
+      `Path ${deep + 1} exceeds the limit of ${LIMITS.pathParts} parts. Shorten that path or retry the other files separately.`,
+    );
   const read = what.action === 'read';
   const stopped = (error: ClientError) => {
     const reason = reasonOf(error);
@@ -576,6 +584,18 @@ export async function gate(
   if (!run.session()) {
     const started = await run.register();
     if (!started.ok) return stopped(started.error);
+  }
+  if (run.agentId && !run.registered(run.agentId)) {
+    const result = await run.registerSubagent(run.agentId);
+    if (!result.ok) {
+      const reason = reasonOf(result.error);
+      if (reason) return offline(run, reason, read, allowed);
+      const { message, next } = describeFailure({
+        code: 'principalUnresolved',
+        params: { reason: 'unknown-subagent' },
+      });
+      return deny(`${message} ${next}`);
+    }
   }
   const folder = placer(run.root, run.cwd)('.', true);
   /** Built for each question: registering again can change the salt, and leases change. */

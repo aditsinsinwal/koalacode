@@ -26,4 +26,10 @@ process.exitCode = await run(process.argv.slice(2), {
   stdout: (text) => process.stdout.write(text),
   stderr: (text) => process.stderr.write(text),
   ask: process.stdin.isTTY && process.stderr.isTTY ? ask : null,
+  // Output piped to a pager still meets the terminal, so stderr gives its width then.
+  columns: process.stdout.isTTY
+    ? process.stdout.columns
+    : process.stderr.isTTY
+      ? process.stderr.columns
+      : undefined,
 });

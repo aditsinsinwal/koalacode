@@ -1,5 +1,5 @@
 /**
- * KC-210. The typed client for server API v1, shared by the CLI and the MCP server.
+ * KC-210, KC-224. The typed client for server API v1, shared by the CLI and the MCP server.
  *
  * Purity: I/O. Sends HTTP requests to the given room server and to nothing else.
  * Reads: only its arguments. No files, no environment.
@@ -19,6 +19,9 @@ import {
   type RequestOf,
   type ResponseOf,
 } from '@koalacode/core';
+import { AnswerTooLarge, type Send } from './http.ts';
+
+export { ANSWER_BYTES, AnswerTooLarge, createSend, type Send } from './http.ts';
 
 export interface ClientError {
   /** A newer server may send a code we do not know. It is still a denial. */
@@ -40,7 +43,8 @@ export interface ClientOptions {
   correlationId?: Id | undefined;
   model?: string | undefined;
   timeoutMs?: number | undefined;
-  fetch?: typeof globalThis.fetch | undefined;
+  /** How requests are sent: `fetch` unless told otherwise. The hooks use `createSend`. */
+  fetch?: Send | undefined;
   /** Allows plain http to another machine, for an encrypting private network (brief §9). */
   allowPlainHttp?: boolean | undefined;
 }
@@ -115,7 +119,7 @@ function denial(body: unknown): { ok: false; error: ClientError } | undefined {
 }
 
 export function createClient(options: ClientOptions): Client {
-  const send = options.fetch ?? globalThis.fetch;
+  const send: Send = options.fetch ?? globalThis.fetch;
 
   async function call(
     endpoint: Endpoint,
@@ -171,8 +175,9 @@ export function createClient(options: ClientOptions): Client {
       });
       status = response.status;
       text = await response.text();
-    } catch {
-      return unreachable(signal.aborted ? 'timeout' : 'no-connection');
+    } catch (error) {
+      if (signal.aborted) return unreachable('timeout');
+      return unreachable(error instanceof AnswerTooLarge ? 'server-error' : 'no-connection');
     }
 
     let body: unknown;

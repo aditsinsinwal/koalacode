@@ -1,4 +1,4 @@
-/** KC-111. What the source of the server may use: node:http, node:crypto, core and its own modules. */
+/** KC-111. KC-127. What the source of the server may use: node:http, node:crypto, core and its own modules. */
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
@@ -19,6 +19,7 @@ test('the server uses only node:http, node:crypto and core', () => {
   assert.ok(modules.some(({ file }) => file === 'index.ts'));
   const allowed = /^(?:node:http|node:crypto|@koalacode\/core|\.{1,2}\/.+)$/;
   const also: Record<string, string[]> = {
+    'address.ts': ['node:net'],
     'server.ts': ['node:https'],
     'start.ts': ['node:fs', 'node:net', 'node:path', 'node:util'],
   };

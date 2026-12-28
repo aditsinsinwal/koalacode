@@ -32,7 +32,6 @@ import {
   toolPath,
   userPrompt,
 } from '@koalacode/adapter-shared';
-import { describeFailure } from '@koalacode/core';
 import { describeTool, outcome, own, runsCli } from './tools.ts';
 
 export type { Deps, HookResult };
@@ -105,19 +104,6 @@ async function pre(deps: Deps, run: Run) {
   }
   const allowed = toolName.startsWith(own) ? () => identified(run, input) : silent;
   const what = describeTool(toolName, input, placement(run));
-  if (run.agentId && !run.registered(run.agentId)) {
-    const session = run.session() ? undefined : await run.register();
-    const result = session && !session.ok ? session : await run.registerSubagent(run.agentId);
-    if (!result.ok) {
-      const reason = reasonOf(result.error);
-      if (reason) return offline(run, reason, what.action === 'read', allowed);
-      const { message, next } = describeFailure({
-        code: 'principalUnresolved',
-        params: { reason: 'unknown-subagent' },
-      });
-      return deny(`${message} ${next}`);
-    }
-  }
   return gate(run, call, what, allowed);
 }
 

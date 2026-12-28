@@ -34,6 +34,30 @@ test('a closed room blocks reads during an outage', async (t) => {
   assert.equal(output(await s.run('PreToolUse/read'))?.permissionDecision, 'deny');
 });
 
+test('an unlinked child cannot ask for a decision as the root', async (t) => {
+  const s = await setup(t);
+  s.script('POST /v1/sessions/{id}/subagents', {
+    status: 403,
+    body: { error: { code: 'principalUnresolved', params: { reason: 'unknown-subagent' } } },
+  });
+  assert.equal(output(await s.run('PreToolUse/subagent-read'))?.permissionDecision, 'deny');
+  assert.equal(s.sent('POST /v1/decide').length, 0);
+});
+
+test('an edit may have 64 path parts but no more', async (t) => {
+  const s = await setup(t);
+  const path = Array(64).fill('d').join('/');
+  const edit = (file_path: string) => s.run('PreToolUse/edit', { tool_input: { file_path } });
+  assert.equal((await edit(path)).stdout, '');
+  const result = output(await edit(`${path}/d`));
+  assert.equal(result?.permissionDecision, 'deny');
+  assert.match(String(result?.permissionDecisionReason), /64 parts.*Shorten/);
+  assert.deepEqual(
+    s.bodies('POST /v1/decide').map((b) => b.paths),
+    [[path]],
+  );
+});
+
 for (const field of ['session_id', 'agent_id']) {
   for (const tool of ['read', 'edit']) {
     test(`block a ${tool} with a redacted ${field} before asking the room`, async (t) => {

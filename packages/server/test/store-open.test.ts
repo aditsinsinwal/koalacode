@@ -1,7 +1,8 @@
-/** KC-110. Opening a store: new files, files that are there already, and files that can't be used. */
+/** KC-110. KC-127. Opening a store: new files, files that are there already, and files that can't be used. */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import {
+  chmodSync,
   copyFileSync,
   existsSync,
   mkdirSync,
@@ -183,7 +184,9 @@ test('a file of one byte is not ours, and an empty one becomes a store', (t) => 
   // SQLite takes a file of one byte for an empty one.
   const file = join(tempFolder(t), 'notes.txt');
   for (const text of ['x', '\n']) {
-    writeFileSync(file, text, { mode: 0o644 });
+    writeFileSync(file, text);
+    // The mode of a new file depends on the umask, and this one doesn't.
+    chmodSync(file, 0o644);
     fails(file, 'storeDamaged');
     assert.equal(readFileSync(file, 'utf8'), text);
     assert.equal(statSync(file).mode & 0o777, 0o644);
