@@ -153,13 +153,15 @@ not collide.
   A folder that is in the way is never written into, and a worktree whose folder was deleted, or
   that lost its `.git`, is reported with `git worktree prune` as the fix, and
   `git worktree unlock` first when it is locked.
-- It refuses, before changing anything, to claim paths you already hold for another task or with a
-  plain `koala claim`, as the claim would move away from that work.
+- The room renews a claim of yours with exactly the same paths instead of making a new one, and
+  moves it to this task. So, before changing anything, start refuses when such a claim is for
+  another task or is a plain `koala claim`. Paths that only overlap get a claim of their own. A
+  claim your agent made without a task is left to the room.
 - It takes the task before it claims, comparing the assignee as it sets it, so of two starts at once
   only one goes on, and a task handed to someone else since it was read is left alone.
 - When a step fails, it stops and undoes nothing, as someone else may have changed the task or
-  shared the claim meanwhile. It says what is known to be done (the task, the claim, the worktree
-  or branch), shows what git printed as plain text, and, when the room's answer was lost, says what
+  shared the claim meanwhile. It says what is known to be done (the task and what changed on it,
+  the claim, the worktree, its folder or branch), shows what git printed as plain text, and, when the room's answer was lost, says what
   may have been done. Then it says to run the same command again, which carries on from there, or
   to see `koala status`. It prints no command to undo anything: use `koala release` and git
   yourself.
@@ -170,10 +172,13 @@ when you are at a terminal, by answering questions, or with `--done`, `--remaini
 `--questions`. It shows the handoff and asks before storing it, and `--yes` answers. It is for
 yourself unless `--to <member>` says otherwise, and `--client` picks claude-code or codex. It names
 the branch, the commit checked out and the worktree's folder name. Then it releases your claims for
-the task, including one handed over to you, and never another member's. `--release-only` releases
-them without a handoff. When the room's answer to storing the handoff is lost, it says the handoff
-may be stored, keeps your claims and your draft, and the same command looks for the handoff before
-storing it again, so it is never stored twice.
+the task, including one handed over to you, and never another member's. A claim that ended since it
+was read is counted as given up. `--release-only` releases them without a handoff. When the room's
+answer to storing the handoff is lost, it says the handoff may be stored, and keeps your claims and
+your draft. See `koala status`, or ask the recipient, before running the same command again. It
+looks through the newest open handoffs for one of yours with exactly the same parts and uses it, but
+it stores a second one if the first was accepted since, was changed by the room's redaction of
+secrets, or is older than the first page.
 
 Neither ever commits, pushes or merges. They change what other members see, so an agent
 session is refused. Agents claim paths and post handoffs through their MCP tools instead.

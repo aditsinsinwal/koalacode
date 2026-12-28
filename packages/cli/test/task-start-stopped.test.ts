@@ -193,7 +193,8 @@ test('start changes nothing back when someone else closes or takes the task mean
           meanwhile === 'done'
             ? { state: 'done' as const }
             : { assigneeId: r.otherId, expectedAssigneeId: r.me };
-        assert.ok((await r.other.call('PATCH /v1/tasks/{id}', { id, body })).ok);
+        const patched = await r.other.call('PATCH /v1/tasks/{id}', { id, body });
+        assert.ok(patched.ok, JSON.stringify(patched));
       }
       return undefined;
     });
@@ -267,6 +268,61 @@ test('start shows what a failing hook printed, names the worktree, and carries o
   unhook();
   const again = await started(r, id);
   assert.equal(again.worktreeCreated, false);
+});
+
+test('start names the folder a hook left off the branch, and never says git made none', async (t) => {
+  const r = await room(t);
+  const { id } = await r.newTask();
+  const hooks = join(r.box.root, 'hooks');
+  mkdirSync(hooks);
+  writeFileSync(
+    join(hooks, 'post-checkout'),
+    '#!/bin/sh\ngit -c core.hooksPath=/dev/null checkout -q --detach\nexit 1\n',
+  );
+  chmodSync(join(hooks, 'post-checkout'), 0o755);
+  assert.ok(r.git(['config', 'core.hooksPath', hooks]).ok);
+  const result = await r.koala(['task', 'start', id]);
+  assert.equal(result.exit, 1, result.stdout);
+  const path = worktreeOf(r, id);
+  assert.ok(existsSync(path));
+  const message = stoppedWith(result.stderr, '');
+  assert.ok(
+    message.endsWith(
+      `; the folder \`${path}\` exists, but git lists no worktree on \`koala/${id}\` there.`,
+    ),
+    message,
+  );
+  assert.doesNotMatch(message, /git made no worktree/);
+});
+
+test('start never says it set in progress a task that already was', async (t) => {
+  const r = await room(t);
+  const { id } = await r.newTask();
+  const body = { state: 'in-progress' as const, assigneeId: null, expectedAssigneeId: null };
+  const patched = await r.other.call('PATCH /v1/tasks/{id}', { id, body });
+  assert.ok(patched.ok, JSON.stringify(patched));
+  const folder = lockedFolder(r);
+  const result = await r.koala(['task', 'start', id, '--worktree', folder]);
+  assert.equal(result.exit, 1, result.stdout);
+  const message = stoppedWith(
+    result.stderr,
+    `this start gave task \`${id}\` to you and set its branch to \`koala/${id}\`;`,
+  );
+  assert.doesNotMatch(message, /in progress/);
+  chmodSync(dirname(folder), 0o755);
+
+  // A task already this member's and in progress, given a new branch.
+  const mine = await r.newTask(['lib/**']);
+  const take = { state: 'in-progress' as const, assigneeId: r.me, expectedAssigneeId: null };
+  assert.ok((await r.other.call('PATCH /v1/tasks/{id}', { id: mine.id, body: take })).ok);
+  const blocked = lockedFolder(r, 'second');
+  const again = await r.koala(['task', 'start', mine.id, '--worktree', blocked]);
+  assert.equal(again.exit, 1, again.stdout);
+  const said = stoppedWith(
+    again.stderr,
+    `task \`${mine.id}\` was already yours, and this start set its branch to \`koala/${mine.id}\`;`,
+  );
+  assert.doesNotMatch(said, /in progress/);
 });
 
 test('the same start carries on through a folder named by a symbolic link', async (t) => {

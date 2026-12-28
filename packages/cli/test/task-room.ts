@@ -179,6 +179,10 @@ export async function room(t: TestContext) {
     /** The second member's `koala`, run in their own repository. */
     theirs: commands(second),
     git,
+    /** This member's own client, as `koala` uses it. */
+    client,
+    /** A client for this member's agent in the session `sessionId`, registered first. */
+    agent: (sessionId: string) => createClient({ ...mine, client: 'claude-code', sessionId }),
     me: mine.member.id,
     otherId: theirs.member.id,
     other,
@@ -252,8 +256,8 @@ export function cutOff(r: Room, when: (path: string, method: string) => boolean)
 }
 
 /** A folder nothing can be made in. The sandbox can still remove it, as it stays empty. */
-export function lockedFolder(r: Room) {
-  const locked = join(r.box.root, 'locked');
+export function lockedFolder(r: Room, name = 'locked') {
+  const locked = join(r.box.root, name);
   mkdirSync(locked, { mode: 0o555 });
   return join(locked, 'tree');
 }

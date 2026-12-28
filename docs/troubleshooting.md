@@ -742,11 +742,13 @@ yours. koala prints no command to undo a start. If you want to stop, `koala stat
 claims, `koala release <lease>` releases one, and git removes a worktree or branch you no longer
 need.
 
-> is for other work, and starting task {task} would move it, so nothing was changed.
+> is not for task {task}, and starting it would move that claim to this task, so nothing was changed.
 
-**Cause:** you already hold a claim on some of the task's paths for another task, or a plain
-`koala claim`. Claiming them for this task would move them away from that work. **Fix:** release
-that claim with `koala release` if you no longer need it, or finish the other task first.
+**Cause:** you hold a claim on exactly the task's paths, for another task or as a plain
+`koala claim`. The room renews such a claim instead of making a new one, and it would then belong
+to this task. Paths that only overlap are not refused. **Fix:** if no one works under that claim any
+more, release it with the `koala release` the next step names. Otherwise finish the other task
+first.
 
 > Git still lists a worktree at {path}, but its folder is gone or is no longer a worktree.
 
@@ -760,14 +762,22 @@ next step says. Your work in a deleted folder is gone, but its commits are still
 
 > may or may not be stored. No claim was released.
 
-**Cause:** `koala task finish` sent the handoff, and the room's answer was lost. **Fix:** run the
-same command again. It looks for the handoff first, so it is not stored twice, and then releases
-your claims.
+**Cause:** `koala task finish` sent the handoff, and the room's answer was lost. **Fix:** check
+`koala status`, or ask the recipient whether it arrived, then run the same command again. It looks
+through the newest open handoffs for one of yours with exactly the same parts and uses it. It
+stores a second one if the first was accepted since, was changed by the room's redaction of
+secrets, or is older than the first page.
 
 > The room's answer was lost for {count} of your claims for task {task}, so they may or may not be released.
 
 **Cause:** the room's answer to releasing a claim was lost. **Fix:** run
 `koala task finish --release-only <task>`, or check `koala status`.
+
+> The room refused to release {count} of your claims for task {task}, so they may still be held.
+
+**Cause:** the room refused the release for a reason other than the claim having ended, such as your
+role. A claim that ended, or was handed on, since finish read it is counted as given up and not
+reported here. **Fix:** see `koala status`, then run `koala task finish --release-only <task>`.
 
 ## What your agent sees from the hooks
 

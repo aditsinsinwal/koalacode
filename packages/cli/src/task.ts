@@ -17,7 +17,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { basename } from 'node:path';
 import {
-  globsOverlap,
+  globKey,
   type Handoff,
   type Lease,
   type RepoGlob,
@@ -167,20 +167,24 @@ const myTaskLeases = (leases: readonly Lease[], memberId: string, taskId: string
   leases.filter((lease) => ownerOf(lease) === memberId && lease.taskId === taskId);
 
 /**
- * Releases each lease. `kept` are those the room refused to release. `lost` are those whose answer
- * was lost, which may or may not be released.
+ * Releases each lease. `ended` are those the room no longer has for the member: they ended, or were
+ * handed on, since they were read. `kept` are those the room refused for another reason, which may
+ * still be held. `lost` are those whose answer was lost, which may or may not be released.
  */
 async function releaseAll(
   client: Client,
   leases: readonly Lease[],
-): Promise<{ kept: Lease[]; lost: Lease[] }> {
+): Promise<{ ended: Lease[]; kept: Lease[]; lost: Lease[] }> {
+  const ended: Lease[] = [];
   const kept: Lease[] = [];
   const lost: Lease[] = [];
   for (const lease of leases) {
     const released = await client.call('DELETE /v1/leases/{id}', { id: lease.id });
-    if (!released.ok) (released.error.code === 'roomUnreachable' ? lost : kept).push(lease);
+    if (released.ok) continue;
+    const { code } = released.error;
+    (code === 'roomUnreachable' ? lost : code === 'notFound' ? ended : kept).push(lease);
   }
-  return { kept, lost };
+  return { ended, kept, lost };
 }
 
 // -- koala task start ---------------------------------------------------------------------------
@@ -297,21 +301,28 @@ async function start(context: Context, taskId: string): Promise<Outcome> {
     );
   }
 
-  // Claiming paths that a claim of the member's for other work holds would move them to this task,
-  // and that work would lose them. So such a start is refused before anything changes.
+  // A person's claim is kept for them, and the room renews such a claim with exactly the same paths
+  // in place of a new one, moving it to the task named. A claim for another task, or the member's
+  // own plain claim, would end with this task, so a start that would move one is refused before
+  // anything changes. Paths that only overlap get a claim of their own, and the room moves nothing.
+  // A claim the member's agent made without a task may well be for this task, so it is left alone.
   const held = await client.call('GET /v1/leases');
   if (!held.ok) return fromRoom(held.error);
+  const claiming = new Set(globs.map((glob) => globKey(glob as RepoGlob)));
   const other = held.value.items.find(
     (lease) =>
-      ownerOf(lease) === me &&
+      lease.state === 'pending' &&
+      lease.reservedFor === me &&
       lease.taskId !== task.id &&
-      lease.globs.some((glob) => globs.some((path) => globsOverlap(glob, path as RepoGlob))),
+      (lease.taskId !== null || lease.holder === `human:${me}`) &&
+      new Set(lease.globs.map(globKey)).size === claiming.size &&
+      lease.globs.every((glob) => claiming.has(globKey(glob))),
   );
   if (other !== undefined) {
     return failure(
       'claimedForOtherWork',
-      `Your claim ${shown(other.id)} on ${other.globs.map(printable).join(', ')} is for other work, and starting task ${name} would move it, so nothing was changed.`,
-      'Run `koala release` for that claim if you no longer need it, then run the same command again.',
+      `Your claim ${shown(other.id)} on ${other.globs.map(printable).join(', ')} is not for task ${name}, and starting it would move that claim to this task, so nothing was changed.`,
+      `If no one works under that claim any more, run \`koala release ${printable(other.id)}\`, then run the same command again.`,
     );
   }
 
@@ -328,6 +339,7 @@ async function start(context: Context, taskId: string): Promise<Outcome> {
     task: !mine ? 'taken' : changing ? 'updated' : 'unchanged',
     claim: 'none',
     worktree: null,
+    folder: false,
     branchMade: false,
   };
   // A room's message is not always a sentence of its own, so it follows what failed.
@@ -335,7 +347,7 @@ async function start(context: Context, taskId: string): Promise<Outcome> {
     stopped(
       failed === undefined ? cause : { ...cause, message: `${failed}: ${cause.message}` },
       done,
-      { task, branch, globs },
+      { task, branch, globs, path: placement.path, change },
     );
   if (changing) {
     const body = { ...change, assigneeId: me, expectedAssigneeId: task.assigneeId };
@@ -363,8 +375,12 @@ async function start(context: Context, taskId: string): Promise<Outcome> {
     if (!added.ok) {
       // Git can stop with an error after it made the worktree, as when a hook fails. Another start
       // can also have made it meanwhile, so it is named as there, never as made by this start.
-      const there = listWorktrees(git, cwd)?.find((tree) => tree.branch === branch);
+      const listed = listWorktrees(git, cwd) ?? [];
+      const there = listed.find((tree) => tree.branch === branch);
       done.worktree = there?.path ?? null;
+      // A hook can also leave the worktree on another commit, or git can stop after making the
+      // folder, so the folder itself is looked at as well.
+      done.folder = existsSync(placement.path);
       done.branchMade = !existed && branchExists(git, cwd, branch);
       const said = added.said === '' ? 'nothing' : `"${added.said}"`;
       return report({
@@ -414,6 +430,8 @@ interface Done {
   claim: Lease | 'none' | 'unknown';
   /** A worktree git lists for the branch after git failed, as when a hook fails. */
   worktree: string | null;
+  /** The worktree's folder exists after git failed. */
+  folder: boolean;
   /** The branch exists after git failed, though it did not before. */
   branchMade: boolean;
 }
@@ -426,40 +444,54 @@ interface Done {
 function stopped(
   cause: Cause,
   done: Done,
-  run: { task: Task; branch: string; globs: readonly string[] },
+  run: {
+    task: Task;
+    branch: string;
+    globs: readonly string[];
+    path: string;
+    change: { state?: string; branch?: string };
+  },
 ): Outcome {
-  const { task, branch, globs } = run;
+  const { task, branch, globs, path, change } = run;
   const name = shown(task.id);
-  const on = `on the branch ${shown(branch)}`;
   const paths = globs.map(printable).join(', ');
   const known: string[] = [];
   const maybe: string[] = [];
   // What this start did, in the past tense: someone can change the task after it.
-  if (done.task === 'taken')
-    known.push(`this start gave task ${name} to you and set it in progress, ${on}`);
-  if (done.task === 'updated') {
-    known.push(`task ${name} was already yours, and this start set it in progress, ${on}`);
-  }
+  // Only what this start changed is named: a task already in progress is not set in progress.
+  const onBranch = `on the branch ${shown(branch)}`;
+  const set =
+    change.state === undefined
+      ? change.branch === undefined
+        ? ''
+        : `set its branch to ${shown(branch)}`
+      : change.branch === undefined
+        ? 'set it in progress'
+        : `set it in progress, ${onBranch}`;
+  const also = set === '' ? '' : ` and ${set}`;
+  if (done.task === 'taken') known.push(`this start gave task ${name} to you${also}`);
+  if (done.task === 'updated') known.push(`task ${name} was already yours, and this start ${set}`);
   if (done.task === 'unchanged')
     known.push(`task ${name} was already yours, and this start did not change it`);
-  if (done.task === 'maybe-taken') {
-    maybe.push(`this start may have given task ${name} to you and set it in progress, ${on}`);
-  }
+  if (done.task === 'maybe-taken')
+    maybe.push(`this start may have given task ${name} to you${also}`);
   if (done.task === 'maybe-updated') {
     known.push(`task ${name} was already yours`);
-    maybe.push(`this start may have set it in progress, ${on}`);
+    maybe.push(`this start may have ${set}`);
   }
   if (done.claim === 'none') known.push('nothing was claimed');
   else if (done.claim === 'unknown') maybe.push(`${paths} may have been claimed for you`);
   // The room can answer with a claim of the member's it renewed, so this says it is held, not made.
   else known.push(`your claim ${shown(done.claim.id)} holds ${paths}`);
-  known.push(
-    done.worktree !== null
-      ? `git lists a worktree for ${shown(branch)} at ${shown(done.worktree)}`
-      : done.branchMade
-        ? `the branch ${shown(branch)} exists, but git made no worktree for it`
-        : 'git made no worktree',
-  );
+  if (done.worktree !== null) {
+    known.push(`git lists a worktree for ${shown(branch)} at ${shown(done.worktree)}`);
+  } else if (done.folder) {
+    known.push(
+      `the folder ${shown(path)} exists, but git lists no worktree on ${shown(branch)} there`,
+    );
+  } else if (done.branchMade) {
+    known.push(`the branch ${shown(branch)} exists, but git made no worktree for it`);
+  } else known.push('git made no worktree');
   const said = cause.message.trimEnd().replace(/[.]?$/, '.');
   const may = maybe.length > 0 ? ` As the room's answer was lost, ${maybe.join('; ')}.` : '';
   return failure(
@@ -600,8 +632,9 @@ async function finish(context: Context, named: string | undefined): Promise<Outc
       ...(here.commit !== null && { commit: here.commit }),
       worktree: basename(here.top),
     };
-    // An earlier try may have stored this handoff though its answer was lost, so it is looked for
-    // first and never stored twice.
+    // An earlier try may have stored this handoff though its answer was lost, so the newest open
+    // handoffs are looked through first. One accepted since, changed by the room's redaction, or
+    // older than the first page is not found, and is stored a second time.
     const earlier = await storedAlready(client, me, body);
     if (!earlier.ok) return earlier.outcome;
     if (earlier.value !== null) handoff = earlier.value;
@@ -613,7 +646,7 @@ async function finish(context: Context, named: string | undefined): Promise<Outc
         return failure(
           'roomUnreachable',
           `The room's answer was lost, so the handoff for task ${shown(task.id)} may or may not be stored. No claim was released.`,
-          'Run the same command again to carry on: it looks for the handoff first and does not store it twice.',
+          'See `koala status` or ask the recipient whether it arrived, then run the same command again to carry on.',
           EXIT.unreachable,
         );
       }
@@ -622,14 +655,14 @@ async function finish(context: Context, named: string | undefined): Promise<Outc
     rmSync(here.draftFile, { force: true });
   }
 
-  const { kept, lost } = await releaseAll(client, releasing);
+  const { ended, kept, lost } = await releaseAll(client, releasing);
   if (kept.length > 0 || lost.length > 0) {
     const name = shown(task.id);
     const facts = [
       ...(handoff === null ? [] : ['The handoff is stored.']),
       ...(kept.length > 0
         ? [
-            `The room did not release ${kept.length} of your claims for task ${name}, so they are still held.`,
+            `The room refused to release ${kept.length} of your claims for task ${name}, so they may still be held.`,
           ]
         : []),
       ...(lost.length > 0
@@ -645,11 +678,12 @@ async function finish(context: Context, named: string | undefined): Promise<Outc
       kept.length > 0 ? EXIT.refused : EXIT.unreachable,
     );
   }
-  const released = releasing.flatMap(({ globs }) => globs);
+  const freed = releasing.filter((lease) => !ended.includes(lease));
+  const released = freed.flatMap(({ globs }) => globs);
   const value = {
     taskId: task.id,
     handoff,
-    released: releasing.map(({ id }) => id),
+    released: freed.map(({ id }) => id),
     uncommitted: here.uncommitted,
   };
   const text = [
@@ -657,6 +691,9 @@ async function finish(context: Context, named: string | undefined): Promise<Outc
       ? `Released your claims for task ${printable(task.id)}.`
       : `Stored the handoff for task ${printable(task.id)}.`,
     `Released: ${released.length > 0 ? released.map(printable).join(', ') : 'nothing'}`,
+    ...(ended.length > 0
+      ? [`${ended.length} of your claims for it had already ended, or were no longer yours.`]
+      : []),
     here.uncommitted > 0
       ? `${here.uncommitted} file(s) still have changes that are not committed. koala never commits, pushes or merges for you.`
       : 'koala never commits, pushes or merges for you.',

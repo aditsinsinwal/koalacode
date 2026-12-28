@@ -6,7 +6,7 @@
  */
 import assert from 'node:assert/strict';
 import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { test } from 'node:test';
 import { parseDraft } from '../src/task.ts';
 import { commit, cutOff, refs, room, sentenceAndNext, started, withRemote } from './task-room.ts';
@@ -278,7 +278,7 @@ test('finish says which claims the room kept, and which only may be released', a
   sentenceAndNext(refused.stderr);
   assert.match(
     refused.stderr,
-    /did not release 1 of your claims for task .*, so they are still held\./,
+    /refused to release 1 of your claims for task .*, so they may still be held\./,
   );
   assert.ok(refused.stderr.endsWith(`${next}\n`), refused.stderr);
   assert.equal((await r.leases()).length, 1);
@@ -297,7 +297,30 @@ test('finish says which claims the room kept, and which only may be released', a
   assert.deepEqual(await r.leases(), []);
 });
 
-test('finish says a handoff whose answer was lost may be stored, and never stores it twice', async (t) => {
+test('finish names a claim that ended since it was read, and never says it is held', async (t) => {
+  const r = await room(t);
+  const { id } = await r.newTask();
+  const { worktree: path, lease } = await started(r, id);
+  let ended = false;
+  r.intercept(async (method) => {
+    if (method === 'DELETE' && !ended) {
+      ended = true;
+      assert.ok((await r.client.call('DELETE /v1/leases/{id}', { id: lease.id })).ok);
+    }
+    return undefined;
+  });
+  const result = await r.koala(['task', 'finish', '--release-only'], { cwd: path });
+  r.intercept();
+  assert.equal(result.exit, 0, result.stderr);
+  assert.match(result.stdout, /^Released: nothing$/m);
+  assert.match(
+    result.stdout,
+    /^1 of your claims for it had already ended, or were no longer yours\.$/m,
+  );
+  assert.doesNotMatch(`${result.stdout}${result.stderr}`, /held/);
+});
+
+test('finish says a handoff whose answer was lost may be stored, and finds it again', async (t) => {
   const r = await room(t);
   const { id } = await r.newTask();
   const path = (await started(r, id)).worktree;
@@ -312,7 +335,7 @@ test('finish says a handoff whose answer was lost may be stored, and never store
   assert.equal(lost.exit, 3, lost.stdout);
   sentenceAndNext(lost.stderr);
   assert.match(lost.stderr, /may or may not be stored\. No claim was released\./);
-  assert.match(lost.stderr, /does not store it twice/);
+  assert.match(lost.stderr, /See `koala status` or ask the recipient whether it arrived/);
   assert.equal((await r.handoffs()).length, 1);
   assert.equal((await r.leases()).length, 1);
 
@@ -333,6 +356,46 @@ test('finish says a handoff whose answer was lost may be stored, and never store
   assert.equal((await r.handoffs()).length, 1);
   assert.equal((await r.koala(args, { cwd: otherPath })).exit, 0);
   assert.equal((await r.handoffs()).length, 2);
+});
+
+test('finish takes an earlier handoff as its own only when every part is the same', async (t) => {
+  const r = await room(t);
+  const { id } = await r.newTask();
+  const path = (await started(r, id)).worktree;
+  const finish = async (...more: string[]) => {
+    const args = ['task', 'finish', '--done', 'Half.', '--remaining', '', '--questions', ''];
+    const result = await r.koala([...args, ...more, '--yes'], { cwd: path });
+    assert.equal(result.exit, 0, result.stderr);
+    return (await r.handoffs()).length;
+  };
+  assert.equal(await finish(), 1);
+  assert.equal(await finish(), 1, 'the same handoff is found');
+  assert.equal(await finish('--questions', 'Which inputs?'), 2, 'other open questions');
+  assert.equal(await finish('--to', 'member-two'), 3, 'another recipient');
+  commit(r, path, 'More work');
+  assert.equal(await finish(), 4, 'another commit');
+
+  // The other member's handoff to this one, with the same parts, is not this member's.
+  const same = {
+    to: { memberId: r.me, client: null },
+    draftedBy: 'member' as const,
+    confirmedByMember: true as const,
+    done: 'All.',
+    remaining: '',
+    openQuestions: '',
+    taskId: id,
+    branch: `koala/${id}`,
+    commit: r.git(['rev-parse', 'HEAD'], path).out,
+    worktree: basename(path),
+  };
+  assert.ok((await r.other.call('POST /v1/handoffs', { body: same })).ok);
+  assert.equal((await r.handoffs()).length, 5);
+  const mine = await r.koala(
+    ['task', 'finish', '--done', 'All.', '--remaining', '', '--questions', '', '--yes'],
+    { cwd: path },
+  );
+  assert.equal(mine.exit, 0, mine.stderr);
+  assert.equal((await r.handoffs()).length, 6, 'another author');
 });
 
 test('finish refuses to guess between two tasks on one branch', async (t) => {

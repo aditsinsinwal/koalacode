@@ -9,6 +9,8 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { isDeepStrictEqual } from 'node:util';
+import type { Lease } from '@koalacode/core';
 import {
   cutOff,
   isTaskList,
@@ -287,24 +289,94 @@ test('start never moves a claim the member holds for other work', async (t) => {
   const r = await room(t);
   const first = await r.newTask(['src/**']);
   const held = await started(r, first.id);
-  const plain = await r.koala(['claim', 'lib/**', '--json']);
-  assert.equal(plain.exit, 0, plain.stderr);
-  const before = (await r.leases()).map(({ id, globs, taskId }) => ({ id, globs, taskId }));
+  // A plain claim, as `koala claim` makes, though on two paths.
+  const plain = await r.client.call('POST /v1/leases', { body: { globs: ['lib/**', 'docs/**'] } });
+  assert.ok(plain.ok);
+  const shape = (leases: Lease[]) => leases.map(({ id, globs, taskId }) => ({ id, globs, taskId }));
+  const before = shape(await r.leases());
 
-  for (const globs of [['src/api/**'], ['lib/a.ts']]) {
+  // The room moves only a claim with exactly the same paths, so only those are refused.
+  for (const globs of [['src/**'], ['docs/**', 'lib/**']]) {
     const second = await r.newTask(globs);
     const result = await r.koala(['task', 'start', second.id]);
     assert.equal(result.exit, 1, result.stdout);
     sentenceAndNext(result.stderr);
-    assert.match(result.stderr, /is for other work, and starting task .* would move it/);
+    assert.match(
+      result.stderr,
+      /is not for task .*, and starting it would move that claim to this task/,
+    );
+    assert.match(result.stderr, /If no one works under that claim any more, run `koala release l_/);
     assert.equal((await r.task(second.id)).assigneeId, null, 'the task is not taken');
     assert.ok(!existsSync(worktreeOf(r, second.id)));
   }
-  assert.deepEqual(
-    (await r.leases()).map(({ id, globs, taskId }) => ({ id, globs, taskId })),
-    before,
-  );
+  assert.deepEqual(shape(await r.leases()), before);
   assert.equal(held.lease.taskId, first.id);
+
+  // Paths that only overlap get a claim of their own, and the other claims stay as they were.
+  for (const globs of [['src/api/**'], ['lib/**'], ['docs/**', 'more/**'], ['src/**', 'x/**']]) {
+    const second = await r.newTask(globs);
+    const result = await started(r, second.id);
+    assert.deepEqual(result.lease.globs, globs);
+  }
+  const after = shape(await r.leases());
+  for (const lease of before) assert.ok(after.some((found) => isDeepStrictEqual(found, lease)));
+});
+
+test("start leaves alone a claim the member's agent made without a task", async (t) => {
+  const r = await room(t);
+  const { id } = await r.newTask(['q/**']);
+  const first = await started(r, id);
+  // The member's agent, working in the worktree, claims a file in it without naming the task.
+  const sessionId = 'agent-session-01';
+  const registered = await r.client.call('POST /v1/sessions', {
+    body: { sessionId, client: 'claude-code', model: 'unknown', worktree: null, branch: null },
+  });
+  assert.ok(registered.ok, JSON.stringify(registered));
+  const agent = await r.koala(['claim', 'q/one.ts', '--json'], {
+    env: { ...r.box.env, CLAUDE_CODE_SESSION_ID: sessionId },
+  });
+  assert.equal(agent.exit, 0, agent.stderr);
+  const theirs = (await r.leases()).find((lease) => lease.id !== first.lease.id);
+  assert.ok(theirs);
+  assert.ok(theirs.holder.startsWith('agent:'), JSON.stringify(theirs));
+  assert.equal(theirs.taskId, null);
+
+  // The room itself refuses while the agent holds a file, and says so. koala never calls the agent's
+  // claim other work, nor offers to release it.
+  const again = await r.koala(['task', 'start', id]);
+  assert.equal(again.exit, 1, again.stdout);
+  sentenceAndNext(again.stderr);
+  assert.match(again.stderr, /using Claude Code\) holds `q\/one\.ts`/);
+  assert.doesNotMatch(again.stderr, /not for task|other work|koala release/);
+  const kept = (await r.leases()).find((lease) => lease.id === theirs.id);
+  assert.deepEqual(kept?.globs, ['q/one.ts'], 'the agent keeps its claim');
+
+  // An agent's claim on exactly the task's paths, kept for the member when its session ended, is not
+  // other work: the room takes it up under the task, and the start goes on.
+  const { id: next } = await r.newTask(['w/**']);
+  const later = 'agent-session-02';
+  const session = await r.client.call('POST /v1/sessions', {
+    body: {
+      sessionId: later,
+      client: 'claude-code',
+      model: 'unknown',
+      worktree: null,
+      branch: null,
+    },
+  });
+  assert.ok(session.ok, JSON.stringify(session));
+  const claimed = await r.agent(later).call('POST /v1/leases', { body: { globs: ['w/**'] } });
+  assert.ok(claimed.ok, JSON.stringify(claimed));
+  const ended = await r
+    .agent(later)
+    .call('POST /v1/sessions/{id}/end', { id: later, body: { leases: 'pending' } });
+  assert.ok(ended.ok, JSON.stringify(ended));
+  const kept2 = (await r.leases()).find((lease) => lease.id === claimed.value.id);
+  assert.equal(kept2?.state, 'pending');
+  assert.equal(kept2?.taskId, null);
+  const taken = await started(r, next);
+  assert.equal(taken.lease.id, claimed.value.id);
+  assert.equal(taken.lease.taskId, next);
 });
 
 test('a start cut off before it changes anything changes nothing', async (t) => {
