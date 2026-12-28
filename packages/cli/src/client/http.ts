@@ -1,6 +1,7 @@
 /**
- * KC-224. The part of `fetch` that `createClient` uses, on `node:http` and `node:https`. The hooks
- * use it because a process's first `fetch` takes about 40 ms longer (issue #63).
+ * KC-224, issue #85. The part of `fetch` that `createClient` uses, on `node:http` and `node:https`.
+ * `createClient` sends with it unless told otherwise: a process's first `fetch` takes about 40 ms
+ * longer (issue #63), and `fetch` can follow a proxy named in the environment (issue #85).
  *
  * Purity: I/O. Sends one request to the URL it is given and to nothing else.
  * Reads: only its arguments. Certificates are checked against Node's roots and

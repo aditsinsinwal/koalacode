@@ -5,9 +5,10 @@
  * Reads: synthetic fixtures and the files the command wrote in the sandbox.
  */
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import { existsSync, mkdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
-import { createServer } from 'node:http';
-import type { AddressInfo } from 'node:net';
+import { createServer, request as httpRequest } from 'node:http';
+import { type AddressInfo, Socket } from 'node:net';
 import { join } from 'node:path';
 import { after, afterEach, beforeEach, test } from 'node:test';
 import { SUGGESTED_SETTINGS } from '@koalacode/core';
@@ -343,15 +344,13 @@ test('owner sign-in uses the koalacode entry in the available fake keychain', as
 });
 
 test('off-loopback setup is rejected before sending anything', async (t) => {
-  const fetch = t.mock.method(globalThis, 'fetch', async () => {
-    throw new Error('unexpected request');
-  });
+  const connect = t.mock.method(Socket.prototype, 'connect');
   for (const host of ['room.example', '127.0.0.1.example']) {
     const result = await init({ ...required, '--server': `https://${host}` });
     assert.equal(result.exit, 2);
     assert.match(result.stderr, /loopback|--server/i);
   }
-  assert.equal(fetch.mock.callCount(), 0);
+  assert.equal(connect.mock.callCount(), 0);
 });
 
 test('an agent cannot set up the room', async () => {
@@ -501,15 +500,31 @@ test('resume after a dropped invitation lets the member join the real room', asy
   const running = server.value;
   t.after(() => running.close());
   assert.ok(running.setupCode);
-  const send = globalThis.fetch;
+  // In front of the room: it drops the second invitation before the room sees it.
   let count = 0;
-  t.mock.method(globalThis, 'fetch', async (...args: Parameters<typeof fetch>) => {
-    if (String(args[0]).endsWith('/v1/members') && ++count === 2) throw new Error('dropped');
-    return send(...args);
+  const front = createServer((request, response) => {
+    if (String(request.url).endsWith('/v1/members') && ++count === 2) {
+      request.socket.destroy();
+      return;
+    }
+    const target = new URL(String(request.url), running.url);
+    const headers = { ...request.headers, host: target.host };
+    request.pipe(
+      httpRequest(target, { method: request.method, headers }, (answer) => {
+        response.writeHead(answer.statusCode ?? 502, answer.headers);
+        answer.pipe(response);
+      }),
+    );
+  });
+  front.listen(0, '127.0.0.1');
+  await once(front, 'listening');
+  t.after(() => {
+    front.closeAllConnections();
+    front.close();
   });
   const result = await init({
     ...required,
-    '--server': running.url,
+    '--server': `http://127.0.0.1:${(front.address() as AddressInfo).port}`,
     '--setup-code': running.setupCode,
   });
   assert.notEqual(result.exit, 0);
@@ -562,11 +577,9 @@ test('resume refuses a saved remote connection before making a request', async (
       system(),
     ).ok,
   );
-  const fetch = t.mock.method(globalThis, 'fetch', async () => {
-    throw new Error('unexpected request');
-  });
+  const connect = t.mock.method(Socket.prototype, 'connect');
   assert.match((await command(resume)).stderr, /local owner/);
-  assert.equal(fetch.mock.callCount(), 0);
+  assert.equal(connect.mock.callCount(), 0);
 });
 
 test('network requires HTTPS even for a local invite address', async () => {
