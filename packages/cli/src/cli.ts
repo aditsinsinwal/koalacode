@@ -8,7 +8,16 @@
  */
 import { readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
-import { type CliError, EXIT, EXIT_MEANINGS, localError, roomError, usageError } from './errors.ts';
+import { doctorCommand } from './doctor.ts';
+import {
+  type CliError,
+  EXIT,
+  EXIT_MEANINGS,
+  localError,
+  printable,
+  roomError,
+  usageError,
+} from './errors.ts';
 import { initCommand } from './init.ts';
 import { joinCommand, uninstallCommand } from './join.ts';
 import { type Ask, createPrompt, type Prompt } from './prompt.ts';
@@ -40,7 +49,7 @@ export interface Context {
 
 export type Outcome =
   /** `value` is what `--json` prints. `text` is for a person. */
-  | { ok: true; value: unknown; text: string }
+  | { ok: true; value: unknown; text: string; exit?: number }
   | { ok: true; invitations: Invitations }
   | { ok: false; error: CliError; invitations?: Invitations };
 
@@ -79,9 +88,6 @@ export const redact = (text: string) =>
   text
     .replace(/kc_[A-Za-z0-9_-]+/g, 'kc_[redacted]')
     .replace(/(\/join#)[^\s"'`]+/g, '$1[redacted]');
-
-/** Removes control, bidirectional and zero-width characters, which can rewrite a terminal. */
-const printable = (text: string) => text.replace(/[\p{C}\p{Zl}\p{Zp}]/gu, '');
 
 function version(): string {
   const manifest = new URL('../package.json', import.meta.url);
@@ -134,7 +140,12 @@ function helpCommand(commands: () => readonly Command[]): Command {
   };
 }
 
-export const COMMANDS: readonly Command[] = [initCommand, joinCommand, uninstallCommand];
+export const COMMANDS: readonly Command[] = [
+  initCommand,
+  joinCommand,
+  uninstallCommand,
+  doctorCommand,
+];
 
 async function dispatch(argv: string[], io: Io, commands: Command[]): Promise<Outcome> {
   const at = argv.findIndex((word) => !word.startsWith('-'));
@@ -239,7 +250,7 @@ export async function run(
     if ('invitations' in outcome) {
       if (json) io.stdout(`${JSON.stringify(outcome.invitations)}\n`);
     } else io.stdout(redact(`${json ? JSON.stringify(outcome.value) : outcome.text}\n`));
-    return EXIT.ok;
+    return 'invitations' in outcome ? EXIT.ok : (outcome.exit ?? EXIT.ok);
   }
   const { code, params, message, next, exit } = outcome.error;
   if (json) {
