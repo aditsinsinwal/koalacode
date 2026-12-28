@@ -70,3 +70,11 @@ Checked by the Room lead at 5ce2dc3fac94c557538849eaf22dcf72baffd370: passed.
 - The only hand change is in `packages/cli/test/stub-server.ts`, where both sides are kept whole.
 - Otherwise the PR's own changes are the same lines as before.
 - Typecheck and lint pass. 339 client tests pass, 0 fail, 1 is skipped. 247 unique mutants.
+
+## Merge with main after #92
+
+Checked by the Room lead at 7534e6a198ea1a9c5a9e89ed97f8be0638cca40e: passed.
+
+- It holds current main (ff76d2f), and both mutant lists are whole.
+- Apart from that, the PR's own changes are the same lines as before.
+- Typecheck and lint pass. 346 client tests pass, 0 fail, 1 is skipped. 271 unique mutants.
