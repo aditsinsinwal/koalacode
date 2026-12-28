@@ -10,9 +10,10 @@ how it finds the call that an approval is asked for.
 
 ## Decision
 
-1. **The globs of one claim have at most 4,096 characters together.** A longer claim is `invalidInput` for `globs`,
-   `too-long`. 50 globs of 80 characters still fit.
-2. **The leases a member holds, live and pending, have at most 16,384 characters of globs together**, with the new claim.
+1. **The globs of one claim have at most 2,048 characters together.** A longer claim is `invalidInput` for `globs`,
+   `too-long`. 50 globs of 40 characters still fit. It was 4,096 until D-120.
+2. **The leases a member holds, live and pending, have at most 8,192 characters of globs together**, with the new claim.
+   It was 16,384 until D-120.
    Beyond that a claim gets the same answer. Renewing or taking over what is already theirs is never refused for this.
    So one member can't make everybody's claims slow. Handoffs are not limited, because they add no globs, but what was
    handed to a member counts. A conflict with someone else is reported before this limit. The comparison itself
@@ -38,7 +39,8 @@ how it finds the call that an approval is asked for.
 
 - The cost of comparing grows with the number of members who hold the most they can. The slowest claim that was found takes
   0.06 to 0.08 s for each of them, and the slowest `POST /v1/decide`, with 200 paths of 64 parts, 0.8 to 1 s. Ordinary
-  globs are far from this. KC-115 measures it and decides whether the room needs a limit of its own.
+  globs are far from this. KC-115 then measured up to 0.145 s for each member. All of these are from before D-120, which halved
+  both limits, so a claim should take about a quarter. It also decides that the room gets no limit of its own.
 
 ## Considered
 
