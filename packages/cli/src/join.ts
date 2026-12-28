@@ -1,5 +1,5 @@
 /**
- * KC-231. `koala join <invite-link>`, and `koala uninstall`, which removes what `join` added.
+ * KC-231. Issue #68. `koala join <invite-link>`, and `koala uninstall`, which removes what `join` added.
  *
  * Purity: I/O. Calls the server named in the link, and saves through `./config`.
  * Reads: the link, and koalacode's own files and keychain entries. Never anything of Claude Code's
@@ -41,7 +41,7 @@ export const joinCommand: Command = {
   secretArgs: true,
   talksToRoom: true,
   peopleOnly: true,
-  run: async ({ env, cwd, args, prompt }) => {
+  run: async ({ env, cwd, args, prompt, timeoutMs }) => {
     const [link] = args;
     const invite = link === undefined ? undefined : parseInvite(link);
     if (!invite) {
@@ -78,7 +78,7 @@ export const joinCommand: Command = {
       token: '',
       client: 'cli',
       correlationId: randomUUID(),
-      timeoutMs: TIMEOUT_MS,
+      timeoutMs: timeoutMs ?? TIMEOUT_MS,
     });
     const reply = await client.call('POST /v1/join', { body: { inviteCode: invite.code } });
     if (!reply.ok) {

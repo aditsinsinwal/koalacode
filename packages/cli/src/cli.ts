@@ -36,6 +36,8 @@ export interface Io {
   ask: Ask | null;
   /** The terminal's width, when the output reaches one. */
   columns?: number | undefined;
+  /** How long a command waits for the room, when not its own default. Tests set it (issue #68). */
+  timeoutMs?: number | undefined;
 }
 
 export interface Flag {
@@ -56,6 +58,8 @@ export interface Context {
   /** For a command that writes while it runs, such as `koala watch`. Tokens are hidden. */
   stdout?: ((text: string) => void) | undefined;
   stderr?: ((text: string) => void) | undefined;
+  /** How long to wait for the room, when not the command's own default. */
+  timeoutMs?: number | undefined;
 }
 
 export type Outcome =
@@ -235,6 +239,7 @@ async function dispatch(argv: string[], io: Io, commands: Command[]): Promise<Ou
     columns: io.columns,
     stdout: (text) => io.stdout(redact(text)),
     stderr: (text) => io.stderr(redact(text)),
+    timeoutMs: io.timeoutMs,
   });
 }
 
