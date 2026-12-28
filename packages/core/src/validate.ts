@@ -343,10 +343,12 @@ const REQUESTS: {
       destructive: nullable(oneOf(...DESTRUCTIVE_OPERATIONS)),
       leases: list(object<LeaseProof>({ leaseId: id, fence: wholeNumber(1) }), LIMITS.leaseRefs),
     }),
-    (body) =>
-      body.action === 'write' && body.paths === null
-        ? refuse('paths', 'not-allowed')
-        : accept(body),
+    // A write names its paths, or says that they are all outside the repository (D-120, 3).
+    (body) => {
+      const { action, paths, outsideRepo } = body;
+      const unnamed = paths === null || (paths.length === 0 && !outsideRepo);
+      return action === 'write' && unnamed ? refuse('paths', 'not-allowed') : accept(body);
+    },
   ),
   'POST /v1/events': object({ events: list(reportedEvent, LIMITS.eventsPerBatch) }),
   'GET /v1/events': null,
