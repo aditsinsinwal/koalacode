@@ -83,6 +83,7 @@ test('every local error the koala command prints is on the page', () => {
     'tokenStoreFailed',
     'invalidInput',
     'sessionUnusable',
+    'agentShell',
     'internal',
   ];
   // A code added to errors.ts and not to this list fails here, so the list cannot fall behind.
