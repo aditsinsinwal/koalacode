@@ -1,0 +1,203 @@
+{
+  "format": "koalacode-scenario-1",
+  "id": "viewer-edits",
+  "title": "A viewer tries to change the repository",
+  "room": {
+    "settings": {
+      "roomName": "Harbour app",
+      "failMode": "open-reads",
+      "retention": {
+        "events": {
+          "keep": "days",
+          "days": 90
+        },
+        "content": {
+          "keep": "until-deleted"
+        }
+      },
+      "protectedPaths": [".github/**"],
+      "approvalPolicy": {
+        "destructive": {
+          "requiredFor": ["owner", "operator", "contributor"],
+          "approvers": ["owner", "operator", "contributor"]
+        },
+        "protected-path": {
+          "requiredFor": ["operator", "contributor"],
+          "approvers": ["owner", "operator"]
+        },
+        "lease-break": {
+          "requiredFor": [],
+          "approvers": ["owner", "operator"]
+        },
+        "role-change": {
+          "requiredFor": [],
+          "approvers": ["owner"]
+        }
+      },
+      "briefTokenBudget": 1500
+    },
+    "members": [
+      {
+        "name": "ana",
+        "role": "owner"
+      },
+      {
+        "name": "vic",
+        "role": "viewer"
+      }
+    ]
+  },
+  "clients": [
+    {
+      "name": "vic-claude",
+      "member": "vic",
+      "client": "claude-code",
+      "sessionId": "s_vic"
+    }
+  ],
+  "steps": [
+    {
+      "id": "vic-starts",
+      "kind": "hook",
+      "client": "vic-claude",
+      "fixture": "SessionStart/startup.json",
+      "payload": {
+        "hook_event_name": "SessionStart",
+        "session_id": "s_vic"
+      },
+      "expect": {
+        "decision": "allow",
+        "events": [
+          {
+            "kind": "session.started",
+            "actor_id": "agent:claude-code:s_vic",
+            "on_behalf_of": "human:vic",
+            "data": {
+              "sessionId": "s_vic",
+              "client": "claude-code",
+              "resumed": false
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "vic-reads",
+      "kind": "hook",
+      "client": "vic-claude",
+      "fixture": "PreToolUse/read.json",
+      "payload": {
+        "hook_event_name": "PreToolUse",
+        "session_id": "s_vic",
+        "tool_use_id": "toolu_vic_read"
+      },
+      "expect": {
+        "decision": "allow",
+        "events": [
+          {
+            "kind": "tool.decided",
+            "actor_id": "agent:claude-code:s_vic",
+            "on_behalf_of": "human:vic",
+            "data": {
+              "callId": "toolu_vic_read",
+              "decision": "allow",
+              "code": null
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "vic-edits",
+      "kind": "hook",
+      "client": "vic-claude",
+      "fixture": "PreToolUse/edit.json",
+      "payload": {
+        "hook_event_name": "PreToolUse",
+        "session_id": "s_vic",
+        "tool_use_id": "toolu_vic_edit"
+      },
+      "expect": {
+        "decision": "deny",
+        "events": [
+          {
+            "kind": "tool.decided",
+            "actor_id": "agent:claude-code:s_vic",
+            "on_behalf_of": "human:vic",
+            "data": {
+              "callId": "toolu_vic_edit",
+              "decision": "deny",
+              "code": "roleDenied"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "vic-deletes",
+      "kind": "hook",
+      "client": "vic-claude",
+      "fixture": "PreToolUse/bash-destructive.json",
+      "payload": {
+        "hook_event_name": "PreToolUse",
+        "session_id": "s_vic",
+        "tool_use_id": "toolu_vic_rm"
+      },
+      "expect": {
+        "decision": "deny",
+        "events": [
+          {
+            "kind": "tool.decided",
+            "actor_id": "agent:claude-code:s_vic",
+            "on_behalf_of": "human:vic",
+            "data": {
+              "callId": "toolu_vic_rm",
+              "decision": "deny",
+              "code": "roleDenied"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "vic-claims-by-tool",
+      "kind": "mcp",
+      "client": "vic-claude",
+      "tool": "claim_paths",
+      "args": {
+        "globs": ["src/**"]
+      },
+      "expect": {
+        "decision": "deny",
+        "code": "roleDenied",
+        "events": []
+      }
+    },
+    {
+      "id": "vic-claims-in-terminal",
+      "kind": "cli",
+      "member": "vic",
+      "args": ["claim", "src/**"],
+      "expect": {
+        "decision": "deny",
+        "code": "roleDenied",
+        "events": []
+      }
+    },
+    {
+      "id": "vic-nudges",
+      "kind": "mcp",
+      "client": "vic-claude",
+      "tool": "send_nudge",
+      "args": {
+        "toMemberId": "{{member:ana}}",
+        "text": "Please let me edit"
+      },
+      "expect": {
+        "decision": "deny",
+        "code": "roleDenied",
+        "events": []
+      }
+    }
+  ]
+}
