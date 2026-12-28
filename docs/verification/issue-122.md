@@ -63,3 +63,82 @@ None.
 ### Verdict
 
 **Pass, no blockers.** No gate is removed or weakened: every break made `scripts/kc verify`, `--fast` and `scripts/kc test` exit 1 and report `failed`, `not_run` stays `not_run` with its exact command, and the CI matrix, workflow rules, `AGENTS.md` constraints and agent rules are intact. One local check is open: `mutants` did not finish here within the time box on a loaded machine (`not_run`); its full-verify row failed only on the known flaky `doctor.test.ts` baseline. The notes, 1 and 5 above all, are worth a follow-up but do not block.
+
+## Check of #123 since 8ceed89 (head 5770380)
+
+Scope: commits 8b9c370, 5499cac, c62966b and the merge of `main` at f752237. Checked on macOS, Node 22, under heavy load. Every break was made in a throwaway copy and restored, and the tree was clean afterwards.
+
+### Checks
+
+| Check                                                                              | Result                                                                        | Command                                                                                                                                                         |
+| ---------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Kit unit tests (8 files, 595 tests)                                                | passed                                                                        | `node --disable-warning=ExperimentalWarning --import ./scripts/test-setup/no-network.mjs --test --test-concurrency=1 --test-reporter=tap scripts/kit/*.test.ts` |
+| Typecheck                                                                          | passed                                                                        | `npx tsc -p . --noEmit`                                                                                                                                         |
+| Lint                                                                               | passed                                                                        | `scripts/kc verify --only lint`                                                                                                                                 |
+| Workflow rules                                                                     | passed                                                                        | `scripts/kc verify --only workflow-rules`                                                                                                                       |
+| Duplicate mutant ids                                                               | passed (none)                                                                 | `scripts/kc mutants --list 2>&1 \| awk '{print $1}' \| sort \| uniq -d`                                                                                         |
+| Mutants of this change                                                             | not_run                                                                       | No new or changed catalogue entries. The runner reads catalogues only from `packages/*/mutants.ts`. The kit breaks below were applied by hand instead.          |
+| Synthetic type error makes typecheck fail                                          | passed (exit 1, error line and log path printed, command shown)               | `scripts/kc verify --only typecheck`                                                                                                                            |
+| Synthetic lint and format error makes lint fail                                    | passed (exit 1, offending file shown, command shown)                          | `scripts/kc verify --only lint`                                                                                                                                 |
+| A failing test after 40 MB of noise                                                | passed (exit 1, test named with its error, "bytes not read" note)             | `scripts/kc test <synthetic file>`                                                                                                                              |
+| A test file that fails to import, and one that throws at the top level             | passed (exit 1, cause printed under `printed:`, terminal link codes stripped) | `scripts/kc test <synthetic file>`                                                                                                                              |
+| A test file with no tests (relative, `./`, absolute, folder, and from a subfolder) | passed (exit 1, `no tests in: ...`)                                           | `scripts/kc test <path>`                                                                                                                                        |
+| Full `scripts/kc verify`                                                           | not_run                                                                       | as instructed                                                                                                                                                   |
+| Linux                                                                              | not_run                                                                       | as instructed                                                                                                                                                   |
+
+#### Hand-applied breaks (each one run against the named test file)
+
+| Break                                               | Result                                                                |
+| --------------------------------------------------- | --------------------------------------------------------------------- |
+| Excerpt keeps only the end (`start = 0`)            | caught: excerpt.test.ts "keeps its start as well as its end"          |
+| Long lines not cut                                  | caught: "a long line is cut…"                                         |
+| Cause of a file-level failure not attached          | caught: "a test file that fails outside a test shows what it printed" |
+| OSC (link) codes not stripped                       | caught: "link escape codes are removed…"                              |
+| `topLevelPasses` matches indented `ok` lines        | caught                                                                |
+| `topLevelPasses` keeps TODO and SKIP                | caught                                                                |
+| `readLog` drops the end of a large log              | caught: checks.test.ts tests 9 and 10                                 |
+| `readLog` ignores its size limit                    | caught: tests 9 and 10                                                |
+| A failed command prints no report                   | caught: 5 tests                                                       |
+| The "bytes not read" note is dropped                | caught: test 10                                                       |
+| `kc test` ignores empty test files                  | caught: "kc test fails a test file that holds no tests"               |
+| `.test.ts` filter removed from the empty-file check | survived (see note 2). Only makes `kc test` fail more often.          |
+| `renderRecord` inverts "Checks run"                 | caught: report.test.ts                                                |
+| `record` never sets `checksRunAt`                   | caught: "a record reuses a full verify of the same commit…"           |
+
+### Blockers
+
+None.
+
+### Notes
+
+1. `scripts/kit/checks.ts:66` (`LOG_BYTES` = 32 MiB, `readLog`). For a log over 32 MiB, `readLog` reads only the first 8 MiB and the last 24 MiB. When a failing test's TAP report falls in the part it skips, the excerpt doesn't name that test. Scenario: `a1.test.ts` prints 12 MB and then fails, and `b2.test.ts` prints 30 MB afterwards. `scripts/kc test` exits 1 and shows `1 failed` in the totals, the "8637675 bytes in the middle of the log were not read" note and the log path, but the excerpt shows only noise. So a failure never looks like a pass. At 8ceed89 the whole file was read and the test was named. V8 can hold a string of about 512 MiB, so 32 MiB is far below what forces a cut. The owner asked for this behaviour (note 3), so it is not a blocker. Two possible fixes: raise the limit, or scan the skipped middle for `not ok` lines.
+2. `scripts/kit/main.ts:279`. Without the `.test.ts` filter, no test fails. That direction only widens the "empty file" detection, so it can cause false failures but never a false pass. It is untested, not unsafe.
+3. Item 1 (diff). Apart from `main`'s files, the PR's own commits change exactly these 13 files:
+   - the two skills
+   - `.github/workflows/ci.yml`
+   - `AGENTS.md`
+   - `docs/brief.md`
+   - `docs/verification/issue-122.md`
+   - `scripts/kit/{checks,excerpt,main,report}.ts` and their tests
+
+   `docs/verification/issue-122.md` is the earlier verification record (5499cac). The PR body names it, and it holds no private data. The merge is clean:
+   - `git show --cc` shows only the `ci.yml` header hunk.
+   - The files the merge brought are exactly `main`'s changes.
+   - `scripts/kit/mutants.ts` and `mutants.test.ts` match `main`.
+4. Item 3 (`ci.yml`). The header lists `KC-001, KC-004, KC-123, KC-145, KC-149, issue #122`. `timeout-minutes: 45` is kept. The log step uses `if: failure() || cancelled()`, uses no secret and no network, and only `cat`s a local file.
+5. Item 4 (`AGENTS.md` and skills). Every removed line comes back in the same place, reflowed and extended. No rule was removed or weakened: verification by a non-author, never merging, no secrets, not_run and the rest are untouched. The named commands exist and work:
+   - `scripts/kc test`
+   - `scripts/kc verify --only typecheck` and `--only lint`
+   - `npm run format`
+   - `scripts/kc record … --fresh`
+   - the "Checks run" line
+   - `npm run build:hooks -w @koalacode/adapter-shared` (from `main`)
+6. Item 5 (`docs/brief.md` §14). The added line only records practice already on `main`:
+   - commit subjects such as `Issue #96: …` and `Issue #60: …`
+   - branches such as `clients/issue-96-refusal-exits`
+   - records such as `docs/verification/issue-25.md` … `issue-96.md`
+
+   No code on `main` enforces or forbids the form. The line changes no scope or rule. The brief is the owner's, and the PR says so.
+7. `runTests` cannot turn a failure into a pass: the status still comes from the exit code, and the new empty-file check only adds failures. `failureReport` catches read errors and still returns `failed`.
+
+**Verdict: passed.**
