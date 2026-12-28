@@ -8,32 +8,32 @@
 
 ## Checks
 
-| Check | Result | Command | Reason |
-| --- | --- | --- | --- |
-| typecheck | passed | `npm run --silent typecheck` | exit 0 |
-| lint | passed | `npx biome check .` | 1 info, in a file this PR does not touch |
-| no-credentials | passed | `scripts/kc verify --only no-credentials` | 434 files scanned |
-| no-model-calls | passed | `scripts/kc verify --only no-model-calls` | 434 files scanned |
-| cli, adapter, mcp tests | passed | `T --test-concurrency=3 <files>` | 326 passed, 0 failed, 1 skipped |
-| join tests, 5 times | passed | `T packages/cli/test/join.test.ts` | 14 of 14 each time, load average 11 to 16. See note 1 |
-| new mutant | passed | by hand, see breaks | killed |
-| default deadline unchanged | passed | own script, silent stub, no `timeoutMs` | exit 3, reason `timeout`, after 10.1 s and 10.2 s |
-| not settable by a person | passed | own script and reading | see below |
+| Check                      | Result  | Command                                   | Reason                                                                           |
+| -------------------------- | ------- | ----------------------------------------- | -------------------------------------------------------------------------------- |
+| typecheck                  | passed  | `npm run --silent typecheck`              | exit 0                                                                           |
+| lint                       | passed  | `npx biome check .`                       | 1 info, in a file this PR does not touch                                         |
+| no-credentials             | passed  | `scripts/kc verify --only no-credentials` | 434 files scanned                                                                |
+| no-model-calls             | passed  | `scripts/kc verify --only no-model-calls` | 434 files scanned                                                                |
+| cli, adapter, mcp tests    | passed  | `T --test-concurrency=3 <files>`          | 326 passed, 0 failed, 1 skipped                                                  |
+| join tests, 5 times        | passed  | `T packages/cli/test/join.test.ts`        | 14 of 14 each time, load average 11 to 16. See note 1                            |
+| new mutant                 | passed  | by hand, see breaks                       | killed                                                                           |
+| default deadline unchanged | passed  | own script, silent stub, no `timeoutMs`   | exit 3, reason `timeout`, after 10.1 s and 10.2 s                                |
+| not settable by a person   | passed  | own script and reading                    | see below                                                                        |
 | full verify, mutant runner | not_run | `scripts/kc verify`, `scripts/kc mutants` | machine overloaded. CI: all 18 jobs pass on macOS and Ubuntu (`gh pr checks 93`) |
 
 **Who can set it.** `packages/cli/src/main.ts` builds `Io` without `timeoutMs`, and nothing reads it from the environment or a flag. `--timeoutMs` and `--timeout-ms` are refused with exit 2. Setting `TIMEOUT_MS`, `timeoutMs` and `KOALA_TIMEOUT_MS` in the environment left the deadline at 10 s. Only `join` uses the new field.
 
 ## Breaks
 
-| Break | Result | Test that failed |
-| --- | --- | --- |
-| mutant `cli.join.timeout` | killed | "gives up when the room does not answer in time" |
-| `Io.timeoutMs` not passed to the command | killed | same |
-| timeout reported as `no-connection` | killed | same |
-| room denials reported as unreachable | killed | "reports a used invite" |
-| invite code not hidden in errors | killed | "reports a used invite" |
-| product default 10 s becomes 1 ms | **survived** | none in `join.test.ts` |
-| stub ignores `keepAlive: false` | **survived** | none in `join.test.ts` |
+| Break                                    | Result       | Test that failed                                 |
+| ---------------------------------------- | ------------ | ------------------------------------------------ |
+| mutant `cli.join.timeout`                | killed       | "gives up when the room does not answer in time" |
+| `Io.timeoutMs` not passed to the command | killed       | same                                             |
+| timeout reported as `no-connection`      | killed       | same                                             |
+| room denials reported as unreachable     | killed       | "reports a used invite"                          |
+| invite code not hidden in errors         | killed       | "reports a used invite"                          |
+| product default 10 s becomes 1 ms        | **survived** | none in `join.test.ts`                           |
+| stub ignores `keepAlive: false`          | **survived** | none in `join.test.ts`                           |
 
 The used-invite test still fails when its behaviour is broken, so the longer deadline does not hide a real fault.
 
@@ -60,7 +60,6 @@ None.
 ## Verdict
 
 **passed**
-
 
 ---
 
