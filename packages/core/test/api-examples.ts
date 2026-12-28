@@ -338,6 +338,7 @@ export const EXAMPLES: Examples = {
     request: null,
     response: { items: [task], nextCursor: null },
   },
+  'GET /v1/tasks/{id}': { request: null, response: task },
   'POST /v1/tasks': {
     request: { title: task.title, text: task.text, globs: task.globs },
     response: task,

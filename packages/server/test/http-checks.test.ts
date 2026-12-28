@@ -65,6 +65,7 @@ const ANSWERED: Endpoint[] = [
   'GET /v1/decisions',
   'POST /v1/decisions',
   'GET /v1/tasks',
+  'GET /v1/tasks/{id}',
   'POST /v1/tasks',
   'PATCH /v1/tasks/{id}',
   'GET /v1/handoffs',

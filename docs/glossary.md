@@ -10,6 +10,8 @@ See also [how it works](how-it-works.md).
 - **Room:** one project's shared space on one server.
 - **Room server:** the program one member runs to hold the room. It never calls a model.
 - **Member:** a person in the room.
+- **Setup code:** a one-time code the room server prints on its own terminal before the room
+  exists. `koala init` uses it to create the room on that computer. It is never sent to members.
 - **Invite:** a single-use link that lets a new member join. It lasts 72 hours.
 - **Room token:** the secret your machine uses to prove to the server who you are. It is not your
   Claude or ChatGPT login.
@@ -33,8 +35,10 @@ only.
 - **Lease:** a temporary hold on some files, so that two agents don't edit them at once. You need one
   to edit. It lasts 60 minutes unless you ask otherwise, and at most 8 hours.
 - **Claim:** to take a lease. Releasing gives it back.
-- **Pending lease:** a lease kept for one member while work changes hands. The server refuses
-  other members' edits to those files until that member takes it over or it expires.
+- **Pending lease:** a lease kept for one member, while work changes hands or after they claim files
+  with `koala claim` in their own terminal. The server refuses other members' edits to those files
+  until one of that member's sessions takes it over or it expires, after 30 minutes unless asked
+  otherwise.
 - **Fence:** a number that goes up each time a lease is granted. When a hook asks about an
   edit that shows an old number, the server refuses it. Some shell commands, a switched-off hook or
   the `open` failMode can get past this: see [what it cannot do](how-it-works.md#what-it-cannot-do).
@@ -92,6 +96,8 @@ as unreachable.
 ## Parts you install
 
 - **Hook:** a point where Claude Code or Codex runs another program, for example before using a tool.
+- **Adapter:** the koalacode part for one client: its hooks and MCP server set up for Claude Code
+  or Codex.
 - **MCP server:** the add-on that gives your agent its room tools, such as claiming files.
 - **`koala`:** the command you type. `koalacode` is another name for it.
 - **Dashboard:** a small web page, served by the room server, showing activity, leases, tasks and

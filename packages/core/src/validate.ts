@@ -392,6 +392,7 @@ const REQUESTS: {
   }),
 
   'GET /v1/tasks': null,
+  'GET /v1/tasks/{id}': null,
   'POST /v1/tasks': object<RequestOf<'POST /v1/tasks'>>({
     title: line(LIMITS.title),
     text: { optional: longText(LIMITS.itemText) },
@@ -516,6 +517,7 @@ const QUERIES: {
     ...page,
     state: param(oneOf(...TASK_STATES)),
     assigneeId: param(id),
+    branch: param(branch),
   },
   'GET /v1/handoffs': {
     ...page,

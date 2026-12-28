@@ -345,10 +345,11 @@ export interface Api {
   };
 
   'GET /v1/tasks': {
-    query: PageQuery & { state?: TaskState; assigneeId?: Id };
+    query: PageQuery & { state?: TaskState; assigneeId?: Id; branch?: string };
     request: NoBody;
     response: Page<Task>;
   };
+  'GET /v1/tasks/{id}': { query: null; request: NoBody; response: Task };
   'POST /v1/tasks': {
     query: null;
     request: { title: string; text?: string; globs?: RepoGlob[]; assigneeId?: Id };
@@ -500,6 +501,7 @@ export const ENDPOINTS: Readonly<Record<Endpoint, EndpointRule>> = {
   'GET /v1/decisions': everyone,
   'POST /v1/decisions': editors,
   'GET /v1/tasks': everyone,
+  'GET /v1/tasks/{id}': everyone,
   'POST /v1/tasks': editors,
   'PATCH /v1/tasks/{id}': editors,
   'GET /v1/handoffs': everyone,

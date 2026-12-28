@@ -1096,7 +1096,9 @@ Response:
 
 **Who:** every role.
 
-Newest first. Filter with `state` and `assigneeId`.
+Newest first. Filter with `state`, `assigneeId` and `branch`. Together they narrow the list. `branch` is
+the exact name, and several tasks can have the same one. Names are stored without secrets, so two that
+differ only in a secret match each other. This filter needs version 1.2.
 
 Example query: `?state=open`
 
@@ -1120,6 +1122,32 @@ Response:
     }
   ],
   "nextCursor": null
+}
+```
+
+### `GET /v1/tasks/{id}`
+
+**Who:** every role.
+
+One task. Needs version 1.2.
+
+Errors: `notFound`.
+
+Response:
+
+```json
+{
+  "createdBy": "human:m_ana",
+  "onBehalfOf": "human:m_ana",
+  "createdAt": "2027-03-04T09:05:00.000Z",
+  "id": "t_1",
+  "title": "Add the booking endpoint",
+  "text": "Return 409 when the slot is taken.",
+  "state": "open",
+  "assigneeId": null,
+  "globs": ["src/api/**"],
+  "branch": null,
+  "updatedAt": "2027-03-04T09:05:00.000Z"
 }
 ```
 
@@ -2345,8 +2373,8 @@ characters, as it was sent. If redaction makes a text longer than its limit, the
 | A daily cap                                       | 1,000,000                            |
 | Levels of sub-agents under a session              | 8                                    |
 
-## Planned additions
+## The audit
 
-These will be added without changing anything above:
-
-- what `koala audit` needs to compare git history with the log (KC-122).
+`koala audit` needs no endpoint of its own. The client reads the whole log as an owner or operator, checks its
+chain with `verifyChain`, and gives it to `audit` in `packages/core` together with the git history (D-123). Where
+commits are missing, as in a shallow clone, the audit says `unknown` instead of guessing.
