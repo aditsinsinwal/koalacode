@@ -1,5 +1,5 @@
 /**
- * KC-110. KC-111. KC-112. KC-113. KC-114. KC-119. KC-125. KC-126. KC-127. KC-128. KC-130. KC-132. KC-133. KC-136. KC-137. KC-147. Pure data. Reads only the literal changes below, one per fresh copy.
+ * KC-110. KC-111. KC-112. KC-113. KC-114. KC-119. KC-125. KC-126. KC-127. KC-128. KC-130. KC-131. KC-132. KC-133. KC-136. KC-137. KC-147. Pure data. Reads only the literal changes below, one per fresh copy.
  */
 import type { Mutant } from '../../scripts/kit/mutants.ts';
 
@@ -1025,5 +1025,32 @@ export const serverMutants = [
     '[',
     'Show the whole list for a query that the API refuses.',
     'dashboard-lists',
+  ),
+  change(
+    'dashboard.leak-handoff',
+    'channel filter on each read path',
+    'routes/handoffs',
+    '.filter((handoff) => canSeeHandoff(handoff, viewer))',
+    '',
+    'Show private handoffs to everyone who opens the dashboard.',
+    'dashboard-private',
+  ),
+  change(
+    'dashboard.leak-event',
+    'channel filter on each read path',
+    'record',
+    'if (isVisible(event, member)) yield event;',
+    'yield event;',
+    'Show private events to everyone who opens the dashboard.',
+    'dashboard-private',
+  ),
+  change(
+    'dashboard.leak-cursor',
+    'channel filter on each read path',
+    'record',
+    'return event !== null && isVisible(event, member) ? event : null;',
+    'return event;',
+    'Let an address tell that a hidden event exists.',
+    'dashboard-private',
   ),
 ];
