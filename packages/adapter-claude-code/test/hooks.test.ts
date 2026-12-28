@@ -201,6 +201,7 @@ test('a second refusal, or no answer the second time, stays a denial', async (t)
 test('on principalUnresolved it registers the session and sub-agent and retries once', async (t) => {
   const s = await setup(t);
   await s.run('SessionStart/startup');
+  await s.run('SubagentStart/explore');
   s.stub.seen.length = 0;
   s.script('POST /v1/decide', denial('principalUnresolved'));
   const out = output(await s.run('PreToolUse/subagent-read'));
