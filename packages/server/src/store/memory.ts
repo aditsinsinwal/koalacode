@@ -1,5 +1,5 @@
 /**
- * KC-119. The goal, decisions, tasks, handoffs and nudges inside a transaction (D-115).
+ * KC-119. KC-121. The goal, decisions, tasks, handoffs and nudges inside a transaction (D-115).
  *
  * Reads and writes: the store's file, through a `Connection`. It gives out private items too, so the
  * caller has to filter them.
@@ -36,6 +36,11 @@ const handoffFrom = ({ toMemberId, toClient, leaseIds, ...rest }: HandoffRow): H
   to: { memberId: toMemberId, client: toClient },
   leaseIds: JSON.parse(leaseIds) as Id[],
 });
+
+const DELETED = {
+  title: 'Deleted decision',
+  text: 'It replaced an earlier decision. Its text was deleted when its author was forgotten.',
+};
 
 /** Every list is newest first. */
 export class MemoryReads {
@@ -77,6 +82,34 @@ export class MemoryReads {
 }
 
 export class MemoryWrites extends MemoryReads {
+  /**
+   * All that a member wrote, whoever it was for. Returns how many items went. A decision that replaced
+   * someone else's leaves its place without its text, or the old one would count again (D-130, 2).
+   */
+  deleteAllBy(memberId: Id): number {
+    const replacing = this.db.all<{ seq: number } & Omit<Decision, 'title' | 'text'>>(
+      `select seq, id, ${AUTHORSHIP}, supersedes from decisions
+       where member_id = ? and supersedes in (select id from decisions where member_id <> ?)`,
+      ...[memberId, memberId],
+    );
+    const count = this.#deleteRowsBy(memberId);
+    for (const { seq, id, createdBy, onBehalfOf, createdAt, supersedes } of replacing) {
+      this.db.runOne(
+        `insert into decisions
+           (seq, id, created_by, on_behalf_of, created_at, title, text, supersedes)
+         values (?, ?, ?, ?, ?, ?, ?, ?)`,
+        ...[seq, id, createdBy, onBehalfOf, createdAt, DELETED.title, DELETED.text, supersedes],
+      );
+    }
+    return count;
+  }
+
+  #deleteRowsBy(memberId: Id): number {
+    return ['goal', 'decisions', 'tasks', 'handoffs', 'nudges']
+      .map((table) => this.db.run(`delete from ${table} where member_id = ?`, memberId))
+      .reduce((sum, count) => sum + count, 0);
+  }
+
   /** Replaces the one before it. */
   saveGoal({ createdBy, onBehalfOf, createdAt, text }: Goal): void {
     this.db.runOne(
