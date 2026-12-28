@@ -111,10 +111,10 @@ function loadToken(place: Place, store: TokenStore, system: System): ConfigResul
   return keychain.load(place.account);
 }
 
-export function loadConnection(
+export function loadRoom(
   cwd: string,
-  system: System = thisSystem(),
-): ConfigResult<Connection & { tokenStore: TokenStore }> {
+  system: System,
+): ConfigResult<{ record: RoomRecord; place: Place }> {
   try {
     const place = locate(cwd, system);
     if (!place.ok) return place;
@@ -123,7 +123,21 @@ export function loadConnection(
     const record =
       file.state === 'read' ? parseRecord(file.text, place.value.commonDir) : undefined;
     if (!record) return fail('configInvalid');
-    const token = loadToken(place.value, record.tokenStore, system);
+    return { ok: true, value: { record, place: place.value } };
+  } catch {
+    return fail('configDirUnusable');
+  }
+}
+
+export function loadConnection(
+  cwd: string,
+  system: System = thisSystem(),
+): ConfigResult<Connection & { tokenStore: TokenStore }> {
+  try {
+    const saved = loadRoom(cwd, system);
+    if (!saved.ok) return saved;
+    const { place, record } = saved.value;
+    const token = loadToken(place, record.tokenStore, system);
     if (!token.ok) return token;
     const { serverUrl, room, member, expiresAt, tokenStore } = record;
     return {
@@ -210,7 +224,15 @@ export function removeConnection(
     if (!place.ok) return place;
     const { account, commonDir, tokenFile } = place.value;
     const file = readPrivateFile(place.value.record);
-    if (file.state === 'missing') return { ok: true, value: { removed: false } };
+    if (file.state === 'missing') {
+      const keychain = findKeychain(system);
+      const orphan = keychain?.load(account);
+      if (orphan?.ok && !keychain?.remove(account)) return fail('tokenStoreFailed');
+      if (!orphan?.ok && readPrivateFile(tokenFile).state === 'missing')
+        return { ok: true, value: { removed: false } };
+      removeFile(tokenFile);
+      return { ok: true, value: { removed: true } };
+    }
     const record = file.state === 'read' ? parseRecord(file.text, commonDir) : undefined;
     const keychain = findKeychain(system);
     if (record && record.tokenStore !== 'file') {
