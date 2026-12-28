@@ -127,7 +127,8 @@ export function liveDrivers(): Drivers & { log: () => string[] } {
     const exitCode = await koala([...args, '--json'], {
       cwd: box.repo,
       env: box.env,
-      ask: null,
+      // A person at their own terminal, who says yes when `koala approve` or `deny` asks (#131).
+      ask: async () => 'yes',
       timeoutMs: CHILD_MS,
       stdout: (text) => {
         stdout += text;
