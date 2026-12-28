@@ -1,5 +1,6 @@
 /**
- * KC-224. KC-226. KC-233. Pure data. Reads only the literal changes below, one per fresh copy.
+ * KC-224. KC-226. KC-233. KC-265. Issue #81. Issue #85. Pure data. Reads only the literal changes below,
+ * one per fresh copy.
  */
 import type { Mutant } from '../../scripts/kit/mutants.ts';
 
@@ -132,6 +133,50 @@ export const sendMutants = [
     'Wait forever for an answer that has no body.',
     'http',
   ),
+  ...[
+    ['cli', 'packages/cli/test/proxy.test.ts'],
+    ['mcp', 'packages/mcp/test/main.test.ts'],
+  ].map(
+    ([user = '', test = '']): Mutant => ({
+      id: `cli.client-fetch.${user}`,
+      gate: 'no proxy',
+      file: 'packages/cli/src/client/index.ts',
+      search: 'options.fetch ?? SEND',
+      replacement: 'options.fetch ?? globalThis.fetch',
+      description: `Send the ${user} requests with fetch, which can follow a proxy (issue #85).`,
+      test,
+    }),
+  ),
+  {
+    id: 'cli.client-fetch.init',
+    gate: 'no proxy',
+    file: 'packages/cli/src/init.ts',
+    search: 'createClient({ ...options, serverUrl, token: setup.value })',
+    replacement:
+      'createClient({ ...options, serverUrl, token: setup.value, fetch: globalThis.fetch })',
+    description: 'Send the setup code with fetch, which can follow a proxy (issue #85).',
+    test: 'packages/cli/test/proxy.test.ts',
+  },
+  {
+    id: 'cli.client-fetch.init-owner',
+    gate: 'no proxy',
+    file: 'packages/cli/src/init.ts',
+    search:
+      "const options = { client: 'cli', timeoutMs: 10_000, correlationId: randomUUID() } as const;",
+    replacement:
+      "const options = { client: 'cli', timeoutMs: 10_000, correlationId: randomUUID(), fetch: globalThis.fetch } as const;",
+    description: 'Send every init request, with the owner token, by fetch (issue #85).',
+    test: 'packages/cli/test/proxy.test.ts',
+  },
+  {
+    id: 'cli.client-fetch.everyday',
+    gate: 'no proxy',
+    file: 'packages/cli/src/everyday.ts',
+    search: '        timeoutMs: 10000,\n',
+    replacement: '        timeoutMs: 10000,\n        fetch: globalThis.fetch,\n',
+    description: 'Send the everyday commands with fetch, which can follow a proxy (issue #85).',
+    test: 'packages/cli/test/proxy.test.ts',
+  },
   ...['claude-code', 'codex'].map(
     (adapter): Mutant => ({
       id: `cli.hook-fetch.${adapter}`,
@@ -142,6 +187,39 @@ export const sendMutants = [
       description: 'Send the hook requests with fetch again.',
       test: `packages/adapter-${adapter}/test/hooks.test.ts`,
     }),
+  ),
+];
+
+export const joinMutants: Mutant[] = [
+  {
+    id: 'cli.join.timeout',
+    gate: 'join deadline',
+    file: 'packages/cli/src/join.ts',
+    search: 'timeoutMs: timeoutMs ?? TIMEOUT_MS',
+    replacement: 'timeoutMs: TIMEOUT_MS',
+    description: 'Ignore the deadline the command was given (issue #68).',
+    test: 'packages/cli/test/join.test.ts',
+  },
+];
+
+export const idMutants = [
+  change(
+    'id.path',
+    'ids checked as core does',
+    'index',
+    "parseId('id', args.id).ok",
+    "/^[A-Za-z0-9_-]{1,64}$/.test(args.id ?? '')",
+    'Send a path id that redaction would change.',
+    'client',
+  ),
+  change(
+    'id.header',
+    'ids checked as core does',
+    'index',
+    'parseId(name, value).ok',
+    '/^[A-Za-z0-9_-]{1,64}$/.test(value)',
+    'Send a session, sub-agent or correlation id that redaction would change.',
+    'client',
   ),
 ];
 
@@ -164,7 +242,7 @@ export const sessionMutants = [
   ),
   session(
     'marker-value',
-    'CLAUDE_MARKERS.some((name) => env[name] !== undefined)',
+    'has(CLAUDE_MARKERS)',
     "CLAUDE_MARKERS.some((name) => env[name] === '1' || name === 'CLAUDE_CODE_SESSION_ID' && env[name] !== undefined)",
     'only the value 1 counts as a Claude Code marker',
   ),
@@ -173,6 +251,18 @@ export const sessionMutants = [
     "parseId('sessionId', sessionId).ok",
     '/^[A-Za-z0-9_-]{1,64}$/.test(sessionId)',
     'a session id that redaction would change is sent',
+  ),
+  session(
+    'plugin-marker',
+    'return has(PLUGIN_MARKERS)',
+    'return false',
+    'a plugin hook with only the plugin variables is taken for a person',
+  ),
+  session(
+    'codex-next',
+    "if (has(CODEX_MARKERS)) return { ok: false, code: 'agentShell' };",
+    "if (has(CODEX_MARKERS)) return { ok: false, code: 'sessionUnusable' };",
+    'a Codex shell is told to start a new session',
   ),
 ];
 
@@ -305,4 +395,368 @@ export const commandMutants = [
     description: 'output piped to a pager is not wrapped',
     test: 'packages/cli/test/everyday.test.ts',
   },
+];
+
+/** KC-261: docs/troubleshooting.md quotes the sentences the code prints. */
+function sentence(id: string, file: string, search: string, replacement: string): Mutant {
+  return {
+    id: `cli.sentence.${id}`,
+    gate: 'troubleshooting quotes printed sentences',
+    file,
+    search,
+    replacement,
+    description:
+      'A printed sentence changes, and the troubleshooting page still quotes the old one.',
+    test: 'packages/cli/test/troubleshooting.test.ts',
+  };
+}
+export const sentenceMutants = [
+  sentence(
+    'token-missing',
+    'packages/cli/src/errors.ts',
+    "'Your sign-in for this room is no longer stored on this computer.'",
+    "'Your sign-in for this room is gone from this computer.'",
+  ),
+];
+
+/** KC-265: `koala dashboard` prints a one-time sign-in link, and nothing else holds its code. */
+function dashboard(
+  id: string,
+  file: string,
+  search: string,
+  replacement: string,
+  description: string,
+  test = 'dashboard',
+): Mutant {
+  return {
+    id: `cli.dashboard.${id}`,
+    gate: 'koala dashboard prints only its one-time link',
+    file: `packages/cli/src/${file}.ts`,
+    search,
+    replacement,
+    description,
+    test: `packages/cli/test/${test}.test.ts`,
+  };
+}
+export const dashboardMutants = [
+  dashboard(
+    'version',
+    'client/index',
+    "'Koala-Version': NEEDS[endpoint] ?? CONTRACT,",
+    "'Koala-Version': CONTRACT,",
+    'Ask for a link with version 1.0, which a 1.3 room refuses.',
+  ),
+  dashboard(
+    'version-all',
+    'client/index',
+    "'Koala-Version': NEEDS[endpoint] ?? CONTRACT,",
+    "'Koala-Version': '1.3',",
+    'Send 1.3 with every request, so an older room refuses them all.',
+  ),
+  dashboard(
+    'people',
+    'dashboard',
+    '  peopleOnly: true,',
+    '  peopleOnly: false,',
+    "Let an agent's shell ask for a link, which would put it in the transcript.",
+  ),
+  dashboard(
+    'shape',
+    'dashboard',
+    'const CODE = /^dash_[A-Za-z0-9_-]{32,256}$/;',
+    'const CODE = /^[^]+$/;',
+    'Print a code of any shape.',
+  ),
+  dashboard(
+    'shape-length',
+    'dashboard',
+    '[A-Za-z0-9_-]{32,256}$/;',
+    '[A-Za-z0-9_-]{1,256}$/;',
+    'Print a code shorter than any the server makes.',
+  ),
+  dashboard(
+    'token',
+    'dashboard',
+    "code.includes('kc_') || isToken(code)",
+    'isToken(code)',
+    'Print a code that holds a room token.',
+  ),
+  dashboard(
+    'expiry',
+    'dashboard',
+    'link === undefined || !timestamp(expiresAt)',
+    'link === undefined',
+    'Print a link whose end the room did not say.',
+  ),
+  dashboard(
+    'base',
+    'dashboard',
+    '/dashboard/sign-in?code=',
+    '/dashboard/sign-in?c=',
+    'Print a link that is not the documented one.',
+  ),
+  dashboard(
+    'saved-url',
+    'dashboard',
+    'const link = signInLink(base, code);',
+    'const link = signInLink(serverUrl, code);',
+    'Build the link from the saved address as it is, with its trailing slash.',
+  ),
+  dashboard(
+    'refusal',
+    'dashboard',
+    'if (!result.ok) return { ok: false, error: refusal(result.error) };',
+    "if (!result.ok) return { ok: false, error: localError('internal') };",
+    "Hide the room's reason for a refusal.",
+  ),
+  dashboard(
+    'old-server',
+    'dashboard',
+    "if (code !== 'notFound' ||",
+    'if (true ||',
+    'Tell someone on a 1.1 or 1.2 room that the server does not offer this, not that it is too old.',
+  ),
+  dashboard(
+    'notice',
+    'dashboard',
+    'notice: DASHBOARD_NOTICE } };',
+    "notice: '' } };",
+    'Print the link without saying it works once, ends and must not be shared.',
+  ),
+  dashboard(
+    'json',
+    'cli',
+    'io.stdout(json ? ',
+    'io.stdout(false ? ',
+    'Print text where --json asks for JSON.',
+  ),
+  dashboard(
+    'unredacted',
+    'cli',
+    'const { signIn } = outcome;',
+    'const signIn = JSON.parse(redact(JSON.stringify(outcome.signIn)));',
+    'Hide the code in the one link that must hold it.',
+  ),
+  dashboard(
+    'redact',
+    'cli',
+    "\n    .replace(DASHBOARD_CODE, 'dash_[redacted]');",
+    ';',
+    'Show a dashboard code that a refusal echoes.',
+  ),
+  dashboard(
+    'redact-names',
+    'cli',
+    'dash_[\\w-]{32,}/g;',
+    'dash_[\\w-]*/g;',
+    'Hide every name that contains dash_, such as src/dash_board.',
+  ),
+  dashboard(
+    'proxy',
+    'dashboard',
+    'timeoutMs: context.timeoutMs ?? 10_000,',
+    'timeoutMs: context.timeoutMs ?? 10_000, fetch: globalThis.fetch,',
+    'Ask for the link with fetch, which can follow a proxy (issue #85).',
+    'proxy',
+  ),
+];
+
+/** KC-264: `koala revoke`. */
+function revoke(
+  id: string,
+  search: string,
+  replacement: string,
+  description: string,
+  file = 'revoke',
+): Mutant {
+  return {
+    id: `cli.revoke.${id}`,
+    gate: 'koala revoke',
+    file: `packages/cli/src/${file}.ts`,
+    search,
+    replacement,
+    description,
+    test:
+      id === 'client-fetch'
+        ? 'packages/cli/test/proxy.test.ts'
+        : 'packages/cli/test/revoke.test.ts',
+  };
+}
+export const revokeMutants = [
+  revoke('people', '  peopleOnly: true,', '  peopleOnly: false,', 'An agent shell may revoke.'),
+  revoke(
+    'unknown',
+    'matches.length === 1 ? matches[0] : undefined',
+    'matches[0] ?? items[1]',
+    'Guess a member when the name matches nobody.',
+  ),
+  revoke(
+    'ambiguous',
+    'if (matches.length > 1)',
+    'if (false)',
+    'Take the first of two members with the same name.',
+  ),
+  revoke('by-id', 'byId.length > 0 ? byId : ', '', 'Match only by name, never by id.'),
+  revoke(
+    'forgotten',
+    "items.filter((item) => item.state !== 'forgotten')",
+    'items',
+    'Revoke a forgotten member, who is no longer an item.',
+  ),
+  revoke(
+    'name-check',
+    'if (!MEMBER_NAME.test(member.name))',
+    'if (false)',
+    'Print whatever name the server sent, escape sequences and tokens included.',
+  ),
+  revoke(
+    'self',
+    'if (member.id === me.id)',
+    'if (false)',
+    'Let the owner revoke the token it needs.',
+  ),
+  revoke(
+    'sole-owner',
+    'otherOwner\n            ?',
+    'true\n            ?',
+    'Tell a sole owner to ask another owner.',
+  ),
+  revoke(
+    'network-first',
+    '    if (!base.ok) return base;\n',
+    '',
+    'Revoke before a bad --network is refused.',
+  ),
+  revoke(
+    'confirm-skip',
+    'const agreed = await prompt.confirm(',
+    'const agreed = { ok: true as const, value: true } ?? prompt.confirm(',
+    'Revoke without asking or --yes.',
+  ),
+  revoke(
+    'confirm-decline',
+    'if (!agreed.value) return',
+    'if (false) return',
+    'Revoke after the person answered no.',
+  ),
+  revoke(
+    'no-revoke',
+    "const revoked = await client.call('POST /v1/members/{id}/revoke', { id: member.id, body: {} });",
+    'const revoked = { ok: true as const, value: { tokensRevoked: 0 } };',
+    'Issue a new invite without revoking the old token.',
+  ),
+  revoke(
+    'revoke-denied',
+    "if (error.code !== 'roomUnreachable') return { ok: false, error };",
+    "if (error.code !== 'roomUnreachable') return { ok: false, error: { ...error, message: 'The old token no longer works.' } };",
+    'Say the token no longer works when the room refused to revoke it.',
+  ),
+  revoke(
+    'revoke-unknown',
+    "if (error.code !== 'roomUnreachable') return { ok: false, error };",
+    'return { ok: false, error };',
+    'Hide that a lost revoke answer leaves the outcome unknown.',
+  ),
+  revoke(
+    'count',
+    'if (count === 0)',
+    'if (false)',
+    'Claim an old token was revoked from someone who never joined.',
+  ),
+  revoke(
+    'invite-failed',
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: the source text the mutant changes
+    ': `${done} The new invite link could not be issued. ${cause.message}`,',
+    ': cause.message,',
+    'Hide that the old token is already revoked when the invite fails.',
+  ),
+  revoke(
+    'invite-unknown',
+    'message: unknown\n',
+    'message: false\n',
+    'Hide that a lost invite answer leaves the new link unknown.',
+  ),
+  revoke(
+    'rate-limited',
+    "cause.code === 'rateLimited' ?",
+    'false ?',
+    'Lose the time a rate-limited invite must wait.',
+  ),
+  revoke(
+    'retry',
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: the source text the mutant changes
+    'next: `${first} \\`${again}\\`. ${safe}`,',
+    'next: cause.next,',
+    'Leave out how to retry the invite.',
+  ),
+  revoke(
+    'retry-prompt',
+    "const network = base.value === serverUrl ? 'local' : quoted;",
+    "const network = flags['network'] === undefined ? 'local' : quoted;",
+    'Retry with a local address when the address was typed at the prompt.',
+  ),
+  revoke(
+    'retry-local',
+    "const network = base.value === serverUrl ? 'local' : quoted;",
+    'const network = quoted;',
+    'Retry with the loopback URL, which --network refuses, in place of local.',
+  ),
+  revoke(
+    'retry-quote',
+    `base.value.replaceAll("'", "'\\\\''")`,
+    'base.value',
+    'Leave a quote in the address unescaped in the retry.',
+  ),
+  revoke(
+    'retry-dash',
+    "member.id.startsWith('-') ? '-- ' : ''",
+    "''",
+    'Retry an id that starts with a dash without `--`.',
+  ),
+  revoke(
+    'retry-id',
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: the source text the mutant changes
+    "''}${member.id}`;",
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: the source text the mutant changes
+    "''}${name}`;",
+    'Retry by name, which a rename in between would break.',
+  ),
+  revoke(
+    'revoked-null',
+    'revoked: null,',
+    'revoked: false,',
+    'Say the revoke did not happen when its answer was lost.',
+  ),
+  revoke(
+    'owner-joined',
+    " && item.state === 'active'",
+    '',
+    'Count an owner who has not joined as another owner.',
+  ),
+  revoke(
+    'invite-check',
+    'const link = invited.ok ? inviteLink(base.value, invited.value) : undefined;',
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: the source text the mutant changes
+    'const link = invited.ok ? `${base.value}/join#${invited.value.code}` : undefined;',
+    'Print whatever the server sent as an invite, a token included.',
+  ),
+  revoke(
+    'invite-token',
+    '    isToken(code) ||\n',
+    '',
+    'Take a token-shaped invite code for an invite.',
+    'init',
+  ),
+  revoke(
+    'notice',
+    '        notice: [\n          done,\n',
+    '        notice: [\n',
+    'Print the new link without saying the old token no longer works.',
+  ),
+  revoke(
+    'client-fetch',
+    '      timeoutMs: context.timeoutMs ?? 10_000,\n',
+    '      timeoutMs: context.timeoutMs ?? 10_000,\n      fetch: globalThis.fetch,\n',
+    'Send the revoke requests with fetch, which can follow a proxy (issue #85).',
+  ),
 ];

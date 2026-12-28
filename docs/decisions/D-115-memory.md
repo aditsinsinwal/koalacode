@@ -32,6 +32,9 @@ log says about private ones.
     redaction made longer than its limit is cut to the limit.
 12. **A handoff accepted outside a session keeps its leases for the person.** They get them with their next claim.
 13. **`unread=false` filters nothing**, like leaving it out.
+14. **`branch` finds the tasks with exactly that branch name**, upper and lower case apart, and all of them, since two tasks can share
+    a branch. The name asked for is redacted like a stored one, so a branch with a secret in its name is still found. Two
+    names that differ only in the secret match each other. (KC-136)
 
 ## Known limits
 

@@ -1,6 +1,6 @@
 # Server API v1
 
-Contract version: **1.1**. The exact shapes are the types in `packages/core/src/api.ts`. This page
+Contract version: **1.5**. The exact shapes are the types in `packages/core/src/api.ts`. This page
 explains how they behave. A test keeps the examples here equal to the type-checked ones.
 
 All example data is made up.
@@ -98,13 +98,15 @@ agent session. This guards against mistakes. It is not a security boundary.
 - The same filter applies to every read, the brief and counts included. An item you can't see gives
   the same `notFound` as one that does not exist.
 - Leases and approvals are always visible to every member, even from a private session, because
-  others have to work around them. They hold paths and ids, never text. The same goes for their
-  events.
+  others have to work around them. They hold paths and ids, never text. Their events
+  are `shared`, also from a private session.
 - The goal, decisions and tasks have no channel, so every member sees them. The events `goal.set`,
   `decision.recorded`, `task.created` and `task.changed` are `shared` even from a private session. So
   are `handoff.posted` and `handoff.accepted` for a `shared` handoff.
-- An event is shown whole or not at all, so that its hash can be checked. Its `causation_id` or
-  `prev_hash` may therefore name an event you can't see.
+- An event is shown whole or not at all, so that its hash can be checked. Its `prev_hash` may therefore
+  be that of an event you can't see.
+- A `causation_id` is kept only if everyone who can see the new event can also see the one it names.
+  Otherwise it is `null`.
 
 ## Endpoints
 
@@ -331,6 +333,36 @@ Response:
       "keep": "until-deleted"
     }
   }
+}
+```
+
+## Dashboard
+
+### `POST /v1/dashboard/links`
+
+**Who:** every role; people only.
+
+Makes a link that signs a browser in to the dashboard as this member. The link is
+`<server-url>/dashboard/sign-in?code=<code>`. The code is `dash_`
+and at least 32 of the characters `A-Z a-z 0-9 - _`. It works once and ends after 5 minutes. Opening the
+link doesn't use it up: the button on its page does. This needs version 1.3. The session then lasts at most 12 hours, and ends at
+once when this token no longer works.
+
+A token has at most 5 open links. A new one ends the oldest. A restart of the server ends all links and sessions.
+The pages are not part of this contract.
+
+Request:
+
+```json
+{}
+```
+
+Response:
+
+```json
+{
+  "code": "dash_example",
+  "expiresAt": "2027-03-04T09:05:00.000Z"
 }
 ```
 
@@ -609,6 +641,9 @@ Response:
 Events this member can see, oldest first. To follow the log, pass the last `event_id` you have as
 `after`. If that event has been pruned, or you can't see it, the answer is `notFound`: start again
 without `after`.
+
+With `order=newest`, the newest events come first, and `after` goes on to older ones. `order=oldest` is
+the default. In both, `more` says whether there are more events in that direction. `order` needs version 1.4.
 
 **The hash chain.** `hash` is `sha256:` and the hex SHA-256 of the UTF-8 text
 `koalacode-event-1`, a line feed, and the event without its `hash` field, written as canonical JSON
@@ -1065,7 +1100,9 @@ Response:
 
 **Who:** every role.
 
-Newest first. Filter with `state` and `assigneeId`.
+Newest first. Filter with `state`, `assigneeId` and `branch`. Together they narrow the list. `branch` is
+the exact name, and several tasks can have the same one. Names are stored without secrets, so two that
+differ only in a secret match each other. This filter needs version 1.2.
 
 Example query: `?state=open`
 
@@ -1089,6 +1126,32 @@ Response:
     }
   ],
   "nextCursor": null
+}
+```
+
+### `GET /v1/tasks/{id}`
+
+**Who:** every role.
+
+One task. Needs version 1.2.
+
+Errors: `notFound`.
+
+Response:
+
+```json
+{
+  "createdBy": "human:m_ana",
+  "onBehalfOf": "human:m_ana",
+  "createdAt": "2027-03-04T09:05:00.000Z",
+  "id": "t_1",
+  "title": "Add the booking endpoint",
+  "text": "Return 409 when the slot is taken.",
+  "state": "open",
+  "assigneeId": null,
+  "globs": ["src/api/**"],
+  "branch": null,
+  "updatedAt": "2027-03-04T09:05:00.000Z"
 }
 ```
 
@@ -2316,9 +2379,9 @@ characters, as it was sent. If redaction makes a text longer than its limit, the
 | A daily cap                                       | 1,000,000                            |
 | Levels of sub-agents under a session              | 8                                    |
 
-## Planned additions
+## The audit
 
-These will be added without changing anything above:
-
-- one-time sign-in links for the dashboard (KC-130);
-- what `koala audit` needs to compare git history with the log (KC-122).
+`koala audit` needs no endpoint of its own. The client reads the whole log as an owner or operator, checks its
+chain with `verifyLog`, and gives it to `audit` in `packages/core` together with the git history (D-123). Where
+commits are missing, as in a shallow clone, the audit says `unknown` instead of guessing. Once old
+events were deleted, `verifyLog` also needs the checkpoints and the key, which come with `GET /v1/export`.

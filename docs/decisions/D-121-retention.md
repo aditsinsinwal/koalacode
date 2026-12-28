@@ -38,7 +38,7 @@ how the rest of the log stays verifiable, and what happens to records that belon
 12. **The stored settings are checked again before anything is deleted.** If they can't be read, nothing is deleted, and it counts as a failure
     (point 1). `null` days would otherwise mean everything, and a deletion can't be undone.
 13. **Migration 7 rebuilds `decisions` and `handoffs` and replaces a trigger.** Brief §5 says that migrations only add. SQLite can't drop a reference
-    from a table in any other way, and point 8 needs that. Every row is kept. The owner has been asked to accept this exception.
+    from a table in any other way, and point 8 needs that. Every row is kept. The owner accepted this exception on 2026-12-28, for this migration only.
 
 ## Known limits
 

@@ -1,13 +1,15 @@
 /**
- * KC-211. The `koala` command framework: commands, flags, output and exit codes.
+ * KC-211. KC-265. The `koala` command framework: commands, flags, output and exit codes.
  *
  * Purity: I/O through the `Io` it is given.
  * Reads: the arguments, the environment it is given, and this package's manifest.
  *
- * Only freshly issued invite links from init may include an invite code.
+ * Only freshly issued invite links from init and revoke may include an invite code, and only the
+ * link of `koala dashboard` its sign-in code.
  */
 import { readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
+import { dashboardCommand } from './dashboard.ts';
 import { doctorCommand } from './doctor.ts';
 import {
   type CliError,
@@ -23,6 +25,7 @@ import { initCommand } from './init.ts';
 import { joinCommand, uninstallCommand } from './join.ts';
 import { memoryCommands } from './memory.ts';
 import { type Ask, createPrompt, type Prompt } from './prompt.ts';
+import { revokeCommand } from './revoke.ts';
 import { detectSession, type Session } from './session.ts';
 import { transferCommands } from './transfer.ts';
 
@@ -35,6 +38,8 @@ export interface Io {
   ask: Ask | null;
   /** The terminal's width, when the output reaches one. */
   columns?: number | undefined;
+  /** How long a command waits for the room, when not its own default. Tests set it (issue #68). */
+  timeoutMs?: number | undefined;
 }
 
 export interface Flag {
@@ -52,12 +57,16 @@ export interface Context {
   session: Session | null;
   /** The terminal's width, when the output reaches one. */
   columns?: number | undefined;
+  /** How long to wait for the room, when not the command's own default. */
+  timeoutMs?: number | undefined;
 }
 
 export type Outcome =
   /** `value` is what `--json` prints. `text` is for a person. */
   | { ok: true; value: unknown; text: string; exit?: number }
   | { ok: true; invitations: Invitations }
+  /** Printed as it is, once, so the link works, as invite links are. Nothing else is. */
+  | { ok: true; signIn: SignIn }
   | { ok: false; error: CliError; invitations?: Invitations };
 
 export interface Invitations {
@@ -65,6 +74,14 @@ export interface Invitations {
   invites: { name: string; link: string }[];
   notice: string;
   remaining: string[];
+  /** Set by `koala revoke`: whose tokens were cancelled. `tokensRevoked` is `null` when unknown. */
+  revoked?: { memberId: string; name: string; tokensRevoked: number | null };
+}
+
+export interface SignIn {
+  link: string;
+  expiresAt: string;
+  notice: string;
 }
 
 export interface Command {
@@ -90,11 +107,15 @@ const VERSION_FLAG: Record<string, Flag> = {
   version: { type: 'boolean', description: 'Show the version.' },
 };
 
-/** Hides room tokens, and the code in an invite link. */
+/** Dashboard codes as core's redaction finds them, so a name such as `dash_board` stays. */
+const DASHBOARD_CODE = /(?<![A-Za-z0-9])dash_[\w-]{32,}/g;
+
+/** Hides room tokens, the code in an invite link, and dashboard codes. */
 export const redact = (text: string) =>
   text
     .replace(/kc_[A-Za-z0-9_-]+/g, 'kc_[redacted]')
-    .replace(/(\/join#)[^\s"'`]+/g, '$1[redacted]');
+    .replace(/(\/join#)[^\s"'`]+/g, '$1[redacted]')
+    .replace(DASHBOARD_CODE, 'dash_[redacted]');
 
 function version(): string {
   const manifest = new URL('../package.json', import.meta.url);
@@ -152,6 +173,8 @@ export const COMMANDS: readonly Command[] = [
   joinCommand,
   uninstallCommand,
   doctorCommand,
+  revokeCommand,
+  dashboardCommand,
   ...everydayCommands,
   ...memoryCommands,
   ...transferCommands,
@@ -228,6 +251,7 @@ async function dispatch(argv: string[], io: Io, commands: Command[]): Promise<Ou
     session,
     prompt: createPrompt(given, given['json'] ? null : io.ask),
     columns: io.columns,
+    timeoutMs: io.timeoutMs,
   });
 }
 
@@ -256,6 +280,12 @@ export async function run(
         ? 'The owner token is in a file only you can read.'
         : 'The owner token is in your keychain.';
     io.stdout(`${[...links, invitations.notice, storage].join('\n')}\n`);
+  }
+  if (outcome.ok && 'signIn' in outcome) {
+    // The only place a dashboard code is printed. Redacting it would break the link.
+    const { signIn } = outcome;
+    io.stdout(json ? `${JSON.stringify(signIn)}\n` : `${signIn.link}\n${signIn.notice}\n`);
+    return EXIT.ok;
   }
   if (outcome.ok) {
     if ('invitations' in outcome) {

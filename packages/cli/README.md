@@ -2,7 +2,8 @@
 
 The `koala` command, also installed as `koalacode`.
 
-Commands include `koala help`, `koala --version`, `koala init`, `koala join` and `koala uninstall`.
+Commands include `koala help`, `koala --version`, `koala init`, `koala join`, `koala uninstall`,
+`koala revoke` and `koala dashboard`.
 The full list of names is in [D-203](../../docs/decisions/D-203-cli-names.md).
 
 ## Creating a room
@@ -58,6 +59,39 @@ It does not yet install anything in Claude Code or Codex, or run `koala doctor`,
 result. `koala uninstall` removes the token and room details for the repository. The empty config
 folders stay.
 
+## Signing in to the dashboard
+
+`koala dashboard`, run in your own terminal inside the repository, prints a link such as
+`https://room.example/dashboard/sign-in?code=...` and a notice. Open the link in your browser and
+press the button. The link signs the browser in as you. It works once and ends after 5 minutes, so
+never share it or paste it into a chat or an agent. Every role can get one. An agent's shell is
+refused, so the link never reaches a transcript. koala only prints the link: it never opens a
+browser, because another program's arguments can be read by anyone on the computer.
+
+With `--json`, the result is `{ "link", "expiresAt", "notice" }`. The link is the only output that
+shows a dashboard code. Everything else koala prints hides one as `dash_[redacted]`, while names
+such as `src/dash_board` stay as they are. The request needs a room server with API version 1.3 or
+later. An older one is reported as too old. Every other request still sends 1.0.
+
+## Revoking a member's token
+
+When a member's token is lost or exposed, an owner runs `koala revoke <member>` in their own
+terminal, with the member's name or id. It names the member and asks first; `--yes` answers, and is
+required with `--json` or without a terminal. It cancels every token and unused invite link of that
+member, then prints a new single-use invite link for the same member and says what was revoked,
+from the room's `tokensRevoked`. The member runs `koala uninstall`, then `koala join` with the new
+link. `--network` works as it does for `koala init`.
+
+- Agent shells are refused, as for `koala init`. Only owners may revoke, and not their own token.
+  A sole owner first adds another with `koala init --resume --members <new-name>:owner`.
+- An id is matched first, then an exact name. Two members with the same name are refused: use the
+  id. A member name that is not a valid member name is never printed, and nothing changes.
+- With `--json`, the result is the same shape as `koala init`'s, plus `revoked`: the `memberId`,
+  `name` and `tokensRevoked` (`null` when the room did not give a count).
+- If the revoke answer is lost, the error says the outcome is unknown. If the invite fails after
+  the revoke, its `params` include `revoked: true` and the `memberId`. Either way `next` gives the
+  command to run again, with the same `--network`. Running it again is safe.
+
 ## Output
 
 - Every command takes `--json`. The result, or the error, is one line of JSON on stdout.
@@ -65,8 +99,8 @@ folders stay.
 - A JSON error is `{ "code", "params", "message", "next" }`. Codes from the room are listed in
   [api-v1](../../docs/api-v1.md). The command adds its own: `usage`, `internal`, `notConnected`,
   `notARepository`, `gitUnavailable`, `configDirUnusable`, `configInRepository`, `configInvalid`,
-  `tokenMissing`, `tokenFileExposed`, `keychainUnavailable`, `tokenStoreFailed`, `sessionUnusable`
-  and `invalidInput`.
+  `tokenMissing`, `tokenFileExposed`, `keychainUnavailable`, `tokenStoreFailed`, `sessionUnusable`,
+  `agentShell` and `invalidInput`.
 - Every question can also be answered by a flag. Without a terminal, or with `--json`, a missing
   answer is a usage error that names the flag.
 
@@ -95,8 +129,8 @@ folders stay.
 
 Inside Claude Code (`CLAUDE_CODE_SESSION_ID`) requests must carry `Koala-Session`. If the id is
 missing or unusable there, commands that talk to the room refuse. In a Codex shell
-(`CODEX_THREAD_ID` or `CODEX_SESSION_ID`, an unverified lead) they always refuse. `init`, `join` and
-`uninstall` refuse in any agent session. This guards against mistakes and is not a security
+(`CODEX_THREAD_ID` or `CODEX_SESSION_ID`, an unverified lead) they always refuse. `init`, `join`,
+`uninstall` and `revoke` refuse in any agent session. This guards against mistakes and is not a security
 boundary.
 
 **Owned by the Clients lane.** The other lane does not edit files here. To ask for a change, open an

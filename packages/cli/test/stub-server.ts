@@ -33,7 +33,39 @@ const INVITE_INVALID = {
   },
 };
 
-export async function startStub() {
+/**
+ * A proxy on loopback that records what reaches it and passes nothing on. `env` names it the way
+ * Node reads a proxy from the environment when `NODE_USE_ENV_PROXY` is set (issue #85).
+ */
+export async function startProxy() {
+  const seen: string[] = [];
+  const server = createServer((request, response) => {
+    seen.push(`${request.method} ${request.url}`);
+    response.writeHead(502).end();
+  });
+  server.on('connect', (request, socket) => {
+    seen.push(`CONNECT ${request.url}`);
+    socket.end('HTTP/1.1 403 Forbidden\r\n\r\n');
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const env: Record<string, string> = { NODE_USE_ENV_PROXY: '1', NO_PROXY: '', no_proxy: '' };
+  for (const name of ['HTTP_PROXY', 'HTTPS_PROXY', 'http_proxy', 'https_proxy']) env[name] = url;
+  return {
+    seen,
+    env,
+    close: () => {
+      server.closeAllConnections();
+      server.close();
+    },
+  };
+}
+
+/**
+ * `keepAlive: false` closes each connection after its answer, so no request can be sent on one the
+ * stub is about to close. A busy machine can make that race likely (issue #68).
+ */
+export async function startStub({ keepAlive = true }: { keepAlive?: boolean } = {}) {
   const seen: Seen[] = [];
   const replies = new Map<string, Reply>();
   const usedInvites = new Set<string>();
@@ -68,6 +100,7 @@ export async function startStub() {
       setTimeout(() => {
         response.writeHead(reply.status ?? 200, {
           'content-type': 'application/json',
+          ...(keepAlive ? {} : { connection: 'close' }),
           ...reply.headers,
         });
         response.end(typeof reply.body === 'string' ? reply.body : JSON.stringify(reply.body));

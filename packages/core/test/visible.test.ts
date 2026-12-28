@@ -17,7 +17,14 @@ import {
   type RoomEvent,
   type ToolOutcome,
 } from '../src/index.ts';
-import { canSeeEvent, canSeeHandoff, canSeeNudge, type Viewer } from '../src/visible.ts';
+import {
+  canNameCause,
+  canSeeEvent,
+  canSeeHandoff,
+  canSeeNudge,
+  isOpenKind,
+  type Viewer,
+} from '../src/visible.ts';
 
 const AT = '2027-03-04T13:00:00.000Z';
 const HASH = `hmac-sha256:${'0'.repeat(64)}`;
@@ -247,7 +254,9 @@ const checkTable = (
   }
 };
 
-test('index.ts exports the three functions', () => {
+test('index.ts exports the functions', () => {
+  assert.equal(core.canNameCause, canNameCause);
+  assert.equal(core.isOpenKind, isOpenKind);
   assert.equal(core.canSeeEvent, canSeeEvent);
   assert.equal(core.canSeeHandoff, canSeeHandoff);
   assert.equal(core.canSeeNudge, canSeeNudge);
@@ -280,6 +289,46 @@ test('a private event of an unknown kind is hidden, even when it is named like a
     const item = { ...event('goal.set'), kind } as unknown as RoomEvent;
     checkTable(kind, 'private', 'author', (reader) => canSeeEvent(item, reader));
   }
+});
+
+test('the open kinds are those that everyone sees from a private channel', () => {
+  for (const kind of KINDS) {
+    const item = event(kind, { channel: 'private' });
+    assert.equal(isOpenKind(kind), canSeeEvent(item, viewer(MEMBERS.other)), kind);
+  }
+  for (const kind of ['constructor', '__proto__', 'lease.secret']) {
+    assert.equal(isOpenKind(kind as EventKind), false, kind);
+  }
+});
+
+test('nobody who sees an event is told of a cause that they can not see', () => {
+  const readers = ROLES.flatMap((role) =>
+    [...Object.values(MEMBERS), 'm_cause'].map((id) => viewer(id, role)),
+  );
+  const named = { open: 0, hidden: 0 };
+  for (const [kind, causeKind] of KINDS.flatMap((a) => KINDS.map((b) => [a, b] as const))) {
+    for (const [channel, causeChannel] of CHANNELS.flatMap((a) =>
+      CHANNELS.map((b) => [a, b] as const),
+    )) {
+      const item = event(kind, { channel });
+      for (const author of [MEMBERS.author, 'm_cause']) {
+        const cause = event(causeKind, { channel: causeChannel, on_behalf_of: `human:${author}` });
+        // The server asks only about a cause that the author of the event can see.
+        if (!canSeeEvent(cause, viewer(MEMBERS.author))) continue;
+        const told = canNameCause(item, cause);
+        const why = [kind, channel, causeKind, causeChannel, author].join(' ');
+        if (told) {
+          for (const reader of readers.filter((each) => canSeeEvent(item, each))) {
+            assert.ok(canSeeEvent(cause, reader), `${why} ${reader.memberId} ${reader.role}`);
+          }
+        }
+        const isOpen = canSeeEvent(cause, viewer(MEMBERS.other));
+        if (isOpen) assert.ok(told, why);
+        if (told) named[isOpen ? 'open' : 'hidden'] += 1;
+      }
+    }
+  }
+  assert.ok(named.open > 0 && named.hidden > 0);
 });
 
 test('handoffs give the stated answer for every channel, role and relation', () => {

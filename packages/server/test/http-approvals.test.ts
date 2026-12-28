@@ -198,9 +198,8 @@ test('the subject comes from the recorded call, and asking again gives the same 
       assert.deepEqual(ok(await ask(room, ana, { callId: 'c_1' })), made);
       assert.deepEqual(ok(await ask(room, ana, { callId: 'c_1' }, as('s_ana2'))), made);
     });
-    const channel = session['Koala-Session'] === 's_quiet' ? 'private' : 'shared';
     const data = { approvalId: id, subject, expiresAt: at(DAY) };
-    const who = [principal(session), `human:${ana.id}`, channel];
+    const who = [principal(session), `human:${ana.id}`, 'shared'];
     assert.deepEqual(deeds(log), [[...who, 'approval.requested', data]]);
     const { items } = ok(await call(room, 'GET /v1/events', { token: kim.token }));
     assert.deepEqual(items.at(-1), log[0], 'everyone sees it');

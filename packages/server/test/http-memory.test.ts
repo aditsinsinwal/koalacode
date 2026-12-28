@@ -340,6 +340,59 @@ test('tasks are filtered by state and assignee, and a page goes on after a chang
   assert.deepEqual(next, { ids: [b], nextCursor: null });
 });
 
+test('everyone can read one task by its id', async (t) => {
+  const room = await newTeam(t);
+  const { ana, ben, kim } = room;
+  const { id } = await newTask(room, ana, { assigneeId: ben.id });
+  const other = await newTask(room, ana);
+  const changed = ok(await patch(room, ben, id, { state: 'in-progress', branch: 'one' }));
+  const one = (person: Person, taskId: Id) =>
+    act(room, person, 'GET /v1/tasks/{id}', { id: taskId });
+  for (const person of [ana, ben, kim, room.owner]) {
+    assert.deepEqual(ok(await one(person, id)), changed);
+  }
+  assert.deepEqual(ok(await one(kim, other.id)), other);
+  refused(await one(ana, 't_none'), noItem);
+  const swapped = id.replace(/[a-z]/gi, (letter) =>
+    letter === letter.toLowerCase() ? letter.toUpperCase() : letter.toLowerCase(),
+  );
+  refused(await one(ana, swapped), noItem);
+});
+
+test('tasks are found by their exact branch, all of them', async (t) => {
+  const room = await newTeam(t);
+  const { ana, kim } = room;
+  const secretBranch = `fix/${secret('kc')}`;
+  const branches = ['fix/a b+ü', 'fix', 'fix/a b+ü', null, 'FIX', secretBranch];
+  const ids: Id[] = [];
+  for (const [index, branch] of branches.entries()) {
+    moveTo(room, index);
+    const { id } = await newTask(room, ana);
+    if (branch !== null) ok(await patch(room, ana, id, { branch }));
+    ids.push(id);
+  }
+  const [a = '', b = '', c = '', , e = '', f = ''] = ids;
+  ok(await patch(room, ana, a, { state: 'done' }));
+  const cases: [string, string, Id[]][] = [
+    ['fix/a b+ü', '', [c, a]],
+    ['fix/a b+ü', '&state=open', [c]],
+    ['fix', '', [b]],
+    ['FIX', '', [e]],
+    ['fix/', '', []],
+    ['a b+ü', '', []],
+    [' fix', '', []],
+    ['fix ', '', []],
+    ['none', '', []],
+    // It was stored without the secret, and the client only knows the real name.
+    [secretBranch, '', [f]],
+  ];
+  for (const [branch, more, expected] of cases) {
+    const query = `?branch=${encodeURIComponent(branch)}${more}`;
+    const found = await page(room, kim, 'GET /v1/tasks', query);
+    assert.deepEqual(found, { ids: expected, nextCursor: null }, query);
+  }
+});
+
 test('a viewer writes nothing, but can mark a nudge as read', async (t) => {
   const room = await newTeam(t);
   const { ana, kim } = room;

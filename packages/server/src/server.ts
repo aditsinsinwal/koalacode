@@ -1,5 +1,5 @@
 /**
- * KC-111. KC-120. KC-128. Starts and stops the room server (D-111, D-118, D-121).
+ * KC-111. KC-120. KC-128. KC-130. Starts and stops the room server (D-111, D-118, D-121).
  *
  * Reads and writes: the store's file, the sockets it listens on, and the clocks it is given.
  */
@@ -12,6 +12,8 @@ import type { Endpoint } from '@koalacode/core';
 import { SetupCode } from './access.ts';
 import { expectedNames, isEveryAddress, isLoopback, urlHost } from './address.ts';
 import { Checks } from './checks.ts';
+import { Dashboard, isDashboard } from './dashboard/dashboard.ts';
+import { Sessions } from './dashboard/sessions.ts';
 import { findTarget, sendRefusal, sendResult } from './http.ts';
 import { startPruning } from './prune.ts';
 import { Refusal } from './refusal.ts';
@@ -46,7 +48,7 @@ export interface StartOptions {
 
 export interface LogEntry {
   method: string;
-  /** `null` when the contract has no such endpoint. */
+  /** `null` when the contract has no such endpoint, as for a page of the dashboard. */
   endpoint: Endpoint | null;
   status: number;
   durationMs: number;
@@ -100,11 +102,15 @@ export async function startServer(
 
   const setup = new SetupCode();
   const names = expectedNames(host, allowedHosts);
-  const checks = new Checks({ store, routes: routesWith(setup), names, ticks });
+  const sessions = new Sessions();
+  const checks = new Checks({ store, routes: routesWith(setup, sessions), names, ticks });
+  const dashboard = new Dashboard(checks, sessions);
   const onRequest = async (request: IncomingMessage, response: ServerResponse) => {
     const start = ticks();
     const { method = '' } = request;
-    const endpoint = await respond(checks, store, request, response);
+    const endpoint = isDashboard(request)
+      ? await showPage(dashboard, store, request, response)
+      : await respond(checks, store, request, response);
     // Drops what is left of a body that was refused, so that the client can read its answer and go on.
     request.resume();
     // The client went away in the middle of its request, so nobody got an answer.
@@ -230,6 +236,21 @@ async function respond(
     sendRefusal(response, error instanceof Refusal ? error : serverError(store));
   }
   return endpoint;
+}
+
+/** The same for the dashboard. The log names no endpoint for a page. */
+async function showPage(
+  dashboard: Dashboard,
+  store: Store,
+  request: IncomingMessage,
+  response: ServerResponse,
+): Promise<null> {
+  try {
+    await dashboard.answer(request, response);
+  } catch (error) {
+    dashboard.refuse(response, error instanceof Refusal ? error : serverError(store));
+  }
+  return null;
 }
 
 function serverError(store: Store): Refusal {

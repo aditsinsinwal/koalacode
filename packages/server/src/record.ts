@@ -1,16 +1,18 @@
 /**
- * KC-111. KC-112. KC-119. KC-125. KC-132. Records what happened, with who did it.
+ * KC-111. KC-112. KC-119. KC-125. KC-132. KC-133. KC-137. Records what happened, with who did it.
  *
  * Reads and writes: the store, through the transaction it is given.
  */
 import {
   type Actor,
   type Channel,
+  canNameCause,
   canSeeEvent,
   type EventData,
   type EventKind,
   type HumanPrincipal,
   type Id,
+  isOpenKind,
   LIMITS,
   type Member,
   type RequestContext,
@@ -39,19 +41,33 @@ export function findVisible(tx: ReadTx, member: Member, id: Id): RoomEvent | nul
   return event !== null && isVisible(event, member) ? event : null;
 }
 
-/** What the member can see of the log, newest first. Reads only as far back as it is asked for. */
-export function* newestVisible(tx: ReadTx, member: Member): Generator<RoomEvent, void> {
-  let before: Id | null = null;
+/**
+ * What the member can see of the log, in this order. `after` is the event to go on from. Reads only as far as
+ * it is asked for.
+ */
+export function* visibleEvents(
+  tx: ReadTx,
+  member: Member,
+  { order, after = null }: { order: 'oldest' | 'newest'; after?: Id | null },
+): Generator<RoomEvent, void> {
+  const limit = LIMITS.pageSize;
+  let last = after;
   do {
-    const batch: RoomEvent[] = tx.eventsBefore({ before, limit: LIMITS.pageSize }) ?? [];
+    const batch: RoomEvent[] =
+      (order === 'newest'
+        ? tx.eventsBefore({ before: last, limit })
+        : tx.events({ after: last, limit })) ?? [];
     for (const event of batch) {
       if (isVisible(event, member)) yield event;
     }
-    before = batch.at(-1)?.event_id ?? null;
-  } while (before !== null);
+    last = batch.at(-1)?.event_id ?? null;
+  } while (last !== null);
 }
 
-/** What the session is doesn't matter for these: only an item with a private channel makes them private (D-116, 8). */
+/**
+ * What the session is doesn't matter for these: only an item with a private channel makes them private
+ * (D-116, 8). The same goes for every open kind, and those have no such item (D-122, 1).
+ */
 const ALWAYS_SHARED: ReadonlySet<EventKind> = new Set<EventKind>([
   'goal.set',
   'decision.recorded',
@@ -70,15 +86,18 @@ export function record<K extends EventKind>(
   itemChannel: Channel = 'shared',
 ): Id {
   const sessionChannel =
-    actor.sessionId === null || ALWAYS_SHARED.has(kind) ? 'shared' : tx.channelOf(actor.sessionId);
+    actor.sessionId === null || ALWAYS_SHARED.has(kind) || isOpenKind(kind)
+      ? 'shared'
+      : tx.channelOf(actor.sessionId);
+  const channel = itemChannel === 'shared' ? sessionChannel : 'private';
   return append(tx, kind, data, {
     actor_id: actor.principal,
     on_behalf_of: actor.onBehalfOf,
-    causation_id: visibleCause(tx, actor.memberId, context.causationId),
+    causation_id: causeOf(tx, { kind, data, channel }, actor.memberId, context.causationId),
     correlation_id: context.correlationId,
     client: context.client,
     model: actor.sessionId === null ? 'unknown' : context.model,
-    channel: itemChannel === 'shared' ? sessionChannel : 'private',
+    channel,
   });
 }
 
@@ -100,11 +119,17 @@ export function recordSystem<K extends EventKind>(
   });
 }
 
-/** An id is kept only if the member can see that event, or the log would tell that it exists. */
-function visibleCause(tx: ReadTx, memberId: Id, causationId: Id | null): Id | null {
+/** The log would tell others that a hidden event exists, so its id is not always kept (D-122, 2). */
+function causeOf(
+  tx: ReadTx,
+  event: { kind: EventKind; data: object; channel: Channel },
+  memberId: Id,
+  causationId: Id | null,
+): Id | null {
   const member = causationId === null ? null : tx.member(memberId);
   if (causationId === null || member === null) return null;
-  return findVisible(tx, member, causationId) === null ? null : causationId;
+  const cause = findVisible(tx, member, causationId);
+  return cause !== null && canNameCause(event as RoomEvent, cause) ? causationId : null;
 }
 
 type Attribution = Omit<UnsealedEvent, 'event_id' | 'ts' | 'kind' | 'data'>;

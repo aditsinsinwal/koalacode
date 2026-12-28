@@ -3,6 +3,7 @@
  * Purity: I/O through the shared adapter.
  * Reads: hook fields, repository metadata, local paths unless the target is remote and hook state.
  */
+import { existsSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import {
   answer,
@@ -11,6 +12,7 @@ import {
   deny,
   dispatch,
   fileName,
+  findRoom,
   gate,
   type HookResult,
   identified,
@@ -27,6 +29,7 @@ import {
   silent,
   toolCall,
   toolDone,
+  toolPath,
   userPrompt,
 } from '@koalacode/adapter-shared';
 import { describeTool, outcome, own, runsCli } from './tools.ts';
@@ -194,8 +197,31 @@ async function handle(event: string, deps: Deps, run: Run): Promise<HookResult> 
   return silent();
 }
 
+function toolPaths(name: string, input: Record<string, unknown>, remote: boolean) {
+  if (remote) return [];
+  if (name === 'apply_patch') return describeTool(name, input, (path) => path).paths ?? [];
+  const path = toolPath(name, input);
+  return path === undefined ? [] : [path];
+}
+
 export function runHook(event: string, stdinText: string, deps: Deps): Promise<HookResult> {
-  return dispatch(event, stdinText, deps, 'codex', handle, () =>
-    event === 'PreToolUse' ? BLOCKED : silent(),
+  let mixed = false;
+  const inspectTargets = (roots: string[]) => {
+    const repos = new Set(roots.filter((root) => existsSync(join(root, '.git'))));
+    mixed = repos.size > 1;
+  };
+  const crashed = () => (event === 'PreToolUse' ? BLOCKED : silent());
+  return dispatch(
+    event,
+    stdinText,
+    deps,
+    'codex',
+    async (kind, options, run) => {
+      if (mixed && kind === 'PreToolUse')
+        return deny('Split the patch into one patch per repository.');
+      return isAbsolute(options.stateDir) ? handle(kind, options, run) : crashed();
+    },
+    crashed,
+    (text, lookup) => findRoom(text, undefined, process.cwd(), lookup, toolPaths, inspectTargets),
   );
 }
