@@ -69,8 +69,9 @@ refused, so the link never reaches a transcript. koala only prints the link: it 
 browser, because another program's arguments can be read by anyone on the computer.
 
 With `--json`, the result is `{ "link", "expiresAt", "notice" }`. The link is the only output that
-shows a dashboard code. Everything else koala prints hides one as `dash_[redacted]`. The request
-needs a room server with API version 1.3 or later. Every other request still sends 1.0.
+shows a dashboard code. Everything else koala prints hides one as `dash_[redacted]`, while names such as `src/dash_board`
+stay as they are. The request needs a room server with API version 1.3 or later. An older one is
+reported as too old. Every other request still sends 1.0.
 
 ## Output
 

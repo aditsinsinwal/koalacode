@@ -64,7 +64,7 @@ export type Outcome =
   /** `value` is what `--json` prints. `text` is for a person. */
   | { ok: true; value: unknown; text: string; exit?: number }
   | { ok: true; invitations: Invitations }
-  /** Printed as it is, once, so the link works. Nothing else is. */
+  /** Printed as it is, once, so the link works, as invite links are. Nothing else is. */
   | { ok: true; signIn: SignIn }
   | { ok: false; error: CliError; invitations?: Invitations };
 
@@ -104,12 +104,15 @@ const VERSION_FLAG: Record<string, Flag> = {
   version: { type: 'boolean', description: 'Show the version.' },
 };
 
+/** Dashboard codes as core's redaction finds them, so a name such as `dash_board` stays. */
+const DASHBOARD_CODE = /(?<![A-Za-z0-9])dash_[\w-]{32,}/g;
+
 /** Hides room tokens, the code in an invite link, and dashboard codes. */
 export const redact = (text: string) =>
   text
     .replace(/kc_[A-Za-z0-9_-]+/g, 'kc_[redacted]')
     .replace(/(\/join#)[^\s"'`]+/g, '$1[redacted]')
-    .replace(/dash_[A-Za-z0-9_-]+/g, 'dash_[redacted]');
+    .replace(DASHBOARD_CODE, 'dash_[redacted]');
 
 function version(): string {
   const manifest = new URL('../package.json', import.meta.url);

@@ -10,7 +10,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import type { Command, Outcome } from './cli.ts';
-import { createClient } from './client/index.ts';
+import { type ClientError, createClient } from './client/index.ts';
 import { loadConnection } from './config/index.ts';
 import { isToken } from './config/keychain.ts';
 import { timestamp } from './config/record.ts';
@@ -18,10 +18,26 @@ import { type CliError, EXIT, localError, roomError } from './errors.ts';
 import { parseServerUrl } from './invite.ts';
 
 /**
- * `dash_` (D-124, 2), then only what both a code (api-v1, "Validation") and the sign-in page
- * accept. Nothing is trimmed or repaired.
+ * `dash_` (D-124, 2), then at least 32 of what both a code (api-v1, "Validation") and the sign-in
+ * page accept, as core's redaction takes it. The server's have 43. Nothing is trimmed or repaired.
  */
-const CODE = /^dash_[A-Za-z0-9_-]{1,256}$/;
+const CODE = /^dash_[A-Za-z0-9_-]{32,256}$/;
+
+/**
+ * A room server older than 1.3 looks up the endpoint before the version, so it answers `notFound`
+ * for the endpoint. For this request that means the server is too old, as `versionMismatch` says.
+ */
+function refusal(error: ClientError): CliError {
+  const { code, params } = error;
+  if (code !== 'notFound' || !('what' in params) || params.what !== 'endpoint')
+    return roomError(error);
+  return roomError({
+    code: 'versionMismatch',
+    params: { serverVersion: 'unknown', requestVersion: '1.3', upgrade: 'server' },
+    message: '',
+    next: '',
+  });
+}
 
 const BAD_CODE: CliError = {
   code: 'invalidInput',
@@ -32,7 +48,7 @@ const BAD_CODE: CliError = {
 };
 
 export const DASHBOARD_NOTICE =
-  'This link signs you in to the dashboard as you. It works once and ends after 5 minutes. Do not share it or paste it into a chat or an agent: whoever opens it first acts as you.';
+  'This link signs you in to the dashboard as you. It works once and ends after 5 minutes. Do not share it or paste it into a chat or an agent: whoever presses its button first acts as you.';
 
 /**
  * `undefined` unless the code has its documented shape and nothing in it looks like a room token,
@@ -65,7 +81,7 @@ export const dashboardCommand: Command = {
       timeoutMs: context.timeoutMs ?? 10_000,
     });
     const result = await client.call('POST /v1/dashboard/links', { body: {} });
-    if (!result.ok) return { ok: false, error: roomError(result.error) };
+    if (!result.ok) return { ok: false, error: refusal(result.error) };
     const { code, expiresAt } = result.value;
     const link = signInLink(base, code);
     if (link === undefined || !timestamp(expiresAt)) return { ok: false, error: BAD_CODE };

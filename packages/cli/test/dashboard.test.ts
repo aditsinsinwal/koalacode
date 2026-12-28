@@ -9,6 +9,7 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { after, beforeEach, test } from 'node:test';
 import { describeFailure } from '@koalacode/core';
+import { EXAMPLES } from '../../core/test/api-examples.ts';
 import { run } from '../src/cli.ts';
 import { saveConnection } from '../src/config/index.ts';
 import { DASHBOARD_NOTICE } from '../src/dashboard.ts';
@@ -172,11 +173,11 @@ test('a refusal from the room is shown in its own words, without any code it ech
   assert.match(plain.stderr, /Your role in this room is viewer, and this needs/);
 });
 
-test('a room server older than 1.3 says so', async () => {
+test('a room server that knows 1.3 but is older says so', async () => {
   const params = { serverVersion: '1.2', requestVersion: '1.3', upgrade: 'server' as const };
   const words = describeFailure({ code: 'versionMismatch', params });
   stub.replies.set('POST /v1/dashboard/links', {
-    status: 400,
+    status: 426,
     body: { error: { code: 'versionMismatch', params, ...words } },
   });
   const result = await koala(['dashboard']);
@@ -184,9 +185,59 @@ test('a room server older than 1.3 says so', async () => {
   assert.match(result.stderr, /The room server is too old for your koalacode\./);
 });
 
+test('a room server on 1.1 or 1.2, which does not know the endpoint, is too old', async () => {
+  // As those servers answer (packages/server/src/http.ts before KC-130): the path, before the version.
+  const params = { what: 'endpoint' as const };
+  stub.replies.set('POST /v1/dashboard/links', {
+    status: 404,
+    body: { error: { code: 'notFound', params, ...describeFailure({ code: 'notFound', params }) } },
+  });
+  const text = await koala(['dashboard']);
+  assert.equal(text.exit, 4);
+  assert.equal(
+    text.stderr,
+    'The room server is too old for your koalacode.\nAsk the person who runs the server to update it.\n',
+  );
+  const json = await koala(['dashboard', '--json']);
+  assert.equal(json.exit, 4);
+  assert.equal(parsed(json.stdout)['code'], 'versionMismatch');
+  // Any other notFound keeps its own words.
+  const item = { what: 'item' as const };
+  stub.replies.set('POST /v1/dashboard/links', {
+    status: 404,
+    body: {
+      error: {
+        code: 'notFound',
+        params: item,
+        ...describeFailure({ code: 'notFound', params: item }),
+      },
+    },
+  });
+  const other = await koala(['dashboard']);
+  assert.equal(other.exit, 1);
+  assert.match(other.stderr, /That item does not exist/);
+});
+
+test('names that contain dash_ are printed as they are, in text and --json', async () => {
+  const example = EXAMPLES['GET /v1/status'].response;
+  const globs = ['src/dash_board/**', 'lib/dash_table.ts'];
+  stub.replies.set('GET /v1/status', {
+    body: { ...example, leases: example.leases.map((lease) => ({ ...lease, globs })) },
+  });
+  const text = await koala(['status']);
+  assert.equal(text.exit, 0, text.stderr);
+  for (const glob of globs) assert.ok(text.stdout.includes(glob), text.stdout);
+  assert.ok(!text.stdout.includes('[redacted]'), text.stdout);
+  const json = await koala(['status', '--json']);
+  assert.equal(json.exit, 0, json.stdout);
+  const leases = parsed(json.stdout)['leases'] as { globs: string[] }[];
+  assert.deepEqual(leases[0]?.globs, globs);
+});
+
 test('a malformed or token-shaped code is never printed', async () => {
   const bad: unknown[] = [
     'dash_',
+    `dash_${'a'.repeat(31)}`,
     'dash_two words',
     'dash_dots.and~tilde',
     `DASH_${'sample'.repeat(7)}`,

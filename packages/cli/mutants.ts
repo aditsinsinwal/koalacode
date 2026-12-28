@@ -463,9 +463,16 @@ export const dashboardMutants = [
   dashboard(
     'shape',
     'dashboard',
-    'const CODE = /^dash_[A-Za-z0-9_-]{1,256}$/;',
+    'const CODE = /^dash_[A-Za-z0-9_-]{32,256}$/;',
     'const CODE = /^[^]+$/;',
     'Print a code of any shape.',
+  ),
+  dashboard(
+    'shape-length',
+    'dashboard',
+    '[A-Za-z0-9_-]{32,256}$/;',
+    '[A-Za-z0-9_-]{1,256}$/;',
+    'Print a code shorter than any the server makes.',
   ),
   dashboard(
     'token',
@@ -498,9 +505,16 @@ export const dashboardMutants = [
   dashboard(
     'refusal',
     'dashboard',
-    'if (!result.ok) return { ok: false, error: roomError(result.error) };',
+    'if (!result.ok) return { ok: false, error: refusal(result.error) };',
     "if (!result.ok) return { ok: false, error: localError('internal') };",
     "Hide the room's reason for a refusal.",
+  ),
+  dashboard(
+    'old-server',
+    'dashboard',
+    "if (code !== 'notFound' ||",
+    'if (true ||',
+    'Tell someone on a 1.1 or 1.2 room that the server does not offer this, not that it is too old.',
   ),
   dashboard(
     'notice',
@@ -526,9 +540,16 @@ export const dashboardMutants = [
   dashboard(
     'redact',
     'cli',
-    "\n    .replace(/dash_[A-Za-z0-9_-]+/g, 'dash_[redacted]');",
+    "\n    .replace(DASHBOARD_CODE, 'dash_[redacted]');",
     ';',
     'Show a dashboard code that a refusal echoes.',
+  ),
+  dashboard(
+    'redact-names',
+    'cli',
+    'dash_[\\w-]{32,}/g;',
+    'dash_[\\w-]*/g;',
+    'Hide every name that contains dash_, such as src/dash_board.',
   ),
   dashboard(
     'proxy',

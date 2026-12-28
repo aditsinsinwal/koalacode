@@ -422,8 +422,8 @@ an agent." (above).
 
 > Run `koala dashboard` again. If it keeps happening, run `koala doctor`.
 
-**Cause:** the code in the server's answer was not a dashboard code (`dash_` followed by letters,
-digits, `_` and `-`), held something that looks like a room token, or came without a valid end
+**Cause:** the code in the server's answer was not a dashboard code (`dash_` followed by at least 32
+letters, digits, `_` and `-`), held something that looks like a room token, or came without a valid end
 time. koala prints nothing of it. **Fix:** run the command again. If it keeps happening, the server
 or something between you and it is changing answers: run `koala doctor` and tell the person who
 runs the server.
@@ -432,11 +432,12 @@ runs the server.
 
 > Ask the person who runs the server to update it.
 
-**Cause:** the dashboard needs a room server with API version 1.3. Other commands still work with
-an older one. **Fix:** as the next step says.
+**Cause:** the dashboard needs a room server with API version 1.3. A server on 1.1 or 1.2 doesn't know
+the request at all, and `koala dashboard` reports that as this. `koala doctor` can still pass such a
+server, because other commands still work with it. **Fix:** as the next step says.
 
-A link that has been used or has ended shows a page that says it does not work. Run
-`koala dashboard` again for a new one. A server restart ends every link and dashboard session.
+A link that has been used or has ended still opens the sign-in page with its button. Only pressing
+the button shows that it does not work. Run `koala dashboard` again for a new one. A server restart ends every link and dashboard session.
 
 ## What the room refuses
 
