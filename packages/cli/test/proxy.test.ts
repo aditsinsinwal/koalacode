@@ -158,3 +158,31 @@ test('koala dashboard never sends through a proxy, so no proxy sees the sign-in 
   assert.equal(sent?.headers['authorization'], `Bearer ${TOKEN}`);
   assert.equal(JSON.parse(dashboard.stdout).link, `${stub.url}/dashboard/sign-in?code=${code}`);
 });
+
+test('koala revoke sends the owner token to the room, never to a proxy', async () => {
+  const saved = saveConnection(
+    fileBox.repo,
+    {
+      serverUrl: stub.url,
+      token: TOKEN,
+      room: { id: 'r_1', name: 'Harbour app' },
+      member: { id: 'm_sam', name: 'sam' },
+      expiresAt: null,
+    },
+    { platform: 'linux', env: fileBox.env },
+  );
+  assert.ok(saved.ok);
+  const pat = { id: 'm_pat', name: 'pat', role: 'contributor', state: 'active' };
+  stub.replies.set('GET /v1/members', { body: { items: [pat] } });
+  const before = stub.seen.length;
+  try {
+    const revoked = await koala(['revoke', 'pat', '--yes', '--json'], fileBox);
+    assert.equal(revoked.exit, 0, revoked.stdout);
+  } finally {
+    stub.replies.delete('GET /v1/members');
+  }
+  assert.deepEqual(proxy.seen, []);
+  const sent = stub.seen.slice(before);
+  assert.ok(sent.some((seen) => seen.endpoint === 'POST /v1/members/{id}/invites'));
+  assert.ok(sent.every((seen) => seen.headers['authorization'] === `Bearer ${TOKEN}`));
+});

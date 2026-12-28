@@ -30,6 +30,7 @@ The command is `koala`, with `koalacode` as an alias.
 | `koala dashboard`               | Print a one-time sign-in link                       | KC-265 |
 | `koala export`                  | Export everything as JSON                           | KC-233 |
 | `koala forget <member>`         | Delete a member's content                           | KC-233 |
+| `koala revoke <member>`         | Cancel a member's token and print a new invite link | KC-264 |
 | `koala audit`                   | Flag changes made without attribution               | KC-233 |
 | `koala task start <task>`       | Create the task's branch and worktree               | KC-240 |
 | `koala task finish`             | Hand off and release the claims                     | KC-240 |
