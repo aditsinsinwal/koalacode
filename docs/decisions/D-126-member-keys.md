@@ -30,4 +30,5 @@ short file contents could be checked too.
 
 - **Whoever has the database can still check guesses**, because it holds the salt and all hashes.
 - Hashes made before this change can still be checked with the old salt, by anyone who was given it.
+- An agent session that was open during the update keeps the old salt until it starts again. Restart the agents after updating the server.
 - After an update, a call that waits for an approval has to ask again once its session has the new key.
