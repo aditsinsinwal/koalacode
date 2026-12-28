@@ -134,9 +134,10 @@ export const revokeCommand: Command = {
     if (!agreed.ok) return agreed;
     if (!agreed.value) return { ok: true, value: { revoked: false }, text: 'Nothing was changed.' };
 
+    // The retry names the address that was chosen, by flag or at the prompt, and the member by id.
     const quoted = `'${base.value.replaceAll("'", "'\\''")}'`;
-    const network = typeof flags['network'] === 'string' ? ` --network ${quoted}` : '';
-    const again = `koala revoke${network} --yes${flags['json'] ? ' --json' : ''} ${name.startsWith('-') ? '-- ' : ''}${name}`;
+    const network = base.value === serverUrl ? 'local' : quoted;
+    const again = `koala revoke --network ${network} --yes${flags['json'] ? ' --json' : ''} ${member.id.startsWith('-') ? '-- ' : ''}${member.id}`;
     const safe = `It is safe to run again: it issues a new invite link, and revokes anything ${name} still has.`;
 
     const revoked = await client.call('POST /v1/members/{id}/revoke', { id: member.id, body: {} });

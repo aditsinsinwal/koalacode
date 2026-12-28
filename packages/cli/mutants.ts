@@ -548,16 +548,48 @@ export const revokeMutants = [
     'Leave out how to retry the invite.',
   ),
   revoke(
-    'retry-network',
-    "typeof flags['network'] === 'string' ?",
-    'false ?',
-    'Retry without --network, so a remote member gets a local link.',
+    'retry-prompt',
+    "const network = base.value === serverUrl ? 'local' : quoted;",
+    "const network = flags['network'] === undefined ? 'local' : quoted;",
+    'Retry with a local address when the address was typed at the prompt.',
+  ),
+  revoke(
+    'retry-local',
+    "const network = base.value === serverUrl ? 'local' : quoted;",
+    'const network = quoted;',
+    'Retry with the loopback URL, which --network refuses, in place of local.',
+  ),
+  revoke(
+    'retry-quote',
+    `base.value.replaceAll("'", "'\\\\''")`,
+    'base.value',
+    'Leave a quote in the address unescaped in the retry.',
   ),
   revoke(
     'retry-dash',
-    "name.startsWith('-') ? '-- ' : ''",
+    "member.id.startsWith('-') ? '-- ' : ''",
     "''",
-    'Retry a name that starts with a dash without `--`.',
+    'Retry an id that starts with a dash without `--`.',
+  ),
+  revoke(
+    'retry-id',
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: the source text the mutant changes
+    "''}${member.id}`;",
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: the source text the mutant changes
+    "''}${name}`;",
+    'Retry by name, which a rename in between would break.',
+  ),
+  revoke(
+    'revoked-null',
+    'revoked: null,',
+    'revoked: false,',
+    'Say the revoke did not happen when its answer was lost.',
+  ),
+  revoke(
+    'owner-joined',
+    " && item.state === 'active'",
+    '',
+    'Count an owner who has not joined as another owner.',
   ),
   revoke(
     'invite-check',

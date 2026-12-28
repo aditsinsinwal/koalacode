@@ -5,6 +5,7 @@
  * Reads: only its own temporary files. All data is made up.
  */
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { after, beforeEach, test } from 'node:test';
 import { describeFailure, type Failure } from '@koalacode/core';
 import { run } from '../src/cli.ts';
@@ -50,6 +51,7 @@ const MEMBERS = [
   member('m_ana', 'ana', 'active', 'owner'),
   member('m_sam', 'sam'),
   member('m_dash', '-x'),
+  member('-m_dash', 'dashed'),
   member('m_old', 'forgotten-1', 'forgotten'),
 ];
 
@@ -82,6 +84,21 @@ async function koala(args: string[], more: { ask?: Ask; timeoutMs?: number } = {
   return { exit, stdout, stderr };
 }
 const revoke = (...args: string[]) => koala(['revoke', ...args]);
+
+/** The retry a message prints, split into words by a real shell, as a person would paste it. */
+function printedRetry(text: string): string[] {
+  const command = /`koala (revoke [^`]*)`/.exec(text)?.[1];
+  assert.ok(command, text);
+  const split = spawnSync(
+    '/bin/sh',
+    ['-c', `for word in ${command}; do printf '%s\\0' "$word"; done`],
+    {
+      encoding: 'utf8',
+    },
+  );
+  assert.equal(split.status, 0, split.stderr);
+  return split.stdout.split('\0').slice(0, -1);
+}
 
 const sent = () => stub.seen.map(({ endpoint }) => endpoint);
 const changes = () => sent().filter((endpoint) => endpoint.startsWith('POST'));
@@ -262,6 +279,10 @@ test('a member name koala cannot show safely is never printed, and nothing chang
 });
 
 test('the owner cannot revoke their own token with it', async () => {
+  // An owner who has not joined yet cannot run the command, so does not count.
+  stub.replies.set('GET /v1/members', {
+    body: { items: [...MEMBERS, member('m_new', 'new-owner', 'invited', 'owner')] },
+  });
   const alone = await revoke('ana', '--yes');
   assert.equal(alone.exit, 2);
   assert.match(alone.stderr, /cannot revoke your own token/);
@@ -289,16 +310,41 @@ test('when the invite fails after the revoke, it says what was revoked and how t
   assert.match(error.message, /^sam's old token no longer works: 1 token was revoked/);
   assert.match(error.message, /The new invite link could not be issued/);
   assert.ok(
-    error.next.includes("run `koala revoke --network 'https://room.example' --yes --json sam`"),
+    error.next.includes("run `koala revoke --network 'https://room.example' --yes --json m_sam`"),
     error.next,
   );
   assert.deepEqual(changes(), BOTH);
 
-  // A name that starts with a dash is retried after `--`, and the retry works as printed.
-  const dash = await revoke('--yes', '--', '-x');
-  assert.match(dash.stderr, /run `koala revoke --yes -- -x`/);
+  // The member is retried by id, after `--` when the id starts with a dash.
+  const dash = await revoke('--yes', 'dashed');
+  assert.match(dash.stderr, /run `koala revoke --network local --yes -- -m_dash`/);
   stub.replies.delete('POST /v1/members/{id}/invites');
-  assert.equal((await revoke('--yes', '--', '-x')).exit, 0);
+  assert.equal((await revoke(...printedRetry(dash.stderr).slice(1))).exit, 0);
+});
+
+test('the printed retry uses the address that was chosen, and works as printed', async () => {
+  const failing = {
+    status: 404,
+    body: denial({ code: 'notFound', params: { what: 'item' } }),
+  };
+  const address = "https://room.example/it's";
+  const typed: Ask = async (question) =>
+    question.startsWith('Only this computer') ? address : 'y';
+  const cases: { args: string[]; ask?: Ask; link: string }[] = [
+    { args: ['sam'], ask: typed, link: `${address}/join#inv_example` },
+    { args: ['sam', '--yes', '--network', address], link: `${address}/join#inv_example` },
+    { args: ['sam', '--yes', '--network', 'local'], link: `${stub.url}/join#inv_example` },
+  ];
+  for (const { args, ask, link } of cases) {
+    stub.replies.set('POST /v1/members/{id}/invites', failing);
+    const failed = await koala(['revoke', ...args], ask ? { ask } : {});
+    assert.equal(failed.exit, 1, failed.stderr);
+    const retry = printedRetry(failed.stderr);
+    stub.replies.delete('POST /v1/members/{id}/invites');
+    const again = await koala(retry);
+    assert.equal(again.exit, 0, `${retry.join(' ')}: ${again.stderr}`);
+    assert.ok(again.stdout.includes(`sam: ${link}`), again.stdout);
+  }
 });
 
 test('an invite that is shaped like a token is not a link, and is never printed', async () => {
@@ -309,7 +355,7 @@ test('an invite that is shaped like a token is not a link, and is never printed'
     const { exit, stdout, stderr } = await revoke('sam', '--yes', ...json);
     assert.equal(exit, 1);
     assert.match(`${stdout}${stderr}`, /old token no longer works/);
-    assert.match(`${stdout}${stderr}`, /koala revoke --yes/);
+    assert.match(`${stdout}${stderr}`, /koala revoke --network local --yes/);
     assert.ok(!`${stdout}${stderr}`.includes(OTHER_TOKEN));
   }
 });
@@ -321,7 +367,10 @@ test('a rate-limited invite keeps the time to wait', async () => {
   });
   const { exit, stderr } = await revoke('sam', '--yes');
   assert.equal(exit, 1);
-  assert.match(stderr, /Wait 30 seconds, then try again\. Then run `koala revoke --yes sam`/);
+  assert.match(
+    stderr,
+    /Wait 30 seconds, then try again\. Then run `koala revoke --network local --yes m_sam`/,
+  );
 });
 
 test('a lost answer says the outcome is unknown, and that running again is safe', async () => {
@@ -331,6 +380,8 @@ test('a lost answer says the outcome is unknown, and that running again is safe'
     stub.replies.set('POST /v1/members/{id}/revoke', reply);
     const { exit, stderr } = await koala(['revoke', 'sam', '--yes'], { timeoutMs: 100 });
     assert.equal(exit, 3);
+    const json = await koala(['revoke', 'sam', '--yes', '--json'], { timeoutMs: 100 });
+    assert.equal(JSON.parse(json.stdout).params.revoked, null);
     assert.match(stderr, /cannot tell whether sam's tokens were revoked/);
     assert.match(stderr, /safe to run again/);
     assert.doesNotMatch(stderr, /no longer works/);
