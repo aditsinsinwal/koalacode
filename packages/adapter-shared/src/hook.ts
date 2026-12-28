@@ -30,7 +30,7 @@ import {
   createClient,
   createSend,
 } from 'koalacode/client';
-import { type Classification, canonical, classify } from './classify.ts';
+import { type Classification, canonical, classify, peopleOnlyCall } from './classify.ts';
 import { describe, findRoot, placer } from './repo.ts';
 import { fileName, openStore, type Store } from './state.ts';
 
@@ -662,6 +662,27 @@ async function sessionEnd(run: Run): Promise<HookResult> {
   return silent();
 }
 
+/** Issue #131. The people-only `koala` command a `PreToolUse` payload runs, as `peopleOnlyIn` says. */
+function peopleOnly(stdinText: string): string | null {
+  try {
+    const raw: unknown = JSON.parse(stdinText);
+    if (!isObject(raw)) return null;
+    const { tool_name: toolName, tool_input: input } = raw;
+    return typeof toolName === 'string' && isObject(input) ? peopleOnlyCall(toolName, input) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** What the agent is told. It names no room, member or approval. */
+export function peopleOnlyReason(name: string): string {
+  const what =
+    name === ''
+      ? 'This may run a people-only `koala` command'
+      : `\`koala ${name}\` is for people only`;
+  return `${what}, so koalacode blocked it. A person must run it themselves, in their own terminal. An agent never runs it, also not through env, sh -c or another wrapper. Tell your person what you need instead.`;
+}
+
 export async function dispatch(
   event: string,
   stdinText: string,
@@ -678,6 +699,9 @@ export async function dispatch(
     lookup: (root: string) => Promise<Found['connection']>,
   ) => Promise<Found>,
 ): Promise<HookResult> {
+  // Before the room is looked up: it is refused in any repository, the room's or not.
+  const people = event === 'PreToolUse' ? peopleOnly(stdinText) : null;
+  if (people !== null) return deny(peopleOnlyReason(people));
   const deadline = new AbortController();
   const timer = setTimeout(() => deadline.abort(), deps.timeoutMs ?? DEFAULT_TIMEOUT_MS);
   try {
@@ -709,7 +733,10 @@ export {
   destructiveIn,
   isReadTool,
   located,
+  PEOPLE_ONLY,
   type Place,
+  peopleOnlyCall,
+  peopleOnlyIn,
   quoted,
   toolPath,
 } from './classify.ts';

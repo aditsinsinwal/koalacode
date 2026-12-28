@@ -26,8 +26,9 @@ test('everyday commands propagate room refusals to the shell', async (t) => {
     return stderr;
   }
 
+  // Issue #131: without a terminal they refuse before the room is asked.
   for (const command of ['approve', 'deny']) {
-    assert.match(await refused(command, 'a_missing'), /item does not exist/);
+    assert.match(await refused(command, 'a_missing'), /asks a person at a terminal/);
   }
   env['CLAUDE_CODE_SESSION_ID'] = 'unregistered';
   for (const args of [
