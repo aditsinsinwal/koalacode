@@ -59,11 +59,12 @@ interface Place {
   tokenFile: string;
 }
 
-function commonDirectory(cwd: string, env: NodeJS.ProcessEnv): ConfigResult<string> {
+function commonDirectory(cwd: string, system: System): ConfigResult<string> {
+  const { env, timeoutMs } = system;
   const git = findProgram('git', env);
   if (!git) return fail('gitUnavailable');
   const args = ['rev-parse', '--path-format=absolute', '--git-common-dir'];
-  const ran = runProgram(git, args, env, { cwd });
+  const ran = runProgram(git, args, env, { cwd, timeoutMs });
   if (ran.status !== 0) return fail('notARepository');
   return { ok: true, value: realpathSync(ran.stdout.replace(/\n$/, '')) };
 }
@@ -72,7 +73,7 @@ function locate(cwd: string, system: System): ConfigResult<Place> {
   // First, so that a config directory inside a repository is refused before anything else.
   const config = locateConfig(system.env);
   if (!config.ok) return config;
-  const commonDir = commonDirectory(cwd, system.env);
+  const commonDir = commonDirectory(cwd, system);
   if (!commonDir.ok) return commonDir;
   const account = createHash('sha256').update(commonDir.value).digest('hex');
   return {

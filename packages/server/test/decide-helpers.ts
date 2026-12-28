@@ -1,4 +1,4 @@
-/** KC-112. KC-113. Shared by the tests of decide, leases, approvals and the log: a room with a team, and what they ask for. */
+/** KC-112. KC-113. KC-119. Shared by the tests of decide, leases, approvals, memory and the log: a room with a team, and what they ask for. */
 import assert from 'node:assert/strict';
 import type { TestContext } from 'node:test';
 
@@ -11,17 +11,32 @@ import {
   type Channel,
   type DecideRequest,
   describeFailure,
+  type Endpoint,
   type Failure,
   type Id,
   type Lease,
   type ReportedEvent,
   type RequestOf,
+  type ResponseOf,
   type RoomEvent,
   type UsageCaps,
 } from '@koalacode/core';
 
-import { at, lease } from './helpers.ts';
-import { call, events, HOUR, joined, newRoom, ok, type Person, type Room } from './http-helpers.ts';
+import { at, dump, lease } from './helpers.ts';
+import {
+  type Answer,
+  type CallOptions,
+  call,
+  events,
+  HOUR,
+  invited,
+  joined,
+  newRoom,
+  ok,
+  type Person,
+  type Room,
+  refused,
+} from './http-helpers.ts';
 
 /** The first midnight in UTC after the tests' first moment. */
 export const MIDNIGHT = 15 * HOUR;
@@ -267,6 +282,71 @@ export function setRule(room: Room, actionClass: ActionClass, rule: Partial<Appr
     const approvalPolicy = { ...policy, [actionClass]: { ...policy[actionClass], ...rule } };
     tx.saveSettings({ ...settings, approvalPolicy });
   });
+}
+
+// Memory.
+
+/** One request of a member, by default as a person. */
+export const act = <E extends Endpoint>(
+  room: Room,
+  { token }: Person,
+  endpoint: E,
+  options: Omit<CallOptions<E>, 'token'> = {},
+) => call(room, endpoint, { token, headers: as(), ...options } as CallOptions<E>);
+
+/** The same, for one that succeeds. */
+export const did = async <E extends Endpoint>(
+  ...sent: Parameters<typeof act<E>>
+): Promise<ResponseOf<E>> => ok(await act<E>(...sent));
+
+export const NOTES = { done: 'It works.', remaining: 'Add tests.', openQuestions: 'Which name?' };
+
+export const handOff = (
+  room: Room,
+  from: Person,
+  { id: memberId }: Pick<Person, 'id'>,
+  over: Partial<RequestOf<'POST /v1/handoffs'>> = {},
+  headers = as(),
+) => {
+  const to = { memberId, client: null };
+  const body = { to, draftedBy: 'agent', confirmedByMember: true, ...NOTES, ...over } as const;
+  return act(room, from, 'POST /v1/handoffs', { headers, body });
+};
+export const accept = (room: Room, by: Person, id: Id, headers = as()) =>
+  act(room, by, 'POST /v1/handoffs/{id}/accept', { id, headers, body: {} });
+export const nudge = (
+  room: Room,
+  from: Person,
+  { id: toMemberId }: Pick<Person, 'id'>,
+  over: Partial<RequestOf<'POST /v1/nudges'>> = {},
+  headers = as(),
+) => act(room, from, 'POST /v1/nudges', { headers, body: { toMemberId, text: 'Hello.', ...over } });
+export const markRead = (room: Room, by: Person, nudgeIds: Id[], headers = as()) =>
+  did(room, by, 'POST /v1/nudges/read', { headers, body: { nudgeIds } });
+
+export type Listed = `GET /v1/${'decisions' | 'tasks' | 'handoffs' | 'nudges'}`;
+/** The ids on one page, and its `nextCursor`. */
+export async function page(room: Room, by: Person, list: Listed, query = '') {
+  const { items, nextCursor } = await did(room, by, list, { query });
+  return { ids: items.map(({ id }) => id), nextCursor };
+}
+
+/** Each is refused like this, and nothing changes. */
+export async function allRefused(room: Room, cases: [string, () => Promise<Answer>, Failure][]) {
+  for (const [name, request, failure] of cases) {
+    const before = dump(room.raw());
+    refused(await request(), failure, name);
+    assert.deepEqual(dump(room.raw()), before, name);
+  }
+}
+
+/** Someone whose membership is over. */
+export async function forgotten(room: Room): Promise<Pick<Person, 'id'>> {
+  const { id } = await invited(room, 'zoe');
+  room.store().write((tx) => {
+    tx.saveMember({ ...(tx.member(id) ?? assert.fail(id)), state: 'forgotten' });
+  });
+  return { id };
 }
 
 // The log.

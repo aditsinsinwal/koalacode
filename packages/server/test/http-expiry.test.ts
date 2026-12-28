@@ -130,8 +130,39 @@ const CHANGES: [string, string[], (room: Team, code: string) => Promise<unknown>
   ['members', ['member.invited'], async (room) => ok(await newMember(room, 'lou'))],
   ['invites', ['member.invited'], (room) => invite(room, room.ben.id)],
   ['join', ['member.joined'], async (room, code) => ok(await join_(room, code, about))],
-  // A lease that ran out is not given back.
-  ['revoke', ['member.revoked'], async (room) => ok(await revoke(room, room.ana.id))],
+  [
+    'start',
+    ['session.started'],
+    async (room) => {
+      const body = { sessionId: 's_new', client: 'codex', model: 'unknown' } as const;
+      const { token } = room.ana;
+      const nowhere = { worktree: null, branch: null };
+      ok(await call(room, 'POST /v1/sessions', { token, body: { ...body, ...nowhere } }));
+    },
+  ],
+  [
+    'spawn',
+    ['subagent.started'],
+    async (room) => {
+      const body = { subagentId: 'a_new', parentSubagentId: null };
+      const sent = { token: room.ana.token, id: 's_ana', body };
+      ok(await call(room, 'POST /v1/sessions/{id}/subagents', sent));
+    },
+  ],
+  [
+    'end',
+    ['session.ended'],
+    async (room) => {
+      const sent = { token: room.ana.token, id: 's_ana', body: { leases: 'pending' } } as const;
+      assert.deepEqual(ok(await call(room, 'POST /v1/sessions/{id}/end', sent)), { leases: [] });
+    },
+  ],
+  // A lease that ran out is not given back. Ana has three open sessions.
+  [
+    'revoke',
+    ['session.ended', 'session.ended', 'session.ended', 'member.revoked'],
+    async (room) => ok(await revoke(room, room.ana.id)),
+  ],
 ];
 for (const [name, own, change] of CHANGES) {
   test(`${name} first ends what ran out, exactly on time and once`, async (t) => {

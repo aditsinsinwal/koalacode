@@ -1,18 +1,38 @@
 /**
- * KC-111. KC-112. KC-113. The handler of every endpoint. A new endpoint is one more line here.
+ * KC-111. KC-112. KC-113. KC-114. KC-119. KC-125. The handler of every endpoint. A new endpoint is one more line here.
  *
  * Reads and writes: nothing itself.
  */
 import type { SetupCode } from '../access.ts';
 import { decideApproval, readApproval, readApprovals, requestApproval } from './approvals.ts';
+import { readBrief } from './brief.ts';
 import { decide, deny } from './decide.ts';
 import { readEvents, reportEvents } from './events.ts';
+import {
+  acceptHandoff,
+  markNudgesRead,
+  readHandoffs,
+  readNudges,
+  sendHandoff,
+  sendNudge,
+} from './handoffs.ts';
 import { health } from './health.ts';
 import { join } from './join.ts';
 import { breakLease, claimLease, readLeases, releaseLease } from './leases.ts';
 import { addMember, inviteMember, revokeMember } from './members.ts';
+import {
+  addDecision,
+  addTask,
+  changeTask,
+  readDecisions,
+  readGoal,
+  readTasks,
+  setGoal,
+} from './memory.ts';
 import { createRoom } from './room.ts';
 import type { Routes } from './route.ts';
+import { endOwnSession, startSession, startSubagent } from './sessions.ts';
+import { readStatus } from './status.ts';
 
 export const routesWith = (setup: SetupCode): Routes => ({
   'GET /v1/health': { read: health },
@@ -21,6 +41,10 @@ export const routesWith = (setup: SetupCode): Routes => ({
   'POST /v1/members': { write: addMember },
   'POST /v1/members/{id}/invites': { write: inviteMember },
   'POST /v1/members/{id}/revoke': { write: revokeMember },
+  'GET /v1/status': { read: readStatus },
+  'POST /v1/sessions': { write: startSession, ignoreSession: true },
+  'POST /v1/sessions/{id}/subagents': { write: startSubagent },
+  'POST /v1/sessions/{id}/end': { write: endOwnSession, allowEnded: true },
   'POST /v1/decide': { write: decide, unresolved: deny },
   'POST /v1/events': { write: reportEvents, allowEnded: true },
   'GET /v1/events': { read: readEvents },
@@ -32,4 +56,18 @@ export const routesWith = (setup: SetupCode): Routes => ({
   'GET /v1/approvals/{id}': { read: readApproval },
   'POST /v1/approvals': { write: requestApproval },
   'POST /v1/approvals/{id}/decision': { write: decideApproval },
+  'GET /v1/brief': { read: readBrief },
+  'GET /v1/goal': { read: readGoal },
+  'PUT /v1/goal': { write: setGoal },
+  'GET /v1/decisions': { read: readDecisions },
+  'POST /v1/decisions': { write: addDecision },
+  'GET /v1/tasks': { read: readTasks },
+  'POST /v1/tasks': { write: addTask },
+  'PATCH /v1/tasks/{id}': { write: changeTask },
+  'GET /v1/handoffs': { read: readHandoffs },
+  'POST /v1/handoffs': { write: sendHandoff },
+  'POST /v1/handoffs/{id}/accept': { write: acceptHandoff },
+  'GET /v1/nudges': { read: readNudges },
+  'POST /v1/nudges': { write: sendNudge },
+  'POST /v1/nudges/read': { write: markNudgesRead },
 });
