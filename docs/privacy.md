@@ -117,8 +117,8 @@ kept. Nothing is chosen for them.
 - **Some things go earlier, whatever was chosen.** A claim is deleted about 7 days after it ended,
   and a new goal, or a change to a task or a name, replaces the old text.
 - **Some things stay:** members with their names and roles, sessions and sub-agents without what
-  they did, tokens and invites as hashes, and a signed checkpoint for the events that went. They hold
-  no text that a member wrote to share.
+  they did, tokens and invites as hashes, and a signed checkpoint for the events that went. They
+  hold no text that a member wrote to share.
 - **How much content went** is noted only in an event, which is deleted later with the other events.
 - **Copies stay too.** The server overwrites what it deletes in its own file. It can't reach a
   backup, or what the drive itself keeps.
