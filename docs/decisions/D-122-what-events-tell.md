@@ -19,6 +19,8 @@ shared event could name a private one as its cause, so others learned that this 
 
 ## Known limits
 
+- **Events stored before this change may still say `private`**, or name a hidden cause.
+- **A member whose role changes later can lose sight of a cause that was kept.** The log never changes, so its id stays.
 - **A chain of causes ends where a private session begins**, for its own member too, when the next event is shared.
 - The events still name the session, its client and its model, as before.
 - Gaps in `prev_hash` still show that there are events which one can't see (D-105).

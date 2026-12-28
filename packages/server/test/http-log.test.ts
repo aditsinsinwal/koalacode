@@ -365,6 +365,12 @@ test('a cause is kept only when everyone who can see the event can see it too', 
     null,
   ]);
   assert.deepEqual(await causes(() => nudge(room, ana, ben, {}, quiet)), [null]);
+  // Nobody but its member sees this event, and that member can't see the cause.
+  room.store().write((tx) => {
+    const session = { sessionId: 's_hush', client: 'codex', memberId: ben.id, ended: false };
+    tx.addSession(session as Parameters<typeof tx.addSession>[0], 'private');
+  });
+  assert.deepEqual(await causes(() => send(room, ben, 's_hush', about)), [null]);
   // Whoever sees these sees the cause.
   assert.deepEqual(await causes(() => decide(room, ana, {}, quiet)), [cause]);
   assert.deepEqual(await causes(() => send(room, ana, 's_quiet', about)), [cause]);

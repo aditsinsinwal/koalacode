@@ -235,6 +235,15 @@ export const serverMutants = [
     'http-log',
   ),
   change(
+    'log.cause-sender',
+    'hidden cause',
+    'record',
+    'const cause = findVisible(tx, member, causationId);',
+    'const cause = tx.event(causationId);',
+    'Name a cause that the sender can not see.',
+    'http-log',
+  ),
+  change(
     'log.dedupe',
     'client event recorded once',
     'routes/events',
