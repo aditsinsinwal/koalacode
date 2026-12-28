@@ -1,5 +1,5 @@
 /**
- * KC-110. KC-111. KC-112. KC-113. KC-114. KC-119. KC-125. KC-126. KC-127. KC-128. KC-130. KC-132. KC-133. KC-136. KC-137. Pure data. Reads only the literal changes below, one per fresh copy.
+ * KC-110. KC-111. KC-112. KC-113. KC-114. KC-119. KC-125. KC-126. KC-127. KC-128. KC-130. KC-132. KC-133. KC-136. KC-137. KC-139. Pure data. Reads only the literal changes below, one per fresh copy.
  */
 import type { Mutant } from '../../scripts/kit/mutants.ts';
 
@@ -1000,5 +1000,41 @@ export const serverMutants = [
     '[',
     'Show the whole list for a query that the API refuses.',
     'dashboard-lists',
+  ),
+  change(
+    'dashboard.settings-ask',
+    'dashboard settings',
+    'dashboard/dashboard',
+    "sent.confirmed !== 'yes' && ",
+    "sent.confirmed === '' && ",
+    'Keep data for less time without asking first.',
+    'dashboard-settings',
+  ),
+  change(
+    'dashboard.settings-shorter',
+    'dashboard settings',
+    'dashboard/settings',
+    'KINDS.some(',
+    'KINDS.every(',
+    'Ask only when both kinds are kept for less time.',
+    'dashboard-settings',
+  ),
+  change(
+    'dashboard.settings-owner',
+    'dashboard settings',
+    'dashboard/dashboard',
+    "status.me.role === 'owner'",
+    'true',
+    'Ask for the settings of the owner for everyone.',
+    'dashboard-settings',
+  ),
+  change(
+    'dashboard.settings-form',
+    'dashboard settings',
+    'dashboard/dashboard',
+    'isForeign(session, sent.form)',
+    'false',
+    'Accept the settings form of another session.',
+    'dashboard-settings',
   ),
 ];
