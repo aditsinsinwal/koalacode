@@ -1,7 +1,149 @@
 /**
- * KC-226, KC-233. Pure data. Reads only the literal changes below, one per fresh copy.
+ * KC-224. KC-226. KC-233. Pure data. Reads only the literal changes below, one per fresh copy.
  */
 import type { Mutant } from '../../scripts/kit/mutants.ts';
+
+function change(
+  id: string,
+  gate: string,
+  module: string,
+  search: string,
+  replacement: string,
+  description: string,
+  test: string,
+): Mutant {
+  return {
+    id: `cli.${id}`,
+    gate,
+    file: `packages/cli/src/client/${module}.ts`,
+    search,
+    replacement,
+    description,
+    test: `packages/cli/test/${test}.test.ts`,
+  };
+}
+
+export const sendMutants = [
+  change(
+    'send.size',
+    'answer size limit',
+    'http',
+    'if (size > maxBytes) fail(new AnswerTooLarge());',
+    'if (size < 0) fail(new AnswerTooLarge());',
+    'Read an answer of any size.',
+    'http',
+  ),
+  change(
+    'send.timeout',
+    'request timeout',
+    'http',
+    "init.signal.addEventListener('abort', onAbort, { once: true });",
+    '',
+    'Ignore the timeout once the request has started.',
+    'http',
+  ),
+  change(
+    'send.certificate',
+    'certificate check',
+    'http',
+    'request(target, { method: init.method, headers, agent })',
+    'request(target, { method: init.method, headers, agent, rejectUnauthorized: false })',
+    'Accept any certificate.',
+    'http',
+  ),
+  change(
+    'send.extra-ca',
+    'certificate check',
+    'http',
+    "await import('node:https')",
+    "await Promise.all([import('node:https'), import('node:tls')]).then(([https, tls]) => ({ request: (url: URL, options: object) => https.request(url, { ...options, ca: tls.rootCertificates }) }))",
+    'Trust only the bundled roots, ignoring NODE_EXTRA_CA_CERTS.',
+    'http',
+  ),
+  change(
+    'send.redirect',
+    'no redirects',
+    'http',
+    'if (REDIRECTS.has(res.statusCode ?? 0)) {',
+    'if (false) {',
+    'Treat a redirect as an ordinary answer.',
+    'http',
+  ),
+  change(
+    'send.too-large-kind',
+    'connection errors',
+    'index',
+    "error instanceof AnswerTooLarge ? 'server-error' : 'no-connection'",
+    "'no-connection'",
+    'Report a too-large answer as a failed connection.',
+    'http',
+  ),
+  change(
+    'plain-http',
+    'plain http only to loopback',
+    'index',
+    "(url.protocol === 'http:' && (loopback || options.allowPlainHttp === true))",
+    "url.protocol === 'http:'",
+    'Send the token over plain http to any host.',
+    'client',
+  ),
+  change(
+    'send.proxy',
+    'no proxy',
+    'http',
+    'request(target, { method: init.method, headers, agent })',
+    'request(target, { method: init.method, headers })',
+    "Use Node's default agent, which follows a proxy named in the environment.",
+    'http',
+  ),
+  change(
+    'send.hostname',
+    'certificate check',
+    'http',
+    'request(target, { method: init.method, headers, agent })',
+    'request(target, { method: init.method, headers, agent, checkServerIdentity: () => undefined })',
+    'Accept a trusted certificate for another name.',
+    'http',
+  ),
+  change(
+    'send.size-boundary',
+    'answer size limit',
+    'http',
+    'if (size > maxBytes) fail(new AnswerTooLarge());',
+    'if (size >= maxBytes) fail(new AnswerTooLarge());',
+    'Refuse an answer of exactly the limit.',
+    'http',
+  ),
+  change(
+    'send.default-limit',
+    'answer size limit',
+    'http',
+    'export const ANSWER_BYTES = 4 * 1024 * 1024;',
+    'export const ANSWER_BYTES = Number.POSITIVE_INFINITY;',
+    'No limit unless one is given.',
+    'http',
+  ),
+  change(
+    'send.closed',
+    'connection errors',
+    'http',
+    "req.on('close', () => fail(new TypeError('the connection closed')));",
+    '',
+    'Wait forever for an answer that has no body.',
+    'http',
+  ),
+  ...['claude-code', 'codex'].map(
+    (adapter): Mutant => ({
+      id: `cli.hook-fetch.${adapter}`,
+      gate: 'hooks send with createSend',
+      file: 'packages/adapter-shared/src/hook.ts',
+      search: 'send(url, {',
+      replacement: 'fetch(url, {',
+      description: 'Send the hook requests with fetch again.',
+      test: `packages/adapter-${adapter}/test/hooks.test.ts`,
+    }),
+  ),
+];
 
 const session = (id: string, search: string, replacement: string, description: string): Mutant => ({
   id: `cli.session.${id}`,
@@ -35,7 +177,7 @@ export const sessionMutants = [
 ];
 
 /** KC-233: the everyday room commands. */
-function change(
+function command(
   module: string,
   gate: string,
   search: string,
@@ -53,54 +195,54 @@ function change(
   };
 }
 export const commandMutants = [
-  change(
+  command(
     'everyday',
     'people',
     '    peopleOnly,',
     '    peopleOnly: false,',
     'Allow agents to attempt approval decisions.',
   ),
-  change(
+  command(
     'everyday',
     'attribution',
     'context.session.sessionId',
     'undefined',
     'Drop the acting session.',
   ),
-  change(
+  command(
     'transfer',
     'confirmation',
     "action !== 'send' || !flags['confirm']",
     "action !== 'send'",
     'Share without confirmation.',
   ),
-  change(
+  command(
     'transfer',
     'recipient',
     'matches.length === 1 ? matches[0] : undefined',
     'matches[0] ?? status.value.me',
     'Guess a missing recipient.',
   ),
-  change('transfer', 'client', "flags['client'] ?? null", 'null', 'Ignore the intended client.'),
-  change('memory', 'goal', "action !== 'set'", 'false', 'Allow unknown goal writes.'),
-  change('memory', 'decision', "action !== 'add'", 'false', 'Allow unknown decision writes.'),
-  change('memory', 'state', 'next !== state', 'false', 'Drop invalid state from an edit.'),
-  change('memory', 'empty', '!Object.keys(body).length', 'false', 'Send an empty update.'),
-  change(
+  command('transfer', 'client', "flags['client'] ?? null", 'null', 'Ignore the intended client.'),
+  command('memory', 'goal', "action !== 'set'", 'false', 'Allow unknown goal writes.'),
+  command('memory', 'decision', "action !== 'add'", 'false', 'Allow unknown decision writes.'),
+  command('memory', 'state', 'next !== state', 'false', 'Drop invalid state from an edit.'),
+  command('memory', 'empty', '!Object.keys(body).length', 'false', 'Send an empty update.'),
+  command(
     'memory',
     'create',
     "action === 'add' && title === undefined && state === undefined",
     "action === 'add'",
     'Ignore unsupported create flags.',
   ),
-  change(
+  command(
     'transfer',
     'agent-handoff',
     "if (action === 'send' && session?.kind === 'agent') {",
     'if (false) {',
     'Let an agent send a handoff as confirmed by the member.',
   ),
-  change(
+  command(
     'everyday',
     'indent',
     // biome-ignore lint/suspicious/noTemplateCurlyInString: the source text the mutant changes
@@ -108,36 +250,36 @@ export const commandMutants = [
     'display(item))',
     'Line later lines of a text up with the fields, so text can pass for a field.',
   ),
-  change('everyday', 'escape-values', '.map(printable)', '', 'Print room values as they came.'),
-  change(
+  command('everyday', 'escape-values', '.map(printable)', '', 'Print room values as they came.'),
+  command(
     'everyday',
     'escape-labels',
     'printable(label)',
     'label',
     'Print room labels as they came.',
   ),
-  change(
+  command(
     'everyday',
     'wrap',
     'text: context.columns ? wrap(text, context.columns) : text,',
     'text,',
     'long lines reach the terminal unbroken, so it breaks them at column 0',
   ),
-  change(
+  command(
     'everyday',
     'wrap-indent',
     "const indent = ' '.repeat(",
     "const indent = ''.repeat(",
     'broken lines continue at column 0',
   ),
-  change(
+  command(
     'everyday',
     'wrap-cells',
     "const cells = character > '~' ? 2 : 1;",
     'const cells = 1;',
     'wide characters count as one cell, so lines pass the edge',
   ),
-  change(
+  command(
     'everyday',
     'wrap-depth',
     '+ 4, columns - 2',
