@@ -1,6 +1,6 @@
 # Server API v1
 
-Contract version: **1.5**. The exact shapes are the types in `packages/core/src/api.ts`. This page
+Contract version: **1.7**. The exact shapes are the types in `packages/core/src/api.ts`. This page
 explains how they behave. A test keeps the examples here equal to the type-checked ones.
 
 All example data is made up.
@@ -77,8 +77,8 @@ agent session. This guards against mistakes. It is not a security boundary.
 - Within `/v1` the contract only grows. We add endpoints, optional request fields, response fields,
   event kinds, error codes and enum values. We never remove, rename or change the meaning of one.
   Each addition raises the minor version.
-  One exception: since 1.5, `checkpointId` in a `retention.pruned` event can be `null`. No server before
-  1.5 ever sent that event.
+  Two exceptions: since 1.5, `checkpointId` in a `retention.pruned` event can be `null`, and since 1.6,
+  so can `checkpointPublicKey` in an export. No server before those versions ever sent either.
 - **Clients must accept what they don't know.** Ignore unknown response fields and event kinds.
   Treat a denial with an unknown code as a denial, and show its `message` and `next`.
 - **Treat an enum value you don't know as unknown.** Show the server's `message` and `next` instead of
@@ -733,6 +733,9 @@ Claims paths. The default is 60 minutes, and the most is 480.
 - When a claim changes your other leases, each has an event of its own.
 - A claim that brings all your leases over their limit together is `invalidInput` for `globs`, `too-long`. Renewing is
   never refused for this. A conflict is reported before this limit, and a handoff may go over it.
+- A claim that adds a lease when you already hold 200 is `invalidInput` for `globs`, `too-many`. Leases kept for
+  you count. Give some back, or claim several globs in one lease. Splitting a lease adds one. A handoff may go over
+  this limit too.
 - An unknown `taskId` is `notFound`.
 
 Errors: `leaseConflict`, `notFound`.
@@ -1624,10 +1627,14 @@ Response:
 
 **Who:** owner; people only.
 
-Does everything `revoke` does, deletes what the member wrote, and replaces their name. Events stay,
-because they hold no text. The last owner can't be forgotten.
+Does everything `revoke` does, deletes what the member wrote, and replaces their name with
+`forgotten-` and a number. That covers their decisions, the tasks they made, the handoffs and nudges
+they sent, and the current goal if they set it. What others wrote stays, also when it was for them.
+If they replaced someone else's decision, theirs stays without its text, so that the old one doesn't
+count again. Events stay, because they hold no text. The last owner can't be forgotten: `invalidInput`,
+`last-owner`. A member who is forgotten already is `notFound`.
 
-Errors: `notFound`.
+Errors: `notFound`, `invalidInput`.
 
 Request:
 
@@ -1774,8 +1781,9 @@ Response:
 
 **Who:** owner; people only.
 
-Everything in the room as one JSON document, private items included. It holds no tokens, invites or
-salt.
+Everything in the room as one JSON document, private items and the text of all nudges included. It
+holds no tokens, invites or salt. Every list is oldest first. `goals` holds the current goal, or
+nothing. `checkpointPublicKey` is `null` before the first checkpoint.
 
 Response:
 
@@ -2361,6 +2369,7 @@ characters, as it was sent. If redaction makes a text longer than its limit, the
 | Globs in one lease or task                        | 50                                   |
 | Globs of one claim together                       | 2,048                                |
 | Globs of all leases a member holds, together      | 8,192                                |
+| Leases a member holds                             | 200                                  |
 | Events in one batch                               | 100                                  |
 | Items on one page                                 | 100                                  |
 | Lease                                             | 60 minutes unless asked, at most 480 |

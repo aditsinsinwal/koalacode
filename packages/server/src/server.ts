@@ -1,5 +1,5 @@
 /**
- * KC-111. KC-120. KC-128. KC-130. Starts and stops the room server (D-111, D-118, D-121).
+ * KC-111. KC-120. KC-121. KC-128. KC-130. Starts and stops the room server (D-111, D-118, D-121).
  *
  * Reads and writes: the store's file, the sockets it listens on, and the clocks it is given.
  */
@@ -103,7 +103,15 @@ export async function startServer(
   const setup = new SetupCode();
   const names = expectedNames(host, allowedHosts);
   const sessions = new Sessions();
-  const checks = new Checks({ store, routes: routesWith(setup, sessions), names, ticks });
+  /** So that what was deleted is not left there. When it fails, the next prune does it (D-130). */
+  const emptyLog = () => {
+    try {
+      store.emptyLog();
+    } catch {
+      // The change is stored, so the answer has to say so.
+    }
+  };
+  const checks = new Checks({ store, routes: routesWith(setup, sessions, emptyLog), names, ticks });
   const dashboard = new Dashboard(checks, sessions);
   const onRequest = async (request: IncomingMessage, response: ServerResponse) => {
     const start = ticks();

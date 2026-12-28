@@ -143,7 +143,7 @@ test('list is stable, filters combine ids and gates, and an unmatched pattern fa
   assert.equal(list.stdout, kc('--list').stdout);
   const report = JSON.parse(list.stdout);
   assert.deepEqual(report.catalogue, [killed, survivor]);
-  assert.ok(report.pending.some((p: { result: string }) => p.result === 'pending'));
+  assert.deepEqual(report.pending, []);
   const none = kc('--only', 'absent');
   assert.equal(none.status, 1);
   assert.match(none.stdout, /no matching mutants/);
