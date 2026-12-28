@@ -2,6 +2,7 @@
  * KC-223. Pure data. Reads only the literal hook changes below.
  */
 import type { Mutant } from '../../scripts/kit/mutants.ts';
+import { mcpMutants } from '../mcp/mutants.ts';
 
 function change(
   id: string,
@@ -22,6 +23,14 @@ function change(
 }
 
 export const claudeCodeMutants = [
+  ...mcpMutants,
+  change(
+    'id',
+    'redacted id',
+    "parseId('id', value).ok",
+    "typeof value === 'string'",
+    'Send a redacted call id. ',
+  ),
   change(
     'deny',
     'deny',

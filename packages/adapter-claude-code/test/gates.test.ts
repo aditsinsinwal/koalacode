@@ -33,3 +33,10 @@ test('a closed room blocks reads during an outage', async (t) => {
   s.outage();
   assert.equal(output(await s.run('PreToolUse/read'))?.permissionDecision, 'deny');
 });
+
+test('replace a tool id that core would redact before asking the room', async (t) => {
+  const s = await setup(t);
+  const unsafe = ['k', 'c', '_', 'x'.repeat(43)].join('');
+  await s.run('PreToolUse/edit', { tool_use_id: unsafe }, { randomId: () => 'replacement' });
+  assert.equal(s.bodies('POST /v1/decide')[0]?.callId, 'replacement');
+});
