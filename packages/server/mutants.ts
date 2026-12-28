@@ -516,9 +516,9 @@ export const serverMutants = [
   change(
     'brief.events',
     'channel filter on the brief',
-    'record',
-    'if (isVisible(event, member)) yield event;',
-    'yield event;',
+    'routes/brief',
+    'if (isVisible(event, member)) {',
+    'if (true) {',
     'Count hidden events in the digest, and take one as the cursor.',
     'http-brief',
   ),

@@ -267,7 +267,7 @@ test('everyone hears of a goal, decision or task from a private session, and of 
   const changed = await brief(room, kim, made.cursor);
   assert.deepEqual(names(changed.text, { decision, task }), ['task']);
 
-  ok(await handOff(room, ana, ben, {}, quiet));
+  ok(await handOff(room, ana, ben, { channel: 'private' }, quiet));
   ok(await nudge(room, ana, ben, { channel: 'shared' }, quiet));
   ok(await decide(room, ana, {}, quiet));
   assert.deepEqual(await brief(room, kim, changed.cursor), nothing(changed.cursor));
@@ -283,6 +283,28 @@ test('everyone hears of a goal, decision or task from a private session, and of 
       ...['handoff.posted', 'nudge.sent', 'tool.decided'].map((kind) => [kind, 'private']),
     ],
   );
+});
+
+test('shared handoffs from private sessions advance the brief without exposing log events', async (t) => {
+  const room = await newTeam(t);
+  const { ana, kim } = room;
+  const before = await brief(room, kim);
+  const { id } = ok(await handOff(room, ana, ana, { channel: 'shared' }, as('s_quiet')));
+  const check = async (since: string) => {
+    const full = await brief(room, kim);
+    const delta = await brief(room, kim, since);
+    assert.equal(delta.kind, 'delta');
+    assert.ok(delta.text.includes(id));
+    assert.notEqual(delta.cursor, since);
+    assert.equal(delta.cursor, full.cursor);
+    assert.notEqual(delta.cursor, events(room).at(-1)?.event_id);
+    assert.deepEqual(sectionOf(full, 'activity'), sectionOf(before, 'activity'));
+    assert.deepEqual(await brief(room, kim, delta.cursor), nothing(delta.cursor));
+    return delta.cursor;
+  };
+  const posted = await check(before.cursor);
+  ok(await accept(room, ana, id, as('s_quiet')));
+  await check(posted);
 });
 
 test('a delta shows each change once, and then nothing', async (t) => {

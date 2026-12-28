@@ -10,7 +10,9 @@ Open are what the cursor is, how far back a delta goes, and where a lease that e
 ## Decision
 
 1. **The cursor is the id of the newest event the member can see.** An event they can't see never moves it, so it
-   doesn't tell them that something private happened.
+   doesn't tell them that something private happened. When a shared handoff is posted or accepted in a private
+   session, readers who cannot see the event get a cursor made from the action and handoff id instead.
+   The delta shows the shared handoff. The private event stays out of the digest.
 2. **A delta that isn't possible becomes a full brief**, with `kind: "full"` and a new cursor. That is so when `since` is unknown, when the
    member can't see that event, when it is more than 7 days old, or when more than 1,000 visible events follow it. The first two
    look the same, so nobody learns which it was. When the member can see `since` and nothing visible follows it, the delta is empty, however old it is.
