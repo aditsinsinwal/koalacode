@@ -12,6 +12,7 @@ import {
   findRoom,
   gate,
   type HookResult,
+  isId,
   isObject,
   isReadTool,
   offline,
@@ -26,6 +27,7 @@ import {
   toolDone,
   userPrompt,
 } from '@koalacode/adapter-shared';
+import { ID_PATTERN } from 'koalacode/client';
 
 export type { Deps, HookResult };
 
@@ -84,7 +86,11 @@ async function handle(event: string, deps: Deps, run: Run): Promise<HookResult> 
 function wasRead(stdinText: string): boolean {
   try {
     const raw: unknown = JSON.parse(stdinText);
-    return isObject(raw) && typeof raw['tool_name'] === 'string' && isReadTool(raw['tool_name']);
+    if (!isObject(raw)) return false;
+    for (const id of [raw['session_id'], raw['agent_id']]) {
+      if (typeof id === 'string' && ID_PATTERN.test(id) && !isId(id)) return false;
+    }
+    return typeof raw['tool_name'] === 'string' && isReadTool(raw['tool_name']);
   } catch {
     return false;
   }

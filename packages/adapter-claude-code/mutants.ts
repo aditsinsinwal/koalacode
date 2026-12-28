@@ -2,7 +2,6 @@
  * KC-223. Pure data. Reads only the literal hook changes below.
  */
 import type { Mutant } from '../../scripts/kit/mutants.ts';
-import { mcpMutants } from '../mcp/mutants.ts';
 
 function change(
   id: string,
@@ -23,7 +22,16 @@ function change(
 }
 
 export const claudeCodeMutants = [
-  ...mcpMutants,
+  {
+    ...change(
+      'read',
+      'redacted identity',
+      'ID_PATTERN.test(id) && !isId(id)',
+      'ID_PATTERN.test(id) && isId(id)',
+      'Allow reads under a redacted identity.',
+    ),
+    file: 'packages/adapter-claude-code/src/hook.ts',
+  },
   change(
     'id',
     'redacted id',

@@ -34,6 +34,20 @@ test('a closed room blocks reads during an outage', async (t) => {
   assert.equal(output(await s.run('PreToolUse/read'))?.permissionDecision, 'deny');
 });
 
+for (const field of ['session_id', 'agent_id']) {
+  for (const tool of ['read', 'edit']) {
+    test(`block a ${tool} with a redacted ${field} before asking the room`, async (t) => {
+      const s = await setup(t);
+      const unsafe = ['k', 'c', '_', 'x'.repeat(43)].join('');
+      const result = await s.run(`PreToolUse/${tool}`, { [field]: unsafe });
+      assert.equal(result.exitCode, 2);
+      assert.equal(s.stub.seen.length, 0);
+      assert.ok(!result.stdout.includes(unsafe));
+      assert.ok(!result.stderr.includes(unsafe));
+    });
+  }
+}
+
 test('replace a tool id that core would redact before asking the room', async (t) => {
   const s = await setup(t);
   const unsafe = ['k', 'c', '_', 'x'.repeat(43)].join('');
