@@ -391,12 +391,11 @@ address, then join again.
 ## Rooms reached only through a proxy
 
 koalacode sends room requests straight to the room server, so a proxy never sees your room token.
-`HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` and `NODE_USE_ENV_PROXY` do not change where they go.
-
-- The hooks don't use a proxy from the environment.
-- Pull request #90 makes the `koala` command and the MCP server do the same. Without it, they follow
-  such a proxy when `NODE_USE_ENV_PROXY` is set. Then `koala status` can work while every edit in
-  your agent is refused as unreachable.
+The `koala` command, the MCP server and the hooks never use a proxy from the environment for room
+requests. `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`, `NODE_USE_ENV_PROXY` and Node's
+`--use-env-proxy` do not change where they go, in upper or lower case. A room that this computer
+can reach only through such a proxy cannot be used. Before pull request #90, the `koala` command
+and the MCP server followed the proxy when `NODE_USE_ENV_PROXY` was set; update an older checkout.
 
 **Symptom:** `koala doctor` prints "The room server did not return a valid health response within
 800 ms." and the agent sees "The room server cannot be reached.", while the server is up and other
