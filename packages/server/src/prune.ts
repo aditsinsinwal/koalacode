@@ -3,7 +3,13 @@
  *
  * Reads and writes: the store, the clock it is given, and a timer.
  */
-import type { Retention, Timestamp } from '@koalacode/core';
+import {
+  parseRequest,
+  type Retention,
+  type RetentionSettings,
+  type RoomSettings,
+  type Timestamp,
+} from '@koalacode/core';
 
 import { newId } from './access.ts';
 import { endExpired } from './expiry.ts';
@@ -20,8 +26,8 @@ const LOOK_EVERY_MS = 600_000;
 export function prune(tx: WriteTx, limit = EVENTS_PER_TRANSACTION): { more: boolean } {
   const room = tx.room();
   if (room === null) return { more: false };
+  const retention = retentionOf(room.settings);
   endExpired(tx);
-  const { retention } = room.settings;
   const before = limitOf(retention.events, tx.now);
   const itemsDeleted = tx.old.deleteContent(limitOf(retention.content, tx.now));
   const checkpointId = newId('k');
@@ -37,6 +43,18 @@ export function prune(tx: WriteTx, limit = EVENTS_PER_TRANSACTION): { more: bool
     });
   }
   return { more };
+}
+
+/**
+ * Checked again, although it was checked before it was stored: a deletion can't be undone, and `null`
+ * days would mean everything. A failure stops the whole prune.
+ */
+function retentionOf({ retention }: RoomSettings): RetentionSettings {
+  const checked = parseRequest('PATCH /v1/settings', { retention });
+  if (!checked.ok || checked.value.retention === undefined) {
+    throw new Error("The room's retention settings can't be read.");
+  }
+  return checked.value.retention;
 }
 
 const timeBefore = (now: Timestamp, ms: number): Timestamp =>

@@ -545,6 +545,18 @@ test('counted calls, newest decisions and reported ids go with the events', (t) 
   });
 });
 
+test('a counted call stays until its whole UTC day is too old', (t) => {
+  const room = newRoom(t);
+  keep(room.store, { events: days(7), content: FOREVER });
+  // The tests start at 09:00, and the limit is day 13 at that time.
+  const midnight = 13 * DAY - 9 * 3_600;
+  addActivity(room, midnight - 1, 'before');
+  addActivity(room, midnight, 'after');
+  moveTo(room, 20 * DAY);
+  pruneAll(room.store);
+  assert.deepEqual(activityOf(room), [['c_after'], [], []]);
+});
+
 test('in parts, no reported id or newest decision goes before its event', (t) => {
   const room = newRoom(t);
   keep(room.store, { events: days(7), content: FOREVER });
@@ -555,6 +567,35 @@ test('in parts, no reported id or newest decision goes before its event', (t) =>
   assert.deepEqual(activityOf(room).slice(1), [['c_b'], ['ce_b']]);
   pruneAll(room.store, 2);
   assert.deepEqual(activityOf(room), [[], [], []]);
+});
+
+test('retention settings that can not be read delete nothing', (t) => {
+  const wrongDays = [null, false, true, [], [7], '7', 0, -1, 0.5, 3_651, 1e300, undefined];
+  const wrong: unknown[] = [
+    ...wrongDays.map((count) => ({ keep: 'days', days: count })),
+    ...[undefined, null, {}, 7, { keep: 'weeks', days: 7 }, { keep: 'until-deleted', days: 7 }],
+  ];
+  const room = newRoom(t);
+  const { store } = room;
+  keep(store, { events: days(7), content: days(7) });
+  addItems(store, 0);
+  appendAt(room, 0, 1);
+  addActivity(room, 2, 'old');
+  addApprovals(store, 'old', 3, { expiresAt: at(DAY) });
+  moveTo(room, 400 * DAY);
+  const damaged: unknown[] = wrong.flatMap((one) => [
+    { events: one, content: days(7) },
+    { events: days(7), content: one },
+  ]);
+  for (const retention of [...damaged, undefined, null, []]) {
+    keep(store, retention as RetentionSettings);
+    const before = dump(room.raw);
+    assert.throws(() => store.write((tx) => prune(tx)), JSON.stringify(retention));
+    assert.deepEqual(dump(room.raw), before, JSON.stringify(retention));
+  }
+  keep(store, { events: days(7), content: days(7) });
+  pruneAll(store);
+  assert.deepEqual([itemsOf(store), activityOf(room)], [[], [[], [], []]]);
 });
 
 test('the activity stays when only content has a number of days', (t) => {

@@ -35,9 +35,14 @@ how the rest of the log stays verifiable, and what happens to records that belon
     delete, or only what point 9 names, there is no event and no checkpoint. The event is the system's, on behalf of the first active owner.
 11. **What is deleted is overwritten in the file** (`secure_delete`), and the write-ahead log is emptied afterwards. While something
     else reads the store, that waits for a later prune and isn't a failure. Migration 7 already overwrites what it moves.
+12. **The stored settings are checked again before anything is deleted.** If they can't be read, nothing is deleted, and it counts as a failure
+    (point 1). `null` days would otherwise mean everything, and a deletion can't be undone.
+13. **Migration 7 rebuilds `decisions` and `handoffs` and replaces a trigger.** Brief §5 says that migrations only add. SQLite can't drop a reference
+    from a table in any other way, and point 8 needs that. Every row is kept. The owner has been asked to accept this exception.
 
 ## Known limits
 
+- **A clock that jumps ahead deletes for good.** The store's time never goes back (D-104), so one reading far in the future makes everything too old.
 - **A copy of the file, such as a backup, keeps everything.** So may the drive itself, which koalacode can't change.
 - **The checkpoint proves that this room's server made the cut**, not that the owner wanted it. Whoever can read the store can sign.
 - **Members, sessions, sub-agents, tokens, invites and checkpoints stay.** They hold ids, names, roles, times and hashes, but no text that a member wrote to share.

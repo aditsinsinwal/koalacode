@@ -173,6 +173,18 @@ test('after a failure it says so and tries again at the next look, on the same d
   assert.equal(job.failures(), failures);
 });
 
+test('settings that can not be read are a failure, and the next look after a repair deletes', async (t) => {
+  const room = dueRoom(t);
+  const { store } = room;
+  keep(store, { events: days(7), content: { keep: 'days', days: null } } as never);
+  const before = dump(room.raw);
+  const job = startJob(t, room, OFTEN);
+  await until(() => job.failures() >= 3, 'three failures');
+  assert.deepEqual(dump(room.raw), before);
+  keep(store, { events: days(7), content: days(7) });
+  await until(() => isEmpty(store), 'a prune that works');
+});
+
 test('a failure that nobody asked about is no error', async (t) => {
   const room = dueRoom(t);
   breakPruning(room.raw);

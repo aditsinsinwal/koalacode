@@ -20,7 +20,10 @@
 
 - The room owner must choose how long events are kept, and separately how long content is kept. There
   is no preselected answer. Both can be changed later.
-- Expired events are pruned daily. A signed checkpoint keeps the remaining log verifiable.
+- Expired events are pruned daily. A signed checkpoint keeps the remaining log verifiable. The key that
+  signs it stays in the room's database.
+- Expired content is deleted daily by its own setting, open tasks and open handoffs included. Only the
+  current goal always stays.
 - **Test:** not_run
 
 ## Other commands
