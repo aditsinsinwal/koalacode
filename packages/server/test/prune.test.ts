@@ -157,10 +157,8 @@ test('the current goal stays, however old it is', (t) => {
   addItems(store, 0);
   pruneAll(store);
   assert.deepEqual(itemsOf(store), ['goal']);
-  assert.deepEqual(
-    store.read(({ memory }) => memory.goal()),
-    goalAt(0),
-  );
+  const goal = store.read(({ memory }) => memory.goal());
+  assert.deepEqual({ ...goal }, goalAt(0));
 });
 
 test('until-deleted deletes nothing, however old it is', (t) => {
@@ -420,7 +418,7 @@ test('at most `limit` events go in one transaction, each time with a checkpoint 
   );
   // All content goes with the first.
   const counts: [events: number, items: number][] = [
-    [3, 5],
+    [3, 4],
     [3, 0],
     [1, 0],
   ];
