@@ -1067,7 +1067,8 @@ Response:
 
 **Who:** every role.
 
-Newest first. Filter with `state` and `assigneeId`.
+Newest first. Filter with `state`, `assigneeId` and `branch`. Together they narrow the list. `branch` is
+the exact name, and several tasks can have the same one.
 
 Example query: `?state=open`
 
@@ -1091,6 +1092,32 @@ Response:
     }
   ],
   "nextCursor": null
+}
+```
+
+### `GET /v1/tasks/{id}`
+
+**Who:** every role.
+
+One task.
+
+Errors: `notFound`.
+
+Response:
+
+```json
+{
+  "createdBy": "human:m_ana",
+  "onBehalfOf": "human:m_ana",
+  "createdAt": "2027-03-04T09:05:00.000Z",
+  "id": "t_1",
+  "title": "Add the booking endpoint",
+  "text": "Return 409 when the slot is taken.",
+  "state": "open",
+  "assigneeId": null,
+  "globs": ["src/api/**"],
+  "branch": null,
+  "updatedAt": "2027-03-04T09:05:00.000Z"
 }
 ```
 
