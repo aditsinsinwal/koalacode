@@ -38,8 +38,9 @@ Skip this if someone sent you an invite link. It is the same for both clients.
    HTTPS address: add `--host`, `--tls-cert`, `--tls-key` and `--name`, as in
    [the two-person check](manual-checks/kc-900.md) and
    [D-118](decisions/D-118-starting-the-server.md). Use the computer's address on a private network
-   your team shares for `--host`, not a public address, since a room token cannot be cancelled
-   yet ([troubleshooting](troubleshooting.md#a-lost-or-exposed-token)).
+   your team shares for `--host`, not a public address: the room would then be open to anyone on
+   the internet, and a token lasts until an owner revokes it with `koala revoke`
+   ([troubleshooting](troubleshooting.md#a-lost-or-exposed-token)).
 2. In another terminal, in a disposable admin repository (a new folder with `git init`, not your
    project), run `koala init` and answer:
    - **Local server URL:** the address printed after "For koala init and other tools on this
