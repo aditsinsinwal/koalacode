@@ -71,17 +71,18 @@ interface Call extends Who {
   action?: ToolAction;
   paths?: RepoPath[] | null;
   decision?: 'allow' | 'deny';
+  outsideRepo?: boolean;
 }
 
 function decided(ts: Timestamp, call: Call = {}): RoomEvent {
-  const { action = 'write', paths = [PATH], decision = 'allow' } = call;
+  const { action = 'write', paths = [PATH], decision = 'allow', outsideRepo = false } = call;
   const data: EventData['tool.decided'] = {
     callId: 'c_1',
     callHash: `hmac-sha256:${HASH}`,
     toolName: 'Edit',
     action,
     paths,
-    outsideRepo: false,
+    outsideRepo,
     destructive: null,
     decision,
     code: decision === 'deny' ? 'leaseRequired' : null,
@@ -181,22 +182,18 @@ function partialOf(...args: Parameters<typeof finding>): boolean {
   return found.partial;
 }
 
-/** The order of leases is not specified. */
-const byId = (leases: AuditLease[]) =>
-  leases.toSorted((a, b) => (a.leaseId < b.leaseId ? -1 : a.leaseId > b.leaseId ? 1 : 0));
-
 /** The leases listed with an unattributed change. */
 function leasesOf(...events: RoomEvent[]): AuditLease[] {
   const found = finding(log(...events));
   assert.ok(found.status === 'unattributed', `it is ${found.status}`);
-  return byId(found.leases);
+  return found.leases;
 }
 
 /** The leases listed when Ana changed the path offline at hour 15, synced at hour 30. */
 function othersLeasesOf(...events: RoomEvent[]): AuditLease[] {
   const found = finding(log(...events, outcome(at(30), at(15), { id: 'e_offline' })));
   assert.ok(found.status === 'offline', `it is ${found.status}`);
-  return byId(found.othersLeases);
+  return found.othersLeases;
 }
 
 // Report
@@ -409,6 +406,16 @@ test('a cycle in the parents ends', () => {
   assert.deepEqual(shas, ['c_1', 'c_2', 'c_3']);
 });
 
+test('an ancestor authored after the commit was made counts as authored at that moment', () => {
+  const late = commit('c_old', at(30));
+  assert.equal(verdict(log(decided(at(20, -SLACK - 1))), [NEW, late]), 'unattributed');
+  const events = log(decided(at(20, -SLACK), { id: 'e_write' }));
+  assert.equal(verdict(events, [NEW, late]), 'attributed e_write');
+  // Made at hour 40, so the ancestor is not late.
+  const rebased = commit('c_new', at(20), { parents: ['c_old'], committedAt: at(40) });
+  assert.equal(verdict(log(decided(at(25))), [rebased, late]), 'unattributed');
+});
+
 // Paths
 
 test('a write on the path or a folder above it explains the change', () => {
@@ -448,7 +455,26 @@ test('an ancestor that spells the path in another case starts the window', () =>
   assert.equal(verdict(log(decided(at(5))), [NEW, old]), 'unattributed');
 });
 
+test('a path given twice in a commit is reported once', () => {
+  const { findings, counts } = report([commit('c_new', at(20), { paths: ['b', 'a', 'b'] })], log());
+  assert.deepEqual(
+    findings.map((one) => one.path),
+    ['b', 'a'],
+  );
+  assert.equal(counts.unattributed, 2);
+});
+
 // Decisions
+
+test('of two writes at the same time, the later one in the log is newer', () => {
+  const events = log(decided(at(12), { id: 'e_z' }), decided(at(12), { id: 'e_a' }));
+  assert.equal(verdict(events), 'attributed e_a');
+});
+
+test('a write that also touched something outside the repository explains a change', () => {
+  const events = log(decided(at(12), { id: 'e_write', outsideRepo: true }));
+  assert.equal(verdict(events), 'attributed e_write');
+});
 
 test('denied writes, reads and commands explain nothing', () => {
   const calls: Call[] = [{ decision: 'deny' }, { action: 'read' }, { action: 'execute' }];
@@ -511,6 +537,22 @@ test('the newest call synced later is the one that happened last', () => {
   assert.equal(verdict(events), 'offline e_last');
 });
 
+test('of two offline calls at the same time, the later one in the log is newer', () => {
+  const events = log(
+    outcome(at(30), at(15), { id: 'e_z' }),
+    outcome(at(31), at(15), { id: 'e_a' }),
+  );
+  assert.equal(verdict(events), 'offline e_a');
+});
+
+test('an offline call on a folder above the path explains the change', () => {
+  const seen = (path: RepoPath) =>
+    verdict(log(outcome(at(30), at(15), { id: 'e_offline', paths: [path] })));
+  assert.equal(seen('SRC'), 'offline e_offline');
+  assert.equal(seen('sr'), 'unattributed');
+  assert.equal(seen('src/a.ts/b'), 'unattributed');
+});
+
 test('an outcome explains nothing when it was not offline or names another path', () => {
   for (const kind of ['tool.completed', 'tool.failed'] as const) {
     for (const over of [{ offline: false }, { paths: ['src/b.ts'] }, { paths: null }]) {
@@ -551,14 +593,29 @@ test('an unattributed change is partial when its window began before the log', (
   assert.equal(partialOf(log(), [NEW]), true);
 });
 
-test('an empty log explains nothing', () => {
-  // Whether these are `unknown` or `unattributed` is not specified.
+test('every change is unknown when the log is empty', () => {
   const { findings, counts } = report(HISTORY, []);
-  assert.deepEqual(
-    findings.map((one) => one.sha),
-    ['c_new', 'c_old'],
-  );
-  assert.equal(counts.unknown + counts.unattributed, 2);
+  const unknown = { path: PATH, status: 'unknown', reason: 'before-log' };
+  assert.deepEqual(findings, [
+    { sha: 'c_new', ...unknown },
+    { sha: 'c_old', ...unknown },
+  ]);
+  assert.deepEqual(counts, { attributed: 0, offline: 0, unknown: 2, unattributed: 0 });
+});
+
+test('the start of the log has no slack', () => {
+  const alone = (authoredAt: Timestamp) => [commit('c_new', authoredAt)];
+  assert.equal(verdict(log(), alone(at(0, -1))), 'unknown');
+  assert.equal(verdict(log(), alone(at(0))), 'unattributed');
+  assert.equal(partialOf(log(), [NEW, commit('c_old', at(0, -1))]), true);
+  assert.equal(partialOf(log(), [NEW, commit('c_old', at(0))]), false);
+});
+
+test('an explanation wins over a change authored before the log', () => {
+  const commits = [commit('c_new', at(-10), { committedAt: at(10) })];
+  assert.equal(verdict(log(decided(at(5), { id: 'e_write' })), commits), 'attributed e_write');
+  const synced = outcome(at(30), at(5), { id: 'e_offline' });
+  assert.equal(verdict(log(synced), commits), 'offline e_offline');
 });
 
 // Leases of an unattributed change, whose window is hour 10 to hour 20
@@ -614,6 +671,68 @@ test('a lease taken over or kept for someone has the new holder and fence', () =
   const taken = takenOver(at(5), 'm_ana', { who: 'm_bea', fence: 2 });
   assert.deepEqual(leasesOf(granted, taken), [held('m_bea', 2)]);
   assert.deepEqual(leasesOf(granted, pending(at(5), 'm_cal')), [held('m_cal')]);
+});
+
+test('a lease has an entry for each fence and holder it had in the window', () => {
+  const granted = leased('lease.granted', at(2));
+  const taken = takenOver(at(12), 'm_ana', { who: 'm_bea', fence: 2 });
+  assert.deepEqual(leasesOf(granted, taken), [held('m_ana', 1), held('m_bea', 2)]);
+  assert.deepEqual(leasesOf(granted, pending(at(12), 'm_cal')), [held('m_ana'), held('m_cal')]);
+  assert.deepEqual(leasesOf(granted, pending(at(12), 'm_ana')), [held('m_ana')]);
+});
+
+test('leases are listed in the order of the log', () => {
+  const events = [
+    leased('lease.granted', at(2), { lease: 'l_2', fence: 1 }),
+    leased('lease.granted', at(3), { lease: 'l_1', fence: 2, who: 'm_cal' }),
+    takenOver(at(14), 'm_ana', { lease: 'l_2', fence: 3, who: 'm_bea' }),
+  ];
+  assert.deepEqual(leasesOf(...events), [
+    held('m_ana', 1, 'l_2'),
+    held('m_cal', 2, 'l_1'),
+    held('m_bea', 3, 'l_2'),
+  ]);
+});
+
+test('the end of a lease does not change its holder', () => {
+  const expiresAt = at(12);
+  const granted = leased('lease.granted', at(2), { who: 'm_bea', expiresAt });
+  const cal = { who: 'm_cal', expiresAt };
+  const ends = [
+    leased('lease.released', at(12), cal),
+    broken(at(12), cal),
+    leased('lease.expired', at(13), cal),
+  ];
+  for (const end of ends) assert.deepEqual(leasesOf(granted, end), [held('m_bea')], end.kind);
+  const kept = pending(at(3), 'm_ana', { who: 'm_bea' });
+  assert.deepEqual(leasesOf(granted, kept, broken(at(12), cal)), [held('m_ana')]);
+});
+
+test('a lease first named when it is released or broken has an unknown holder', () => {
+  const unknown = [{ leaseId: 'l_1', fence: 4, holder: 'unknown' }];
+  assert.deepEqual(leasesOf(leased('lease.released', at(12), { fence: 4 })), unknown);
+  assert.deepEqual(leasesOf(broken(at(12), { fence: 4 })), unknown);
+});
+
+test('a lease past its time is held until the log says it ended', () => {
+  const granted = leased('lease.granted', at(2), { who: 'm_bea', expiresAt: at(8) });
+  assert.deepEqual(leasesOf(granted), [held('m_bea')]);
+  assert.deepEqual(othersLeasesOf(granted), [held('m_bea')]);
+});
+
+test('a lease is held at the very start and end of its time', () => {
+  const granted = (ts: Timestamp) => leased('lease.granted', ts, { who: 'm_bea' });
+  const released = (ts: Timestamp) => leased('lease.released', ts, { who: 'm_bea' });
+  const bea = [held('m_bea')];
+  assert.deepEqual(leasesOf(granted(at(20, SLACK))), bea);
+  assert.deepEqual(leasesOf(granted(at(20, SLACK + 1))), []);
+  assert.deepEqual(leasesOf(granted(at(2)), released(at(10, -SLACK))), bea);
+  assert.deepEqual(leasesOf(granted(at(2)), released(at(10, -SLACK - 1))), []);
+  // An offline change is compared at its own time, without slack.
+  assert.deepEqual(othersLeasesOf(granted(at(15))), bea);
+  assert.deepEqual(othersLeasesOf(granted(at(15, 1))), []);
+  assert.deepEqual(othersLeasesOf(granted(at(2)), released(at(15))), bea);
+  assert.deepEqual(othersLeasesOf(granted(at(2)), released(at(15, -1))), []);
 });
 
 test('a lease whose grant is no longer in the log is still listed', () => {
@@ -697,6 +816,7 @@ test('a commit with a bad time is refused', () => {
 test('a hash given twice is refused', () => {
   const refusal = { ok: false, code: 'invalidCommit', sha: 'c_new', reason: 'duplicate' };
   assert.deepEqual(audit([NEW, NEW], log()), refusal);
+  assert.deepEqual(audit([NEW, commit('c_new', 'soon')], log()), refusal);
   assert.deepEqual(audit([NEW, OLD, commit('c_new', at(30), { paths: [] })], log()), refusal);
 });
 
