@@ -582,6 +582,11 @@ export async function gate(
   allowed: () => HookResult,
 ): Promise<HookResult> {
   const { toolName, input, callId } = call;
+  const deep = what.paths?.findIndex((path) => path.split('/').length > LIMITS.pathParts) ?? -1;
+  if (deep >= 0)
+    return deny(
+      `Path ${deep + 1} exceeds the limit of ${LIMITS.pathParts} parts. Shorten that path or retry the other files separately.`,
+    );
   const read = what.action === 'read';
   const stopped = (error: ClientError) => {
     const reason = reasonOf(error);
