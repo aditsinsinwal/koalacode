@@ -951,8 +951,8 @@ export const commandMutants = [
     'everyday',
     'indent',
     // biome-ignore lint/suspicious/noTemplateCurlyInString: the source text the mutant changes
-    'display(item, `${indent}  `).slice(indent.length + 2))',
-    'display(item))',
+    'display(item, `${indent}  `, exact).slice(indent.length + 2))',
+    "display(item, '', exact))",
     'Line later lines of a text up with the fields, so text can pass for a field.',
   ),
   command(

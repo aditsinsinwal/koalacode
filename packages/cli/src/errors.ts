@@ -9,8 +9,8 @@ import type { ConfigCode } from './config/index.ts';
 
 /** Control, bidirectional, zero-width, separator and other invisible characters. */
 const HIDDEN = /[\p{C}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/gu;
-/** The joiner and the variation selectors, which emoji such as ❤️ and 👩‍💻 are made of. */
-const EMOJI_PARTS = /[‍︀-️\u{e0100}-\u{e01ef}]/u;
+/** The joiner and the variation selectors, which emoji such as a red heart are made of. */
+const EMOJI_PARTS = /[\u200d\ufe00-\ufe0f\u{e0100}-\u{e01ef}]/u;
 
 /** Writes one character out, such as `\u{200b}`. */
 const spelled = (character: string) => `\\u{${character.codePointAt(0)?.toString(16)}}`;
