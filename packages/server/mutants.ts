@@ -1,5 +1,5 @@
 /**
- * KC-110. KC-111. KC-112. KC-113. KC-114. KC-119. KC-125. KC-126. KC-128. KC-132. Pure data. Reads only the literal changes below, one per fresh copy.
+ * KC-110. KC-111. KC-112. KC-113. KC-114. KC-119. KC-125. KC-126. KC-128. KC-132. KC-133. Pure data. Reads only the literal changes below, one per fresh copy.
  */
 import type { Mutant } from '../../scripts/kit/mutants.ts';
 
@@ -211,9 +211,27 @@ export const serverMutants = [
     'log.private',
     'private channel',
     'record',
-    "? 'shared' : tx.channelOf(actor.sessionId)",
-    "? 'shared' : 'shared'",
+    ': tx.channelOf(actor.sessionId);',
+    ": 'shared';",
     'Record the events of a private session as shared.',
+    'http-log',
+  ),
+  change(
+    'log.open-kinds',
+    'private channel',
+    'record',
+    ' || isOpenKind(kind)',
+    '',
+    'Tell everyone that a lease comes from a private session.',
+    'http-leases',
+  ),
+  change(
+    'log.cause',
+    'hidden cause',
+    'record',
+    ' && canNameCause(event as RoomEvent, cause)',
+    '',
+    'Name a hidden cause for everyone who sees the event.',
     'http-log',
   ),
   change(
@@ -562,8 +580,8 @@ export const serverMutants = [
     'brief.shared-memory',
     'a delta shows every change',
     'record',
-    'actor.sessionId === null || ALWAYS_SHARED.has(kind)',
-    'actor.sessionId === null',
+    ' || ALWAYS_SHARED.has(kind)',
+    '',
     'Hide that a private session set the goal.',
     'http-brief',
   ),
@@ -589,8 +607,8 @@ export const serverMutants = [
     'brief.private-handoff',
     'channel filter on the brief',
     'record',
-    "channel: itemChannel === 'shared' ? sessionChannel : 'private',",
-    'channel: sessionChannel,',
+    "const channel = itemChannel === 'shared' ? sessionChannel : 'private';",
+    'const channel = sessionChannel;',
     'Tell everyone in the log about a private handoff.',
     'http-handoffs',
   ),

@@ -449,7 +449,7 @@ test('each answer is recorded with who asked, for what, and why', async (t) => {
   const human = { client: 'cli', model: 'unknown' };
   assert.deepEqual(person.map(told), [by(`human:${ana.id}`, 'tool.decided', refusal, human)]);
 
-  // The session decides about the channel, and `approval.used` is one of its events too.
+  // The session decides about the channel, but not of `approval.used`, which everyone sees.
   const quiet = await added(room, async () =>
     allowed(await decide(room, ana, DELETE, { ...as('s_quiet'), ...about }), 'p_1'),
   );
@@ -457,7 +457,7 @@ test('each answer is recorded with who asked, for what, and why', async (t) => {
   const deleted = { ...data, action, callHash, destructive, paths, outsideRepo: false };
   const hidden = { channel: 'private' };
   assert.deepEqual(quiet.map(told), [
-    by('agent:codex:s_quiet', 'approval.used', { approvalId: 'p_1' }, hidden),
+    by('agent:codex:s_quiet', 'approval.used', { approvalId: 'p_1' }),
     by(
       'agent:codex:s_quiet',
       'tool.decided',

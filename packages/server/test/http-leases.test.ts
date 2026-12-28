@@ -497,7 +497,7 @@ test('everyone sees the leases of a private session and their events', async (t)
     assert.deepEqual(await leasesOf(room, reader), [lease]);
     const { items } = ok(await call(room, 'GET /v1/events', { token: reader.token }));
     const [last] = deeds(items.slice(-1));
-    assert.deepEqual(last, [...by('s_quiet', ana, 'private'), 'lease.granted', facts(lease)]);
+    assert.deepEqual(last, [...by('s_quiet', ana, 'shared'), 'lease.granted', facts(lease)]);
   }
 });
 
