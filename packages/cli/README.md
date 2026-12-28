@@ -63,13 +63,18 @@ folders stay.
 `koala watch` shows a desktop notification for each approval and handoff addressed to you: an
 approval someone else asked for that you may decide, and an open handoff to you. It uses
 `osascript` on macOS and `notify-send` on Linux. With `--print`, on other systems, or when the tool
-is missing or fails, it prints each notice instead. Press Ctrl-C to stop. It exits with code 0.
+is missing or fails, it prints each notice instead, and says once when the tool is missing. Press
+Ctrl-C to stop, or send SIGTERM. It exits with code 0.
 
 - It reads the room every 30 seconds. `--interval <seconds>` takes 5 to 3,600. When the room asks
-  it to slow down, it waits as long as the room says.
+  it to slow down, it waits as long as the room says, up to an hour. When the room cannot be
+  reached, it tries again after doubling waits of at most 5 minutes, and says when it is back.
 - Each item is shown once while it runs. What is waiting when it starts is shown once too.
 - It only reads. It never decides, accepts or marks anything, and never starts an agent turn.
 - Room text is cut short and stripped of control characters, and never passes through a shell.
+  The notifier is found only on absolute `PATH` entries, never in the current folder.
+- A private handoff shows only who it is from, never its text, because a notification can show on
+  a locked screen.
 - It refuses to run in an agent session.
 
 The choices are in [D-209](../../docs/decisions/D-209-koala-watch.md).

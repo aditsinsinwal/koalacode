@@ -465,8 +465,8 @@ export const watchMutants = [
   ),
   watching(
     'backoff',
-    'wait = Math.min(interval * 2 ** Math.min(failures, 10), MAX_WAIT_MS);',
-    '',
+    'Math.min(interval * 2 ** Math.min(failures, 10), MAX_BACKOFF_MS)',
+    'interval',
     'Keep reading an unreachable room at the usual interval.',
   ),
   watching(
@@ -490,8 +490,8 @@ export const watchMutants = [
   ),
   watching(
     'shell',
-    'execFile(tool, args, {',
-    "execFile('/bin/sh', ['-c', [tool, ...args].join(' ')], {",
+    'execFile(program, args, {',
+    "execFile('/bin/sh', ['-c', [program, ...args].join(' ')], {",
     'Run the notifier through a shell.',
   ),
   watching(
@@ -504,8 +504,8 @@ export const watchMutants = [
   watching('markup', 'markup(n.body)', 'n.body', 'Let room text be read as notify-send markup.'),
   watching(
     'print-fallback',
-    'if (!notifier || !(await notifier(notice))) print(notice);',
-    'if (!notifier) print(notice);\n    else await notifier(notice);',
+    "if (result === 'shown' || signal.aborted) return;",
+    'return;',
     'Drop a notice the system could not show.',
   ),
   watching(
@@ -532,4 +532,75 @@ export const watchMutants = [
     'wait = interval;',
     'Keep reading after the room refuses the token.',
   ),
+  watching(
+    'find-program',
+    'const program = findProgram(tool, env);',
+    'const program: string | undefined = tool;',
+    'Run the notifier by its bare name, so a relative PATH entry finds one in the repository.',
+  ),
+  watching(
+    'notifier-timeout',
+    'signal, timeout: timeoutMs, windowsHide',
+    'signal, windowsHide',
+    'Wait for a hanging notifier for ever.',
+  ),
+  watching(
+    'notifier-stop',
+    '{ env, signal, timeout',
+    '{ env, timeout',
+    'Leave a running notifier behind when the watch ends.',
+  ),
+  watching(
+    'sleep-stop',
+    'await delay(ms, undefined, { signal });',
+    'await delay(ms);',
+    'Finish the whole wait after the watch is stopped.',
+  ),
+  watching('reset', '        failures = 0;', '', 'Keep the long waits after the room is back.'),
+  watching(
+    'recovered',
+    "if (failures > 0) err('The room is reachable again.\\n');",
+    '',
+    'Never say that the room is back.',
+  ),
+  watching(
+    'backoff-cap',
+    'MAX_BACKOFF_MS));',
+    'MAX_WAIT_MS));',
+    'Wait up to an hour for an unreachable room, past the 30 minutes a handoff stays pending.',
+  ),
+  watching(
+    'retry-cap',
+    'return Math.min(Math.ceil(seconds) * 1000, MAX_WAIT_MS);',
+    'return Math.ceil(seconds) * 1000;',
+    'Wait as long as the room says, however long.',
+  ),
+  watching(
+    'viewer',
+    " && me.role !== 'viewer'",
+    '',
+    'Tell a viewer alone in the room about requests it cannot decide.',
+  ),
+  watching(
+    'private',
+    "handoff.channel === 'shared' ?",
+    'true ?',
+    'Show the text of a private handoff, which can appear on a locked screen.',
+  ),
+  watching('sigterm', "  process.once('SIGTERM', stop);", '', 'SIGTERM kills the watch.'),
+  watching(
+    'missing-told',
+    "if (result === 'missing' && !toldMissing) {",
+    'if (false) {',
+    'Print instead of notifying without saying why.',
+  ),
+  {
+    id: 'cli.watch.redact',
+    gate: 'koala watch',
+    file: 'packages/cli/src/cli.ts',
+    search: 'stdout: (text) => io.stdout(redact(text)),',
+    replacement: 'stdout: io.stdout,',
+    description: 'Print what a command writes while it runs without hiding tokens.',
+    test: 'packages/cli/test/watch.test.ts',
+  },
 ];

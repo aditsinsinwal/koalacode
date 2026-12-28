@@ -15,7 +15,13 @@ import { fileURLToPath } from 'node:url';
 import { EXAMPLES } from '../../core/test/api-examples.ts';
 import { run } from '../src/cli.ts';
 import { saveConnection } from '../src/config/index.ts';
-import { type Notice, systemNotifier, type WatchOptions, watchCommand } from '../src/watch.ts';
+import {
+  defaultSleep,
+  type Notice,
+  systemNotifier,
+  type WatchOptions,
+  watchCommand,
+} from '../src/watch.ts';
 import { sandbox, TOKEN } from './sandbox.ts';
 import { startStub } from './stub-server.ts';
 
@@ -68,7 +74,7 @@ async function setup(t: TestContext) {
         watchCommand({
           notifier: async (notice) => {
             notices.push(notice);
-            return true;
+            return 'shown';
           },
           sleep: async (ms) => {
             sleeps.push(ms);
@@ -102,7 +108,7 @@ test('an approval and a handoff addressed to you are each shown once', async (t)
   );
   assert.match(
     notices[0]?.body ?? '',
-    /^ana asks to run recursive-delete build\. .*koala approve a_2/,
+    /^Asked by ana: run recursive-delete build\. .*koala approve a_2/,
   );
   assert.match(notices[1]?.body ?? '', /^From sam: Handle two bookings.*koala handoff accept h_1/);
   assert.deepEqual(sleeps, [30000, 30000]);
@@ -177,7 +183,7 @@ test('--print, or a notifier that fails, prints to the terminal instead', async 
   stub.replies.set('GET /v1/status', { body: { ...STATUS, approvals: [fromAna('a_2')] } });
   const printed = await watch(['--print']);
   assert.equal(notices.length, 0);
-  assert.match(printed.stdout, /^koalacode: approval waiting: ana asks to .*a_2\.\n/);
+  assert.match(printed.stdout, /^koalacode: approval waiting: Asked by ana: .*a_2\.\n/);
 
   const json = await watch(['--print', '--json']);
   const [line] = json.stdout.split('\n');
@@ -185,20 +191,26 @@ test('--print, or a notifier that fails, prints to the terminal instead', async 
     kind: 'approval',
     id: 'a_2',
     title: 'koalacode: approval waiting',
-    body: 'ana asks to run recursive-delete build. Run koala approve a_2 or koala deny a_2.',
+    body: 'Asked by ana: run recursive-delete build. Run koala approve a_2 or koala deny a_2.',
   });
 
-  const failing = await watch([], { notifier: async () => false });
-  assert.match(failing.stdout, /koalacode: approval waiting: ana asks/);
+  const failing = await watch([], { notifier: async () => 'failed' });
+  assert.match(failing.stdout, /koalacode: approval waiting: Asked by ana/);
+  assert.doesNotMatch(failing.stderr, /No desktop notification tool/);
 
   // No tool on the PATH: the real notifier says so, and the notice is printed.
   const none = mkdtempSync(join(tmpdir(), 'koala-watch-'));
   t.after(() => rmSync(none, { recursive: true, force: true }));
+  stub.replies.set('GET /v1/status', {
+    body: { ...STATUS, approvals: [fromAna('a_2'), fromAna('a_3')] },
+  });
   for (const platform of ['darwin', 'linux'] as const) {
     const notifier = systemNotifier(platform, { PATH: none });
     assert.ok(notifier);
     const missing = await watch([], { notifier });
-    assert.match(missing.stdout, /koalacode: approval waiting: ana asks/, platform);
+    assert.equal(missing.stdout.match(/approval waiting: Asked by ana/g)?.length, 2, platform);
+    // Said once, not once per notice.
+    assert.equal(missing.stderr.match(/No desktop notification tool was found/g)?.length, 1);
   }
   assert.equal(systemNotifier('win32', {}), null);
 });
@@ -286,16 +298,37 @@ test('a rate limit is honoured: the next read waits for Retry-After', async (t) 
   // Without a usable wait, back off to twice the interval.
   stub.replies.set('GET /v1/status', limited({ retryAfterSeconds: 'soon' }));
   await watch([], { maxPolls: 2 });
-  assert.deepEqual(sleeps, [120000, 30000, 60000]);
+  // The room cannot make us wait for more than an hour.
+  stub.replies.set('GET /v1/status', limited({ retryAfterSeconds: 1e9 }));
+  await watch([], { maxPolls: 2 });
+  assert.deepEqual(sleeps, [120000, 30000, 60000, 3600000]);
 });
 
 test('an unreachable room is retried with growing waits; a refusal ends the watch', async (t) => {
   const { stub, sleeps, watch } = await setup(t);
   stub.replies.set('GET /v1/status', { status: 500, body: 'not json' });
-  const unreachable = await watch([], { maxPolls: 4 });
+  const unreachable = await watch([], { maxPolls: 6 });
   assert.equal(unreachable.exit, 0);
-  assert.deepEqual(sleeps, [60000, 120000, 240000]);
+  // Never more than 5 minutes, well inside the 30 minutes a handoff's leases stay pending.
+  assert.deepEqual(sleeps, [60000, 120000, 240000, 300000, 300000]);
   assert.equal(unreachable.stderr.match(/cannot be reached/g)?.length, 1);
+  assert.doesNotMatch(unreachable.stderr, /reachable again/);
+
+  // Once the room answers, the waits start again from the interval.
+  sleeps.length = 0;
+  const down = { status: 500, body: 'not json' };
+  const replies = [{ body: STATUS }, down];
+  const recovered = await watch([], {
+    maxPolls: 4,
+    sleep: async (ms) => {
+      sleeps.push(ms);
+      const next = replies.shift();
+      if (next) stub.replies.set('GET /v1/status', next);
+    },
+  });
+  assert.deepEqual(sleeps, [60000, 30000, 60000]);
+  assert.equal(recovered.stderr.match(/The room is reachable again\./g)?.length, 1);
+  assert.equal(recovered.stderr.match(/cannot be reached/g)?.length, 2);
 
   const refusal = {
     error: { code: 'tokenInvalid', params: { reason: 'revoked' }, message: 'No.', next: 'Rejoin.' },
@@ -332,27 +365,143 @@ test('stopping ends the watch cleanly, and lets go of the stop signal', async (t
   assert.ok(disposed);
 });
 
-test('Ctrl-C ends the real command with exit code 0', async (t) => {
-  const { box, stub } = await setup(t);
-  stub.replies.set('GET /v1/status', { body: { ...STATUS, approvals: [fromAna('a_2')] } });
-  const child = spawn(
-    process.execPath,
-    ['--disable-warning=ExperimentalWarning', MAIN, 'watch', '--print', '--interval', '5'],
-    { cwd: box.repo, env: box.env },
-  );
-  t.after(() => child.kill('SIGKILL'));
-  let stdout = '';
-  const shown = new Promise<void>((resolve) => {
-    child.stdout.on('data', (data) => {
-      stdout += data;
-      if (stdout.includes('approval waiting')) resolve();
+for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+  test(`${signal} ends the real command with exit code 0`, { timeout: 20000 }, async (t) => {
+    const { box, stub } = await setup(t);
+    stub.replies.set('GET /v1/status', { body: { ...STATUS, approvals: [fromAna('a_2')] } });
+    const child = spawn(
+      process.execPath,
+      ['--disable-warning=ExperimentalWarning', MAIN, 'watch', '--print', '--interval', '5'],
+      { cwd: box.repo, env: box.env },
+    );
+    t.after(() => child.kill('SIGKILL'));
+    let stdout = '';
+    const shown = new Promise<void>((resolve) => {
+      child.stdout.on('data', (data) => {
+        stdout += data;
+        if (stdout.includes('approval waiting')) resolve();
+      });
     });
+    const closed = new Promise<number | null>((resolve) => child.on('close', resolve));
+    await Promise.race([shown, closed]);
+    child.kill(signal);
+    assert.equal(await closed, 0, stdout);
+    assert.match(stdout, /Stopped watching\.\n$/);
   });
-  const closed = new Promise<number | null>((resolve) => child.on('close', resolve));
-  await Promise.race([shown, closed]);
-  child.kill('SIGINT');
-  assert.equal(await closed, 0, stdout);
-  assert.match(stdout, /Stopped watching\.\n$/);
+}
+
+/** A temporary folder of fake programs, each a shell script. */
+function fakeBin(t: TestContext, programs: Record<string, string>) {
+  const bin = mkdtempSync(join(tmpdir(), 'koala-watch-'));
+  t.after(() => rmSync(bin, { recursive: true, force: true }));
+  for (const [name, script] of Object.entries(programs)) {
+    writeFileSync(join(bin, name), `#!/bin/sh\n${script}\n`);
+    chmodSync(join(bin, name), 0o755);
+  }
+  return bin;
+}
+
+const NOTICE: Notice = { kind: 'approval', id: 'a_1', title: 'koalacode: t', body: 'b' };
+
+test('a notifier in the current folder is never run, whatever PATH says', async (t) => {
+  const marker = join(mkdtempSync(join(tmpdir(), 'koala-watch-')), 'ran');
+  const repo = fakeBin(t, {
+    osascript: `/usr/bin/touch '${marker}'`,
+    'notify-send': `/usr/bin/touch '${marker}'`,
+  });
+  const empty = fakeBin(t, {});
+  const before = process.cwd();
+  process.chdir(repo);
+  t.after(() => process.chdir(before));
+  for (const PATH of ['.', '', `${empty}:`, `:${empty}`, `.:${empty}`, `${empty}::`]) {
+    for (const platform of ['darwin', 'linux'] as const) {
+      const notifier = systemNotifier(platform, { PATH });
+      assert.ok(notifier);
+      assert.equal(await notifier(NOTICE, new AbortController().signal), 'missing', PATH);
+    }
+  }
+  assert.equal(existsSync(marker), false);
+  // The same program on an absolute entry does run.
+  const notifier = systemNotifier('linux', { PATH: `.:${repo}` });
+  assert.equal(await notifier?.(NOTICE, new AbortController().signal), 'shown');
+  assert.equal(existsSync(marker), true);
+});
+
+test('a notifier that hangs is stopped by its timeout, and by the end of the watch', async (t) => {
+  const pid = join(fakeBin(t, {}), 'pid');
+  const bin = fakeBin(t, {
+    osascript: `echo $$ > '${pid}'\nexec /bin/sleep 5`,
+    'notify-send': `echo $$ > '${pid}'\nexec /bin/sleep 5`,
+  });
+  const started = Date.now();
+  const timed = systemNotifier('darwin', { PATH: bin }, 50);
+  assert.equal(await timed?.(NOTICE, new AbortController().signal), 'failed');
+  assert.ok(Date.now() - started < 2000, 'the timeout stopped it');
+
+  rmSync(pid, { force: true });
+  const stop = new AbortController();
+  const waiting = systemNotifier('linux', { PATH: bin }, 20000)?.(NOTICE, stop.signal);
+  while (!existsSync(pid) || readFileSync(pid, 'utf8') === '') {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  const child = Number(readFileSync(pid, 'utf8'));
+  const aborted = Date.now();
+  stop.abort();
+  assert.equal(await waiting, 'failed');
+  assert.ok(Date.now() - aborted < 2000, 'stopping the watch stopped it');
+  // The kill was sent; give the system a moment to remove the process.
+  const gone = () => {
+    try {
+      process.kill(child, 0);
+      return false;
+    } catch {
+      return true;
+    }
+  };
+  for (let n = 0; n < 100 && !gone(); n++) await new Promise((r) => setTimeout(r, 10));
+  assert.ok(gone(), 'the notifier process was stopped');
+});
+
+test('the wait between reads ends as soon as the watch is stopped', async () => {
+  const stop = new AbortController();
+  const started = Date.now();
+  setTimeout(() => stop.abort(), 10);
+  await defaultSleep(5000, stop.signal);
+  assert.ok(Date.now() - started < 1000);
+});
+
+test('a private handoff shows who it is from, never its text', async (t) => {
+  const { stub, notices, watch } = await setup(t);
+  stub.replies.set('GET /v1/status', { body: { ...STATUS, openHandoffs: 1 } });
+  stub.replies.set('GET /v1/handoffs', {
+    body: {
+      items: [{ ...HANDOFF, channel: 'private', remaining: 'secret plan' }],
+      nextCursor: null,
+    },
+  });
+  await watch([], { maxPolls: 1 });
+  assert.equal(notices[0]?.body, 'From sam, private. Run koala handoff accept h_1.');
+});
+
+test('a viewer alone in the room is not told about its own requests', async (t) => {
+  const { stub, notices, watch } = await setup(t);
+  const alone = STATUS.members.filter(({ id }) => id === 'm_sam');
+  const me = { ...STATUS.me, role: 'viewer' as const };
+  stub.replies.set('GET /v1/status', { body: { ...STATUS, me, members: alone } });
+  await watch([], { maxPolls: 1 });
+  assert.deepEqual(notices, []);
+});
+
+test('printed notices hide anything that looks like a room token', async (t) => {
+  const { stub, watch } = await setup(t);
+  const secret = `kc_${'q'.repeat(40)}`;
+  stub.replies.set('GET /v1/status', { body: { ...STATUS, openHandoffs: 1 } });
+  stub.replies.set('GET /v1/handoffs', {
+    body: { items: [{ ...HANDOFF, remaining: `use ${secret}` }], nextCursor: null },
+  });
+  const { stdout } = await watch(['--print'], { maxPolls: 1 });
+  assert.match(stdout, /From sam: use kc_\[redacted\]/);
+  assert.ok(!stdout.includes('qqqq'), stdout);
 });
 
 test('koala help lists watch and its flags', async () => {

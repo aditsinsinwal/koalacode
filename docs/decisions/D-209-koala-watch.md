@@ -23,21 +23,34 @@ everything it shows is room text, which is untrusted.
 - **Polling.** Every 30 seconds by default. `--interval` takes 5 to 3,600 seconds. On
   `rateLimited` it waits `retryAfterSeconds` from the error, which the server also sends as
   `Retry-After`, and never less than the interval. Without a usable value it waits twice the
-  interval. An unreachable room is retried with doubling waits, up to an hour. Any other refusal,
-  such as `tokenInvalid`, ends the watch with that error.
+  interval, and never more than an hour. An unreachable room is retried with doubling waits, up
+  to 5 minutes, well inside the 30 minutes a handoff's leases stay pending. It says once that the
+  room cannot be reached, and once that it is reachable again. Any other refusal, such as
+  `tokenInvalid`, ends the watch with that error.
 - **Notifications.** `osascript` on macOS and `notify-send` on Linux, run with `execFile`, never a
-  shell. The text goes to `osascript` as arguments to an `on run argv` script, and never into the
-  script. Both arguments start with koalacode's own words, so neither can be read as an option.
+  shell. The program is looked up only on absolute `PATH` entries, with `findProgram`, and run by
+  its full path, so a file in the repository is never run by its name. Each call has a 5-second
+  timeout, and ending the watch stops a call that is still running. The text goes to `osascript`
+  as arguments to an `on run argv` script, and never into the script. Every title and body starts
+  with koalacode's own words, such as `Asked by` or `From`, never with room text, so neither can be
+  read as an option.
   `notify-send` gets `--` before its arguments and the body with `& < >` escaped, because many
   notification servers read the body as markup. Room text becomes one line without control,
   format, bidirectional or zero-width characters, and is cut short: a title at 64 characters, a
   name at 32, the room text at 120 and the whole body at 240.
+- **Private handoffs show no text.** A notification can show on a locked screen, and its text is
+  briefly in the notifier's process arguments. So a `private` handoff shows only who it is from and
+  that it is private. A `shared` handoff shows up to 120 characters of what remains, which every
+  member can already read.
 - **Printing instead.** With `--print`, on another system, when the tool is missing or when it
-  fails, the notice is printed to stdout. With `--json` each printed notice is one line of JSON.
+  fails, the notice is printed to stdout. When the tool is missing, or the system has none, it says
+  so once. With `--json` each printed notice is one line of JSON. Printed text has room tokens
+  hidden, as all `koala` output does.
 - **Agent sessions are refused**, as `people only` commands are: `roleDenied` with
-  `reason: "person-only"`, and `agentShell` in a Codex shell. It is a loop that never ends on its
-  own, which an agent should not start, and it is for a person.
-- **Ctrl-C** ends it with exit code 0 and `Stopped watching.`
+  `reason: "person-only"`, in a Claude Code session and in a Codex shell alike. It is a loop that
+  never ends on its own, which an agent should not start, and it is for a person.
+- **Ctrl-C or SIGTERM** ends it with exit code 0 and `Stopped watching.`, and stops a notifier
+  that is still running.
 
 ## Considered
 

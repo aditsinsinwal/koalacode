@@ -16,6 +16,7 @@ import type { Approval, ApprovalSubject, Handoff } from '@koalacode/core';
 import type { Command, Context, Outcome } from './cli.ts';
 import { type Client, type ClientError, createClient } from './client/index.ts';
 import { loadConnection } from './config/index.ts';
+import { findProgram } from './config/tool.ts';
 import { localError, roomError, usageError } from './errors.ts';
 
 export interface Notice {
@@ -25,23 +26,34 @@ export interface Notice {
   body: string;
 }
 
-/** Shows a notice. `false` when it could not, so the notice is printed instead. */
-export type Notifier = (notice: Notice) => Promise<boolean>;
+/**
+ * Shows a notice. Anything but `shown` prints it instead: `missing` when there is no tool to show
+ * it with. An aborted `signal` stops a tool that is still running.
+ */
+export type Notifier = (
+  notice: Notice,
+  signal: AbortSignal,
+) => Promise<'shown' | 'failed' | 'missing'>;
 
 export interface WatchOptions {
   /** How notices reach the desktop. The default runs the system's tool. */
   notifier?: Notifier;
   /** Waits, and ends early when `signal` is aborted. */
   sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
-  /** Ends the watch. The default is Ctrl-C (SIGINT). */
+  /** Ends the watch. The default is Ctrl-C (SIGINT) or SIGTERM. */
   stop?: () => { signal: AbortSignal; dispose: () => void };
   /** For tests: stop after this many reads of the room. */
   maxPolls?: number | undefined;
 }
 
 export const INTERVAL = { defaultSeconds: 30, minSeconds: 5, maxSeconds: 3600 } as const;
-/** The longest wait after the room fails to answer, or asks us to slow down. */
+/** The longest wait when the room asks us to slow down. */
 const MAX_WAIT_MS = 3600 * 1000;
+/**
+ * The longest wait after the room fails to answer. Well under the 30 minutes a handoff's leases
+ * stay pending, so a recovered room is noticed in time.
+ */
+export const MAX_BACKOFF_MS = 5 * 60 * 1000;
 /** Notices shown one by one in one read. The rest are counted in one more notice. */
 export const MAX_NOTICES = 5;
 const TITLE_CHARS = 64;
@@ -68,7 +80,8 @@ const markup = (text: string) =>
 
 /**
  * The text is passed as arguments to an `on run argv` script, never written into the script, and
- * no shell runs. Both arguments start with our own words, so neither can be taken for an option.
+ * no shell runs. Every title and body starts with koalacode's own words, so neither can be taken
+ * for an option.
  */
 const OSASCRIPT = [
   '-e',
@@ -79,7 +92,10 @@ const OSASCRIPT = [
   'end run',
 ];
 
-/** The system's notifier, or `null` where there is none to try. */
+/**
+ * The system's notifier, or `null` where there is none to try. The tool is found on an absolute
+ * PATH entry and run by its full path, so a file in a repository is never run by its name.
+ */
 export function systemNotifier(
   platform: NodeJS.Platform,
   env: NodeJS.ProcessEnv,
@@ -93,20 +109,19 @@ export function systemNotifier(
             ['notify-send', ['--app-name=koalacode', '--', n.title, markup(n.body)]] as const
         : null;
   if (command === null) return null;
-  let missing = false;
-  return (notice) => {
-    if (missing) return Promise.resolve(false);
+  return (notice, signal) => {
     const [tool, args] = command(notice);
+    const program = findProgram(tool, env);
+    if (program === undefined) return Promise.resolve('missing');
     return new Promise((resolve) => {
-      execFile(tool, args, { env, timeout: timeoutMs, windowsHide: true }, (error) => {
-        if ((error as NodeJS.ErrnoException | null)?.code === 'ENOENT') missing = true;
-        resolve(error === null);
+      execFile(program, args, { env, signal, timeout: timeoutMs, windowsHide: true }, (error) => {
+        resolve(error === null ? 'shown' : 'failed');
       });
     });
   };
 }
 
-async function defaultSleep(ms: number, signal: AbortSignal): Promise<void> {
+export async function defaultSleep(ms: number, signal: AbortSignal): Promise<void> {
   try {
     await delay(ms, undefined, { signal });
   } catch {
@@ -118,7 +133,14 @@ function onInterrupt() {
   const controller = new AbortController();
   const stop = () => controller.abort();
   process.once('SIGINT', stop);
-  return { signal: controller.signal, dispose: () => process.off('SIGINT', stop) };
+  process.once('SIGTERM', stop);
+  return {
+    signal: controller.signal,
+    dispose: () => {
+      process.off('SIGINT', stop);
+      process.off('SIGTERM', stop);
+    },
+  };
 }
 
 const personOf = (principal: string) =>
@@ -141,7 +163,7 @@ function asked(subject: ApprovalSubject, name: (id: string) => string): string {
     case 'role-change':
       return `make ${name(subject.memberId)} ${subject.role}`;
     default:
-      return 'do something that needs approval';
+      return 'something that needs approval';
   }
 }
 
@@ -154,19 +176,26 @@ export function approvalNotice(approval: Approval, name: (id: string) => string)
     kind: 'approval',
     id: approval.id,
     title: clean('koalacode: approval waiting', TITLE_CHARS),
-    body: clean(`${who} asks to ${what}. Run koala approve ${id} or koala deny ${id}.`, BODY_CHARS),
+    body: clean(
+      `Asked by ${who}: ${what}. Run koala approve ${id} or koala deny ${id}.`,
+      BODY_CHARS,
+    ),
   };
 }
 
+/**
+ * A private handoff shows no text, only who it is from: a notification can show on a locked
+ * screen, and the text passes through the notifier's arguments.
+ */
 export function handoffNotice(handoff: Handoff, name: (id: string) => string): Notice {
   const id = clean(handoff.id, 64);
   const who = clean(name(personOf(handoff.onBehalfOf)), 32);
-  const remaining = clean(handoff.remaining, 120);
+  const text = handoff.channel === 'shared' ? `: ${clean(handoff.remaining, 120)}` : ', private.';
   return {
     kind: 'handoff',
     id: handoff.id,
     title: clean('koalacode: handoff for you', TITLE_CHARS),
-    body: clean(`From ${who}: ${remaining} Run koala handoff accept ${id}.`, BODY_CHARS),
+    body: clean(`From ${who}${text} Run koala handoff accept ${id}.`, BODY_CHARS),
   };
 }
 
@@ -270,12 +299,21 @@ async function watch(context: Context, options: WatchOptions): Promise<Outcome> 
   const sleep = options.sleep ?? defaultSleep;
   const print = (notice: Notice) =>
     out(json ? `${JSON.stringify(notice)}\n` : `${notice.title}: ${notice.body}\n`);
-  const show = async (notice: Notice) => {
-    if (!notifier || !(await notifier(notice))) print(notice);
-  };
-
+  let toldMissing = false;
   const stopper = (options.stop ?? onInterrupt)();
   const { signal } = stopper;
+  const show = async (notice: Notice) => {
+    const result = notifier ? await notifier(notice, signal) : 'failed';
+    if (result === 'shown' || signal.aborted) return;
+    if (result === 'missing' && !toldMissing) {
+      toldMissing = true;
+      err('No desktop notification tool was found, so notices are printed here instead.\n');
+    }
+    print(notice);
+  };
+  if (!notifier && !flags['print']) {
+    err('Desktop notifications are not supported here, so notices are printed instead.\n');
+  }
   const seen = new Set<string>();
   let notified = 0;
   let polls = 0;
@@ -286,11 +324,12 @@ async function watch(context: Context, options: WatchOptions): Promise<Outcome> 
       const result = await poll(client, seen);
       let wait = interval;
       if (result.ok) {
+        if (failures > 0) err('The room is reachable again.\n');
         failures = 0;
         const shown = result.notices.slice(0, MAX_NOTICES);
-        for (const notice of shown) await show(notice);
+        for (const notice of shown) if (!signal.aborted) await show(notice);
         const more = result.notices.length - shown.length;
-        if (more > 0) {
+        if (more > 0 && !signal.aborted) {
           await show({
             kind: 'approval',
             id: '',
@@ -304,7 +343,7 @@ async function watch(context: Context, options: WatchOptions): Promise<Outcome> 
       } else if (result.error.code === 'roomUnreachable') {
         if (failures === 0) err('The room cannot be reached. koala watch keeps trying.\n');
         failures++;
-        wait = Math.min(interval * 2 ** Math.min(failures, 10), MAX_WAIT_MS);
+        wait = Math.max(interval, Math.min(interval * 2 ** Math.min(failures, 10), MAX_BACKOFF_MS));
       } else {
         return { ok: false, error: roomError(result.error) };
       }
