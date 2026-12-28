@@ -1,5 +1,5 @@
 /**
- * KC-233. I/O confined to temporary repositories and a loopback room.
+ * KC-233. KC-267. I/O confined to temporary repositories and a loopback room.
  * Reads synthetic CLI results and saved test connections.
  */
 import assert from 'node:assert/strict';
