@@ -582,3 +582,13 @@ describe('token canary', () => {
     assert.ok(!printed.includes(TOKEN));
   });
 });
+
+test('ids changed by redaction never reach the room', async () => {
+  const unsafe = ['k', 'c', '_', 'x'.repeat(43)].join('');
+  const server = start();
+  for (const args of [{ koala_session_id: unsafe }, { koala_subagent_id: unsafe }]) {
+    assert.match((await server.call('room_status', args)).text, /principalUnresolved/);
+  }
+  assert.match((await server.call('list_tasks', { assigneeId: unsafe })).text, /invalidInput/);
+  assert.equal(stub.seen.length, 0);
+});

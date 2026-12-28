@@ -1,5 +1,5 @@
 /**
- * KC-111. KC-114. Adding a member, inviting them again, and revoking their access.
+ * KC-111. KC-114. KC-126. Listing, adding and changing members, inviting them again, and revoking their access.
  *
  * Reads and writes: the store, through the transaction it is given.
  */
@@ -8,7 +8,7 @@ import { type Id, type Member, type ResponseOf, releaseLease } from '@koalacode/
 import { issueInvite, newId } from '../access.ts';
 import { record } from '../record.ts';
 import { refuseInput, refuseItem } from '../refusal.ts';
-import { asSession, endSession, leaseFacts } from '../rules.ts';
+import { asSession, endSession, isSame, leaseFacts, useApprovalFor } from '../rules.ts';
 import type { ReadTx, WriteTx } from '../store/store.ts';
 import type { Call } from './route.ts';
 
@@ -19,17 +19,46 @@ function findMember(tx: ReadTx, id: Id): Member {
   return refuseItem();
 }
 
+/** With the forgotten ones, because items still point to them (D-117, 10). */
+export const readMembers = (
+  _call: Call<'GET /v1/members'>,
+  tx: ReadTx,
+): ResponseOf<'GET /v1/members'> => ({ items: tx.members() });
+
 export function addMember(
   call: Call<'POST /v1/members'>,
   tx: WriteTx,
 ): ResponseOf<'POST /v1/members'> {
   const { name, role, caps = { toolCallsPerDay: null, approvalsPerDay: null } } = call.body;
-  if (tx.members().some((other) => other.name === name)) refuseInput('name', 'name-taken');
+  refuseTakenName(tx, name);
   const member: Member = { id: newId('m'), name, role, state: 'invited', caps, joinedAt: null };
   tx.addMember(member);
   const invite = issueInvite(tx, member.id);
   record(tx, call, 'member.invited', { memberId: member.id, role });
   return { member, invite };
+}
+
+export function changeMember(
+  call: Call<'PATCH /v1/members/{id}'>,
+  tx: WriteTx,
+): ResponseOf<'PATCH /v1/members/{id}'> {
+  const member = findMember(tx, call.id);
+  const { approvalId: named, ...sent } = call.body;
+  const next: Member = { ...member, ...sent };
+  const { id: memberId, role } = next;
+  if (next.name !== member.name) refuseTakenName(tx, next.name);
+  if (role !== member.role) {
+    if (member.role === 'owner' && !hasOtherOwner(tx, memberId)) refuseInput('role', 'last-owner');
+    const action = { actionClass: 'role-change', memberId, role } as const;
+    const approvalId = useApprovalFor(tx, call, action, named);
+    if (role === 'viewer') releaseLeases(call, tx, memberId);
+    record(tx, call, 'member.role-changed', { memberId, from: member.role, to: role, approvalId });
+  }
+  const changed = (['name', 'caps'] as const).filter((key) => !isSame(next[key], member[key]));
+  if (changed.length > 0) record(tx, call, 'member.changed', { memberId, changed });
+  // Last, so that an owner who steps down records all of it as an owner.
+  tx.saveMember(next);
+  return next;
 }
 
 export function inviteMember(
@@ -57,6 +86,10 @@ export function revokeMember(
   return { tokensRevoked };
 }
 
+function refuseTakenName(tx: ReadTx, name: string): void {
+  if (tx.members().some((other) => other.name === name)) refuseInput('name', 'name-taken');
+}
+
 /** Another owner who can still get in. */
 const hasOtherOwner = (tx: ReadTx, id: Id): boolean =>
   tx
@@ -70,7 +103,7 @@ const hasOtherOwner = (tx: ReadTx, id: Id): boolean =>
     );
 
 /** Ends the leases a member holds and those kept for them. Expired ones have ended already. */
-function releaseLeases(call: Call<'POST /v1/members/{id}/revoke'>, tx: WriteTx, memberId: Id) {
+function releaseLeases(call: Parameters<typeof record>[1], tx: WriteTx, memberId: Id) {
   const table = tx.leaseTable();
   for (const lease of table.leases) {
     const released = releaseLease(table, memberId, lease.id);

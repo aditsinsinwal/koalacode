@@ -25,9 +25,10 @@ into `.codex/config.toml`. Review the commands in `/hooks`. Keep the server name
 `koalacode` and use interactive approvals with `approvals_reviewer = "user"`.
 Before deployment, check manually that an identity rewrite still prompts the member for stored text.
 
-- The command takes the installed event name and checks it against stdin. Codex uses
-  `turn_id` for correlation and requires a valid `tool_use_id` on pre/post events. It
-  never generates a replacement call ID. Malformed pre hooks block even reads. Other
+- The command takes the installed event name and checks it against stdin. Codex requires
+  non-empty strings for `turn_id` outside session start/end and `tool_use_id` on pre/post
+  events. If core refuses a turn ID, requests omit it and events report `unknown`.
+  A refused tool ID gets a random replacement. Malformed pre hooks block even reads. Other
   malformed hooks are silent. Session starts include fork and compact. A missing model
   leaves the header absent. Hook state is separate from Claude Code.
 - Every MCP call passes through the room gate, including this server's tools. Known read
