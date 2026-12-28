@@ -16,6 +16,7 @@ import {
   type Failure,
   type Id,
   LIMITS,
+  parseId,
   ROLES,
   type Role,
   type StatusResponse,
@@ -27,7 +28,6 @@ import {
   type ClientResult,
   clientFailure,
   createClient,
-  ID_PATTERN,
 } from 'koalacode/client';
 import { block, oneLine } from './render.ts';
 import {
@@ -92,13 +92,13 @@ function identify(env: ServerOptions['env'], args: Args): Outcome<Identity> {
     : client === 'claude-code'
       ? env['CLAUDE_CODE_SESSION_ID']
       : undefined;
-  if (typeof sessionId !== 'string' || !ID_PATTERN.test(sessionId)) {
+  if (typeof sessionId !== 'string' || !parseId(SESSION_ARG, sessionId).ok) {
     return clientFailure({ code: 'principalUnresolved', params: { reason: 'unknown-session' } });
   }
   const subagentId = args[SUBAGENT_ARG];
   if (
     Object.hasOwn(args, SUBAGENT_ARG) &&
-    (typeof subagentId !== 'string' || !ID_PATTERN.test(subagentId))
+    (typeof subagentId !== 'string' || !parseId(SUBAGENT_ARG, subagentId).ok)
   ) {
     return clientFailure({ code: 'principalUnresolved', params: { reason: 'unknown-subagent' } });
   }

@@ -16,6 +16,7 @@ import {
   type FailMode,
   type LeaseProof,
   LIMITS,
+  parseId,
   type ReportedEvent,
   type RequestOf,
   type ResponseOf,
@@ -27,7 +28,6 @@ import {
   type ClientOptions,
   type ClientResult,
   createClient,
-  ID_PATTERN,
 } from 'koalacode/client';
 import { type Classification, canonical, classify } from './classify.ts';
 import { describe, findRoot, placer } from './repo.ts';
@@ -79,8 +79,7 @@ const BLOCKED: HookResult = {
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
-const isId = (value: unknown): value is string =>
-  typeof value === 'string' && ID_PATTERN.test(value);
+const isId = (value: unknown): value is string => parseId('id', value).ok;
 interface Payload {
   sessionId: string;
   cwd: string;
@@ -582,6 +581,11 @@ export async function gate(
   allowed: () => HookResult,
 ): Promise<HookResult> {
   const { toolName, input, callId } = call;
+  const deep = what.paths?.findIndex((path) => path.split('/').length > LIMITS.pathParts) ?? -1;
+  if (deep >= 0)
+    return deny(
+      `Path ${deep + 1} exceeds the limit of ${LIMITS.pathParts} parts. Shorten that path or retry the other files separately.`,
+    );
   const read = what.action === 'read';
   const stopped = (error: ClientError) => {
     const reason = reasonOf(error);

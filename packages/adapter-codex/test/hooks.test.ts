@@ -118,6 +118,27 @@ test('session, brief delta, delivered nudges and prompt attribution', async (t) 
   assert.doesNotMatch(JSON.stringify(s.calls), /synthetic-prompt|synthetic-cwd/);
 });
 
+for (const field of ['tool_use_id', 'turn_id']) {
+  test(`replace a refused ${field} without blocking the tool or losing its event`, async (t) => {
+    const s = setup(t);
+    const unsafe = ['k', 'c', '_', 'x'.repeat(43)].join('');
+    const ids = { [field]: unsafe };
+    const before = await s.run(pre, ids, { randomId: () => 'replacement' });
+    assert.equal(before.exitCode, 0);
+    assert.equal(before.stdout, '');
+    assert.equal(s.sent(decide).length, 1);
+    if (field === 'tool_use_id') assert.equal(s.bodies(decide)[0]?.callId, 'replacement');
+    else assert.equal(s.sent(decide)[0]?.options.correlationId, undefined);
+
+    const after = await s.run(post, { ...ids, tool_response: { exit_code: 0 } });
+    assert.equal(after.exitCode, 0);
+    const event = s.events().find((e) => e.kind === 'tool.completed');
+    assert.ok(event);
+    if (field === 'turn_id') assert.equal(event.correlationId, 'unknown');
+    assert.ok(!JSON.stringify([s.calls, before, after]).includes(unsafe));
+  });
+}
+
 test('gate retries the same id with Codex leases and keeps denials', async (t) => {
   const s = setup(t);
   s.replies.set(decide, [
@@ -419,4 +440,27 @@ test('CLI guard distinguishes commands from arguments', async (t) => {
   ]) {
     assert.equal((await s.run(pre, { tool_input: { command } })).stdout, '', command);
   }
+});
+
+test('a patch identifies the over-deep path and permits a separate retry', async (t) => {
+  const s = setup(t);
+  const path = Array(64).fill('d').join('/');
+  const patch = (paths: string[]) =>
+    s.run(pre, {
+      tool_name: 'apply_patch',
+      tool_input: {
+        command: [
+          '*** Begin Patch',
+          ...paths.map((p) => `*** Add File: ${p}`),
+          '*** End Patch',
+        ].join('\n'),
+      },
+    });
+  const result = output(await patch([path, `${path}/d`]));
+  assert.ok(result);
+  assert.equal(result.permissionDecision, 'deny');
+  assert.match(result.permissionDecisionReason, /Path 2.*64 parts.*separately/);
+  assert.equal(s.sent(decide).length, 0);
+  assert.equal((await patch([path])).stdout, '');
+  assert.deepEqual(s.bodies(decide)[0]?.paths, [path]);
 });

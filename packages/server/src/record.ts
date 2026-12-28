@@ -1,5 +1,5 @@
 /**
- * KC-111. KC-112. KC-119. KC-125. Records what happened, with who did it.
+ * KC-111. KC-112. KC-119. KC-125. KC-132. Records what happened, with who did it.
  *
  * Reads and writes: the store, through the transaction it is given.
  */
@@ -39,25 +39,29 @@ export function findVisible(tx: ReadTx, member: Member, id: Id): RoomEvent | nul
   return event !== null && isVisible(event, member) ? event : null;
 }
 
-/** The event log, newest first. Reads only as far back as it is asked for. */
-export function* newestEvents(tx: ReadTx): Generator<RoomEvent, void> {
+/** What the member can see of the log, newest first. Reads only as far back as it is asked for. */
+export function* newestVisible(tx: ReadTx, member: Member): Generator<RoomEvent, void> {
   let before: Id | null = null;
   do {
     const batch: RoomEvent[] = tx.eventsBefore({ before, limit: LIMITS.pageSize }) ?? [];
-    yield* batch;
+    for (const event of batch) {
+      if (isVisible(event, member)) yield event;
+    }
     before = batch.at(-1)?.event_id ?? null;
   } while (before !== null);
 }
 
-/** About items that everyone sees anyway, so these are shared from a private session too (D-116, 8). */
+/** What the session is doesn't matter for these: only an item with a private channel makes them private (D-116, 8). */
 const ALWAYS_SHARED: ReadonlySet<EventKind> = new Set<EventKind>([
   'goal.set',
   'decision.recorded',
   'task.created',
   'task.changed',
+  'handoff.posted',
+  'handoff.accepted',
 ]);
 
-/** Private when the session is, or the item it is about (D-115, 2; D-116, 8). Returns the id of the new event. */
+/** Private when the item it is about is, or else when the session is (D-115, 2; D-116, 8). Returns the id of the new event. */
 export function record<K extends EventKind>(
   tx: WriteTx,
   { actor, context }: { actor: Actor; context: RequestContext },
