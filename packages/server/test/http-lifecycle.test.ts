@@ -1,9 +1,9 @@
-/** KC-111. Starting, stopping, starting again on the same file, and what the server never does. */
+/** KC-111. KC-152. Starting, stopping, starting again on the same file, and what the server never does. */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
-import { connect, createServer } from 'node:net';
+import { connect, createServer, type Socket } from 'node:net';
 import { join } from 'node:path';
 import { type TestContext, test } from 'node:test';
 
@@ -114,6 +114,37 @@ test('slow clients and many connections have a limit', async (t) => {
   assert.equal(server.maxConnections, 200);
   // Node looks for slow clients this often. Its own default is 30 seconds.
   assert.equal(Reflect.get(server, 'connectionsCheckingInterval'), 1000);
+});
+
+test('one address gets 150 connections, and others still get in', async (t) => {
+  const { port } = await newServer(t);
+  let from = '192.0.2.1';
+  listening.at(-1)?.prependListener('connection', (socket: Socket) => {
+    Object.defineProperty(socket, 'remoteAddress', { value: from });
+  });
+  const open = async () => {
+    const socket = connect(port, '127.0.0.1');
+    t.after(() => socket.destroy());
+    socket.on('error', () => {});
+    const ended = new Promise<string>((done) => socket.on('close', () => done('closed')));
+    const answered = new Promise<string>((done) => socket.once('data', () => done('answered')));
+    socket.write('GET /v1/health HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n');
+    const what = await within(Promise.race([ended, answered]), 'an answer or the end');
+    return { socket, what };
+  };
+  const held = [];
+  for (let count = 0; count < 150; count += 1) held.push(await open());
+  assert.deepEqual(new Set(held.map(({ what }) => what)), new Set(['answered']));
+  assert.equal((await open()).what, 'closed', 'the 151st');
+  assert.equal((await open()).what, 'closed', 'one that was closed took no place');
+  from = '192.0.2.2';
+  assert.equal((await open()).what, 'answered', 'another address');
+  from = '192.0.2.1';
+  held[0]?.socket.destroy();
+  const later = async () => (await open()).what === 'answered';
+  let free = false;
+  for (let tries = 0; tries < 50 && !free; tries += 1) free = await later();
+  assert.ok(free, 'a place that became free');
 });
 
 // Stopping.
