@@ -65,7 +65,7 @@ async function askRetention({ flags, prompt }: Context): Promise<Answer<Retentio
 
 const flag = (description: string) => ({ type: 'string', description }) as const;
 const membersHelp = `Members as name:role separated by commas. Roles: ${ROLES.join(', ')}.`;
-const loopback = /^(localhost|127\.\d+\.\d+\.\d+|\[::1\])$/;
+export const loopback = /^(localhost|127\.\d+\.\d+\.\d+|\[::1\])$/;
 
 type NewMember = RequestOf<'POST /v1/members'>;
 
@@ -89,7 +89,22 @@ async function askMembers({ prompt }: Context, owner: string): Promise<Answer<Ne
   return { ok: true, value: members };
 }
 
-async function inviteBase({ prompt }: Context, serverUrl: string): Promise<Answer<string>> {
+/** The link for an invite from the server, or `undefined` when the invite cannot be used. */
+export function inviteLink(base: string, invite: Invite, setupCode?: string): string | undefined {
+  const code = invite?.code;
+  const link = `${base}/join#${code}`;
+  if (
+    typeof code !== 'string' ||
+    isToken(code) ||
+    code === setupCode ||
+    !parseInvite(link) ||
+    !timestamp(invite.expiresAt)
+  )
+    return undefined;
+  return link;
+}
+
+export async function inviteBase({ prompt }: Context, serverUrl: string): Promise<Answer<string>> {
   const network = await prompt.answer(
     'network',
     'Only this computer (local) or the server’s HTTPS address for other computers?',
@@ -180,15 +195,8 @@ async function issueInvites(
         return failed(roomError(result.error), `Could not renew the invite for ${body.name}.`);
       invite = result.value;
     }
-    const code = invite?.code;
-    const link = `${base}/join#${code}`;
-    if (
-      typeof code !== 'string' ||
-      isToken(code) ||
-      code === setupCode ||
-      !parseInvite(link) ||
-      !timestamp(invite.expiresAt)
-    )
+    const link = inviteLink(base, invite, setupCode);
+    if (link === undefined)
       return failed(localError('invalidInput'), 'The server returned an invalid invite.');
     invitations.invites.push({ name: body.name, link });
   }

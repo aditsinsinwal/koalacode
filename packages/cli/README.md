@@ -2,7 +2,8 @@
 
 The `koala` command, also installed as `koalacode`.
 
-Commands include `koala help`, `koala --version`, `koala init`, `koala join` and `koala uninstall`.
+Commands include `koala help`, `koala --version`, `koala init`, `koala join`, `koala uninstall`
+and `koala revoke`.
 The full list of names is in [D-203](../../docs/decisions/D-203-cli-names.md).
 
 ## Creating a room
@@ -58,6 +59,21 @@ It does not yet install anything in Claude Code or Codex, or run `koala doctor`,
 result. `koala uninstall` removes the token and room details for the repository. The empty config
 folders stay.
 
+## Revoking a member's token
+
+When a member's token is lost or exposed, an owner runs `koala revoke <member>` in their own
+terminal, with the member's name or id. It cancels every token and unused invite link of that
+member, then prints a new single-use invite link for the same member and says that the old token no
+longer works. The member runs `koala uninstall`, then `koala join` with the new link. `--network`
+works as it does for `koala init`.
+
+- Agent shells are refused, as for `koala init`. Only owners may revoke, and not their own token.
+- With `--json`, the result is the same shape as `koala init`'s, plus `revoked`: the `memberId`,
+  `name` and `tokensRevoked`.
+- If the token was revoked but the new invite failed, the error says so, and its `params` include
+  `revoked: true` and the `memberId`. Running `koala revoke <member>` again is safe: it issues the
+  link.
+
 ## Output
 
 - Every command takes `--json`. The result, or the error, is one line of JSON on stdout.
@@ -95,8 +111,8 @@ folders stay.
 
 Inside Claude Code (`CLAUDE_CODE_SESSION_ID`) requests must carry `Koala-Session`. If the id is
 missing or unusable there, commands that talk to the room refuse. In a Codex shell
-(`CODEX_THREAD_ID` or `CODEX_SESSION_ID`, an unverified lead) they always refuse. `init`, `join` and
-`uninstall` refuse in any agent session. This guards against mistakes and is not a security
+(`CODEX_THREAD_ID` or `CODEX_SESSION_ID`, an unverified lead) they always refuse. `init`, `join`,
+`uninstall` and `revoke` refuse in any agent session. This guards against mistakes and is not a security
 boundary.
 
 **Owned by the Clients lane.** The other lane does not edit files here. To ask for a change, open an

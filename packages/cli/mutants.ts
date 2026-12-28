@@ -406,3 +406,85 @@ export const sentenceMutants = [
     "'Your sign-in for this room is gone from this computer.'",
   ),
 ];
+
+/** KC-264: `koala revoke`. */
+function revoke(id: string, search: string, replacement: string, description: string): Mutant {
+  return {
+    id: `cli.revoke.${id}`,
+    gate: 'koala revoke',
+    file: 'packages/cli/src/revoke.ts',
+    search,
+    replacement,
+    description,
+    test:
+      id === 'client-fetch'
+        ? 'packages/cli/test/proxy.test.ts'
+        : 'packages/cli/test/revoke.test.ts',
+  };
+}
+export const revokeMutants = [
+  revoke(
+    'people',
+    '  peopleOnly: true,',
+    '  peopleOnly: false,',
+    'An agent shell may revoke a member.',
+  ),
+  revoke(
+    'unknown',
+    'matches.length === 1 ? matches[0] : undefined',
+    'matches[0] ?? items[1]',
+    'Guess a member when the name matches nobody.',
+  ),
+  revoke(
+    'forgotten',
+    "item?.state !== 'forgotten' &&",
+    '',
+    'Revoke a forgotten member, who is no longer an item.',
+  ),
+  revoke(
+    'self',
+    'if (member.id === me.id)',
+    'if (false)',
+    'Let the owner revoke the token it needs.',
+  ),
+  revoke(
+    'no-revoke',
+    "const revoked = await client.call('POST /v1/members/{id}/revoke', { id: member.id, body: {} });",
+    'const revoked = { ok: true as const, value: { tokensRevoked: 0 } };',
+    'Issue a new invite without revoking the old token.',
+  ),
+  revoke(
+    'revoke-denied',
+    'if (!revoked.ok) return { ok: false, error: roomError(revoked.error) };',
+    "if (!revoked.ok) return { ok: false, error: { ...roomError(revoked.error), message: 'The old token no longer works.' } };",
+    'Say the token no longer works when the room refused to revoke it.',
+  ),
+  revoke(
+    'invite-failed',
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: the source text the mutant changes
+    "message: `${name}'s old token is revoked and no longer works, but the new invite link could not be issued. ${cause.message}`,",
+    'message: cause.message,',
+    'Hide that the old token is already revoked when the invite fails.',
+  ),
+  revoke('retry', 'next: retry,', 'next: cause.next,', 'Leave out how to retry the invite.'),
+  revoke(
+    'invite-check',
+    'const link = invited.ok ? inviteLink(base.value, invited.value) : undefined;',
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: the source text the mutant changes
+    'const link = invited.ok ? `${base.value}/join#${invited.value.code}` : undefined;',
+    'Print whatever the server sent as an invite, a token included.',
+  ),
+  revoke(
+    'notice',
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: the source text the mutant changes
+    "`${name}'s old token is revoked and no longer works, and so is any unused invite link for ${name}.`,",
+    '',
+    'Print the new link without saying the old token no longer works.',
+  ),
+  revoke(
+    'client-fetch',
+    '      timeoutMs: 10_000,\n',
+    '      timeoutMs: 10_000,\n      fetch: globalThis.fetch,\n',
+    'Send the revoke requests with fetch, which can follow a proxy (issue #85).',
+  ),
+];
