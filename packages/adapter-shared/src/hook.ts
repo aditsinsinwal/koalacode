@@ -407,17 +407,6 @@ async function fittingBrief(run: Run, since: string | undefined, max: number) {
 }
 
 /**
- * The brief for one hook. Only Claude Code asks for one that fits (KC-220). Codex still asks for the
- * room's whole brief, as KC-221 built it, until its adapter takes the same rule.
- */
-function briefFor(run: Run, since: string | undefined, max: number) {
-  if (run.platform === 'claude-code') return fittingBrief(run, since, max);
-  return knownCall(run, () =>
-    run.me().call('GET /v1/brief', since === undefined ? {} : { query: { since } }),
-  );
-}
-
-/**
  * The cursor always moves past a brief asked for with `fittingBrief`: that is as short as the room
  * can make it, so asking again would only repeat it (KC-220 B2). What the server left out, and any
  * line cut here, the agent can still read with `room_brief`.
@@ -430,10 +419,7 @@ function briefNotes(run: Run, brief: ResponseOf<'GET /v1/brief'>, max: number): 
 
 async function sessionStart(run: Run): Promise<HookResult> {
   if (!(await run.register()).ok) return silent();
-  const brief =
-    run.platform === 'claude-code'
-      ? await briefFor(run, undefined, CONTEXT_CHARS)
-      : await run.me().call('GET /v1/brief');
+  const brief = await fittingBrief(run, undefined, CONTEXT_CHARS);
   const context = brief.ok ? briefNotes(run, brief.value, CONTEXT_CHARS) : '';
   await flush(run);
   return context === '' ? silent() : answer('SessionStart', { additionalContext: context });
@@ -469,7 +455,7 @@ async function userPrompt(deps: Deps, run: Run): Promise<HookResult> {
 
   const cursor = run.store.read(run.folder, 'cursor')?.['cursor'];
   const max = run.platform === 'claude-code' ? CONTEXT_CHARS - NUDGE_CHARS : CONTEXT_CHARS / 2;
-  const brief = await briefFor(run, isId(cursor) ? cursor : undefined, max);
+  const brief = await fittingBrief(run, isId(cursor) ? cursor : undefined, max);
   // A cursor the room no longer accepts is forgotten, and the next prompt gets the whole brief.
   if (!brief.ok && ['notFound', 'invalidInput'].includes(brief.error.code)) {
     run.store.remove(run.folder, 'cursor');

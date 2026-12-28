@@ -11,6 +11,7 @@ import {
   deny,
   dispatch,
   fileName,
+  findRoom,
   gate,
   type HookResult,
   identified,
@@ -27,6 +28,7 @@ import {
   silent,
   toolCall,
   toolDone,
+  toolPath,
   userPrompt,
 } from '@koalacode/adapter-shared';
 import { describeFailure } from '@koalacode/core';
@@ -204,8 +206,23 @@ async function handle(event: string, deps: Deps, run: Run): Promise<HookResult> 
   return silent();
 }
 
+function toolPaths(name: string, input: Record<string, unknown>, remote: boolean) {
+  if (remote) return [];
+  if (name === 'apply_patch') return describeTool(name, input, (path) => path).paths ?? [];
+  const path = toolPath(name, input);
+  return path === undefined ? [] : [path];
+}
+
 export function runHook(event: string, stdinText: string, deps: Deps): Promise<HookResult> {
-  return dispatch(event, stdinText, deps, 'codex', handle, () =>
-    event === 'PreToolUse' ? BLOCKED : silent(),
+  const crashed = () => (event === 'PreToolUse' ? BLOCKED : silent());
+  return dispatch(
+    event,
+    stdinText,
+    deps,
+    'codex',
+    (kind, options, run) =>
+      isAbsolute(options.stateDir) ? handle(kind, options, run) : Promise.resolve(crashed()),
+    crashed,
+    (text, lookup) => findRoom(text, undefined, process.cwd(), lookup, toolPaths),
   );
 }

@@ -12,6 +12,7 @@ import type { Endpoint, ReportedEvent, RequestOf } from '@koalacode/core';
 import type { Client, ClientOptions } from 'koalacode/client';
 import { EXAMPLES } from '../../core/test/api-examples.ts';
 import { type Deps, runHook } from '../src/index.ts';
+import { roomLookup } from '../src/lookup.ts';
 
 const fixtures = new URL('../../evals/fixtures/codex/', import.meta.url);
 const start = 'SessionStart/startup',
@@ -109,6 +110,7 @@ test('session, brief delta, delivered nudges and prompt attribution', async (t) 
   assert.match(context, /src\/api/);
   assert.deepEqual(s.sent('GET /v1/brief')[1]?.args.query, {
     since: EXAMPLES['GET /v1/brief'].response.cursor,
+    budget: 1000,
   });
   assert.deepEqual(s.bodies('POST /v1/nudges/read'), [{ nudgeIds: ['n_1'] }]);
   const [e] = s.events();
@@ -419,4 +421,60 @@ test('CLI guard distinguishes commands from arguments', async (t) => {
   ]) {
     assert.equal((await s.run(pre, { tool_input: { command } })).stdout, '', command);
   }
+});
+
+test('patch paths locate their own room before cwd, including a move destination', async (t) => {
+  const s = setup(t);
+  const other = join(s.deps.stateDir, 'other');
+  mkdirSync(join(other, '.git'), { recursive: true });
+  const roots: string[] = [];
+  const connect: Deps['connect'] = async (root) => {
+    roots.push(root);
+    return root === s.cwd ? s.deps.connect(root) : { ok: false, code: 'notConnected' };
+  };
+  const patch = patchCall(`*** Update File: original\n*** Move to: ${s.cwd}/new/file`);
+  await s.run(pre, { cwd: other, ...patch }, { connect });
+  assert.deepEqual(roots, [other, s.cwd]);
+  assert.deepEqual(s.bodies(decide)[0]?.paths, ['new/file']);
+  roots.length = 0;
+  await s.run(pre, { cwd: other, ...patchCall(`*** Add File: ${s.cwd}/new/file`) }, { connect });
+  assert.deepEqual(roots, [s.cwd]);
+  roots.length = 0;
+  await s.run(pre, { cwd: other, ...patch, tool_target_is_remote: true }, { connect });
+  assert.deepEqual(roots, [other]);
+});
+
+test('missing state only blocks a gated call in a room', async (t) => {
+  const s = setup(t);
+  assert.equal((await s.run(pre, {}, { stateDir: '' })).exitCode, 2);
+  assert.equal(
+    (
+      await s.run(
+        pre,
+        {},
+        { stateDir: '', connect: async () => ({ ok: false, code: 'notConnected' }) },
+      )
+    ).exitCode,
+    0,
+  );
+  assert.deepEqual(s.calls, []);
+});
+
+test('git and keychain lookups share two seconds and git failures inside a repository stay failures', async (t) => {
+  const s = setup(t);
+  let now = 0;
+  const budgets: (number | undefined)[] = [];
+  const lookup = roomLookup(
+    () => now,
+    (_root, system) => {
+      budgets.push(system?.timeoutMs);
+      now += 900;
+      budgets.push(system?.timeoutMs);
+      return { ok: false, code: 'notARepository' };
+    },
+  );
+  assert.deepEqual(await lookup(s.deps.stateDir), { ok: false, code: 'notConnected' });
+  assert.deepEqual(await lookup(s.cwd), { ok: false, code: 'notARepository' });
+  assert.deepEqual(await lookup(s.cwd), { ok: false, code: 'notARepository' });
+  assert.deepEqual(budgets, [2000, 1100, 1100, 200, 200, 1]);
 });

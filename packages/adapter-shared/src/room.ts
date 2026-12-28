@@ -5,9 +5,7 @@
  * Reads: the payload text, which folders exist along a path, and `.git` entries above them.
  *
  * The working folder follows `cd`, so it alone cannot say which room a call is for: an agent that
- * has moved out of the repository would otherwise go unchecked (KC-220 B1). The Claude Code adapter
- * uses it. `toolPath` knows only Claude Code's tool names, so another adapter needs its own way to
- * give a file's path before it can use the same rule.
+ * has moved out of the repository would otherwise go unchecked (KC-220 B1).
  */
 import { lstatSync } from 'node:fs';
 import { dirname, isAbsolute, resolve } from 'node:path';
@@ -28,20 +26,24 @@ function existingFolder(path: string): string {
   }
 }
 
-function payloadOf(text: string): { cwd?: string; path?: string } {
+type ToolPaths = (name: string, input: Record<string, unknown>, remote: boolean) => string[];
+
+function payloadOf(text: string, pathsFor: ToolPaths): { cwd?: string; paths?: string[] } {
   try {
     const raw: unknown = JSON.parse(text);
     if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return {};
     const { cwd, tool_name: toolName, tool_input: input } = raw as Record<string, unknown>;
     if (typeof cwd !== 'string' || cwd === '') return {};
     const isInput = typeof input === 'object' && input !== null && !Array.isArray(input);
-    const path =
+    const paths =
       typeof toolName === 'string' && isInput
-        ? toolPath(toolName, input as Record<string, unknown>)
-        : undefined;
-    return path === undefined
-      ? { cwd }
-      : { cwd, path: isAbsolute(path) ? path : resolve(cwd, path) };
+        ? pathsFor(
+            toolName,
+            input as Record<string, unknown>,
+            (raw as Record<string, unknown>)['tool_target_is_remote'] === true,
+          )
+        : [];
+    return { cwd, paths: paths.map((path) => resolve(cwd, path)) };
   } catch {
     // The caller decides what a bad payload means.
     return {};
@@ -64,11 +66,17 @@ export async function findRoom<T extends Lookup>(
   projectDir: string | undefined,
   fallback: string,
   lookup: (root: string) => Promise<T>,
+  pathsFor: ToolPaths = (name, input) => {
+    const path = toolPath(name, input);
+    return path === undefined ? [] : [path];
+  },
 ): Promise<{ root: string; connection: T }> {
-  const { cwd, path } = payloadOf(text);
+  const { cwd, paths = [] } = payloadOf(text, pathsFor);
   const start = projectDir !== undefined && isAbsolute(projectDir) ? projectDir : undefined;
   const folders =
-    cwd === undefined ? [start ?? fallback] : [path, cwd, start].filter((at) => at !== undefined);
+    cwd === undefined
+      ? [start ?? fallback]
+      : [...paths, cwd, start].filter((at) => at !== undefined);
   const roots = [
     ...new Set(folders.map((at) => findRoot(existingFolder(real(resolve(at), true))))),
   ];
