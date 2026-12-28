@@ -364,8 +364,16 @@ export const coreMutants = [
     'no lease',
     'arbiter',
     "? refuse('leaseRequired', { paths: [path] })",
-    "? { ok: true, value: { id: 'none', expiresAt: table.now } }",
+    "? { ok: true, value: { id: 'none', expiresAt: '' } }",
     'Allow a write to a path nobody claimed.',
+  ),
+  change(
+    'lease.once',
+    'lease limits',
+    'arbiter',
+    'checkPath(proven, claimant, path, read)',
+    'checkPath(prove(table, claimant, proofs), claimant, path, read)',
+    'Go through all leases and proofs again for each path.',
   ),
   change(
     'lease.conflict',
@@ -666,8 +674,8 @@ export const coreMutants = [
     'lease.proof',
     'stale fence',
     'arbiter',
-    ' && fence === lease.fence',
-    '',
+    'fences.has(proofKey(lease.id, lease.fence))',
+    'proofs.some(({ leaseId }) => leaseId === lease.id)',
     'Trust the lease id without checking its fence.',
   ),
   change(
