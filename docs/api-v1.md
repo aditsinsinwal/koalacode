@@ -1,6 +1,6 @@
 # Server API v1
 
-Contract version: **1.6**. The exact shapes are the types in `packages/core/src/api.ts`. This page
+Contract version: **1.7**. The exact shapes are the types in `packages/core/src/api.ts`. This page
 explains how they behave. A test keeps the examples here equal to the type-checked ones.
 
 All example data is made up.
