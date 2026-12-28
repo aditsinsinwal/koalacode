@@ -81,6 +81,7 @@ export async function room(t: TestContext) {
   const peer = connection(second);
   return {
     ...owner,
+    repo: box.repo,
     env: box.env,
     memberId: saved.member.id,
     secondCall: other.call,
