@@ -111,14 +111,15 @@ kept. Nothing is chosen for them.
 ([D-121](decisions/D-121-retention.md)). The owner can choose "until I delete it" instead.
 
 - **Events** count from when they happened. Finished approvals and the daily counts go with them.
-- **Content** counts from its last change: decisions, tasks, handoffs and nudges, open tasks and open
-  handoffs included. Only the current goal always stays.
-- **Some things go earlier, whatever was chosen.** A claim is deleted about 7 days after it ended, and
-  a new goal, or a change to a task or a name, replaces the old text.
-- **Some things stay:** members, sessions with their agent, branch and folder name, tokens and invites
-  as hashes, and a signed note of each deletion. They hold no text that a member wrote to share.
-- **Copies stay too.** The server overwrites what it deletes in its own file. It can't reach a backup,
-  or what the drive itself keeps.
+- **Content** counts from its last change: decisions, tasks, handoffs and nudges, open tasks and
+  open handoffs included. Only the current goal always stays.
+- **Some things go earlier, whatever was chosen.** A claim is deleted about 7 days after it ended,
+  and a new goal, or a change to a task or a name, replaces the old text.
+- **Some things stay:** members with their names and roles, sessions and sub-agents without what
+  they did, tokens and invites as hashes, and a signed note of each deletion. They hold no text that
+  a member wrote to share.
+- **Copies stay too.** The server overwrites what it deletes in its own file. It can't reach a
+  backup, or what the drive itself keeps.
 - **A computer clock that jumps far ahead deletes too much**, and nothing can undo that.
 - **Test:** `packages/server/test/prune.test.ts` and `packages/server/test/prune-job.test.ts`
 
