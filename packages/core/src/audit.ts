@@ -6,6 +6,7 @@
  *
  * The caller gives the whole log, read as an owner or operator, with its chain already checked.
  */
+import { LIMITS } from './api.ts';
 import type { LeaseEventData, RoomEvent } from './events.ts';
 import { type Parts, partsMeet, readGlob, readPath } from './glob.ts';
 import type { Id, RepoGlob, RepoPath, Timestamp, Unknown } from './ids.ts';
@@ -14,11 +15,13 @@ import { parseTime } from './time.ts';
 
 /** How far the clocks of a member and of the server may differ. */
 export const AUDIT_SLACK_MS = 5 * 60_000;
+/** Git cuts its times to whole seconds. */
+const GIT_STEP_MS = 1_000;
 
 /** No name or email: koalacode does not know which git author is which member. */
 export interface AuditCommit {
   sha: string;
-  /** Those that are not in the list are ignored. */
+  /** All of them, also those that are not in the list: the audit has to know that history is missing. */
   parents: string[];
   authoredAt: Timestamp;
   committedAt: Timestamp;
@@ -36,20 +39,31 @@ export interface AuditSource {
 export interface AuditLease {
   leaseId: Id;
   fence: number;
-  /** From the newest event about it at that time: who it was kept for if it was pending, else on whose behalf it was held. */
+  /**
+   * From the newest event about it at that time: who it was kept for if it was pending, else on whose
+   * behalf it was held. `unknown` when the log names the lease only as it ends.
+   */
   holder: HumanPrincipal | Unknown;
 }
+
+/**
+ * - `clock`: a call fits only if the clocks differ, and may belong to the commit before or after.
+ * - `missing-history`: a call may belong to an older commit that is not in the list.
+ * - `before-log`: the commit was authored before the log starts.
+ * - `path-too-deep`: no event can name a path with so many parts.
+ */
+export type AuditUnknown = 'clock' | 'missing-history' | 'before-log' | 'path-too-deep';
 
 export type AuditFinding = { sha: string; path: RepoPath } & (
   | { status: 'attributed'; source: AuditSource }
   | { status: 'offline'; source: AuditSource; othersLeases: AuditLease[] }
-  | { status: 'unknown'; reason: 'before-log' }
+  | { status: 'unknown'; reason: AuditUnknown }
   | {
       status: 'unattributed';
       leases: AuditLease[];
       /** Allowed calls in the window that could not name their paths. */
       commands: number;
-      /** The window began before the log, so an older write may be missing. */
+      /** The window began before the log, so older writes and leases may be missing. */
       partial: boolean;
     }
 );
@@ -60,19 +74,26 @@ export interface AuditReport {
   counts: Record<AuditFinding['status'], number>;
 }
 
-/** The first commit that can't be read: a time that is not one, or a hash given twice. */
-export interface AuditRefusal {
-  ok: false;
-  code: 'invalidCommit';
-  sha: string;
-  reason: 'bad-time' | 'duplicate';
-}
+/**
+ * The first commit that can't be read, or events that can't. `duplicate` is a hash given twice. `sha` is
+ * `null` when the commit has no readable one.
+ */
+export type AuditRefusal =
+  | {
+      ok: false;
+      code: 'invalidCommit';
+      sha: string | null;
+      reason: 'bad-time' | 'duplicate' | 'unreadable';
+    }
+  | { ok: false; code: 'invalidEvents' };
 
 interface Commit {
   sha: string;
   parents: readonly string[];
   authored: number;
   committed: number;
+  /** When the newest commit up to this one that lacks a parent was authored. What is older may be missing. */
+  gap: number;
 }
 
 /** One spelling-independent path, with every change to it. */
@@ -86,7 +107,8 @@ interface Place {
 interface Change {
   commit: Commit;
   path: RepoPath;
-  place: Place;
+  /** `null` when the path is too deep. */
+  place: Place | null;
   /** When the newest ancestor that changed the same place was authored. */
   since: number;
 }
@@ -130,39 +152,63 @@ export function audit(
   commits: readonly AuditCommit[],
   events: readonly RoomEvent[],
 ): { ok: true; value: AuditReport } | AuditRefusal {
-  const history = readCommits(commits);
-  if ('ok' in history) return history;
-  const { places, changes } = readChanges(commits, history);
-  setStarts(history, places);
-  const log = readLog(events);
+  let changes: Change[];
+  try {
+    const history = readCommits(commits);
+    if ('ok' in history) return history;
+    changes = readChanges(commits, history);
+  } catch {
+    return { ok: false, code: 'invalidCommit', sha: null, reason: 'unreadable' };
+  }
+  try {
+    if (!Array.isArray(events) || !events.every(isReadable)) {
+      return { ok: false, code: 'invalidEvents' };
+    }
+    return { ok: true, value: compare(changes, readLog(events)) };
+  } catch {
+    return { ok: false, code: 'invalidEvents' };
+  }
+}
+
+function compare(changes: Change[], log: Log): AuditReport {
   const spans = new Map<Place, Span[]>();
   const counts: AuditReport['counts'] = { attributed: 0, offline: 0, unknown: 0, unattributed: 0 };
   const findings = changes.map((change) => {
-    const finding = judge(change, log, () => {
-      const known = spans.get(change.place) ?? spansOn(change.place, log);
-      spans.set(change.place, known);
+    const finding = judge(change, log, (place) => {
+      const known = spans.get(place) ?? spansOn(place, log);
+      spans.set(place, known);
       return known;
     });
     counts[finding.status]++;
     return finding;
   });
-  return { ok: true, value: { findings, counts } };
+  return { findings, counts };
 }
 
-function judge(change: Change, log: Log, spans: () => Span[]): AuditFinding {
+function judge(change: Change, log: Log, spansAt: (place: Place) => Span[]): AuditFinding {
   const { commit, path, place, since } = change;
   const found = { sha: commit.sha, path };
-  const exact = { from: Math.min(since, commit.committed), to: commit.committed };
-  const slack = { from: exact.from - AUDIT_SLACK_MS, to: exact.to + AUDIT_SLACK_MS };
+  if (place === null) return { ...found, status: 'unknown', reason: 'path-too-deep' };
+  const start = Math.min(since, commit.committed);
+  const slack = { from: start - AUDIT_SLACK_MS, to: commit.committed + AUDIT_SLACK_MS };
+  const exact = { from: start + GIT_STEP_MS, to: commit.committed + GIT_STEP_MS - 1 };
+  const sure = { from: Math.max(exact.from, commit.gap + GIT_STEP_MS), to: exact.to };
 
-  const write = newestOn(log.writes, place, slack);
+  const write = newestOn(log.writes, place, sure);
   if (write) return { ...found, status: 'attributed', source: sourceOf(write) };
-  const outcome = newestOn(log.outcomes, place, slack);
+  const outcome = newestOn(log.outcomes, place, sure);
   if (outcome) {
     const source = sourceOf(outcome);
-    const others = spans().filter((span) => span.holder !== source.onBehalfOf);
+    const others = spansAt(place).filter((span) => span.holder !== source.onBehalfOf);
     const othersLeases = leasesIn(others, { from: outcome.at, to: outcome.at });
     return { ...found, status: 'offline', source, othersLeases };
+  }
+  const calls = [log.writes, log.outcomes];
+  if (calls.some((moments) => newestOn(moments, place, exact))) {
+    return { ...found, status: 'unknown', reason: 'missing-history' };
+  }
+  if (calls.some((moments) => newestOn(moments, place, slack))) {
+    return { ...found, status: 'unknown', reason: 'clock' };
   }
   if (log.start === null || commit.authored < log.start) {
     return { ...found, status: 'unknown', reason: 'before-log' };
@@ -170,11 +216,11 @@ function judge(change: Change, log: Log, spans: () => Span[]): AuditFinding {
   return {
     ...found,
     status: 'unattributed',
-    leases: leasesIn(spans(), slack),
+    leases: leasesIn(spansAt(place), slack),
     commands:
       countUntil(log.commands, slack.to, itself) -
       countUntil(log.commands, slack.from, itself, false),
-    partial: exact.from < log.start,
+    partial: start < log.start,
   };
 }
 
@@ -186,37 +232,48 @@ function sourceOf({ event }: Moment): AuditSource {
 
 function readCommits(commits: readonly AuditCommit[]): Map<string, Commit> | AuditRefusal {
   const read = new Map<string, Commit>();
-  for (const { sha, parents, authoredAt, committedAt } of commits) {
+  for (const { sha, parents, authoredAt, committedAt, paths } of commits) {
+    if (typeof sha !== 'string' || !isTexts(parents) || !isTexts(paths)) {
+      const known = typeof sha === 'string' ? sha : null;
+      return { ok: false, code: 'invalidCommit', sha: known, reason: 'unreadable' };
+    }
     if (read.has(sha)) return { ok: false, code: 'invalidCommit', sha, reason: 'duplicate' };
     const [authored, committed] = [parseTime(authoredAt), parseTime(committedAt)];
     if (authored === null || committed === null) {
       return { ok: false, code: 'invalidCommit', sha, reason: 'bad-time' };
     }
-    read.set(sha, { sha, parents, authored, committed });
+    read.set(sha, { sha, parents, authored, committed, gap: Number.NEGATIVE_INFINITY });
   }
   return read;
 }
 
-function readChanges(commits: readonly AuditCommit[], history: Map<string, Commit>) {
+function isTexts(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((one) => typeof one === 'string');
+}
+
+function readChanges(commits: readonly AuditCommit[], history: Map<string, Commit>): Change[] {
   const places = new Map<string, Place>();
   const changes: Change[] = [];
   for (const { sha, paths } of commits) {
     const commit = history.get(sha);
     if (!commit) continue;
     for (const path of new Set(paths)) {
+      const change: Change = { commit, path, place: null, since: Number.NEGATIVE_INFINITY };
+      changes.push(change);
+      if (path.split('/', LIMITS.pathParts + 1).length > LIMITS.pathParts) continue;
       const parts = readPath(path);
       const key = keyOf(parts);
       const place = places.get(key) ?? { parts, keys: keysOf(parts), changes: [] };
       places.set(key, place);
-      const change = { commit, path, place, since: Number.NEGATIVE_INFINITY };
+      change.place = place;
       place.changes.push(change);
-      changes.push(change);
     }
   }
-  return { places, changes };
+  setStarts(history, places);
+  return changes;
 }
 
-/** Sets `since` of every change, with one pass over the history for each place that changed twice. */
+/** Sets `gap` of every commit, and `since` of every change, with one pass over the history for each place that changed twice. */
 function setStarts(history: Map<string, Commit>, places: Map<string, Place>): void {
   const order = parentsFirst(history);
   const ranks = new Map(order.map((commit, rank) => [commit, rank]));
@@ -226,6 +283,12 @@ function setStarts(history: Map<string, Commit>, places: Map<string, Place>): vo
       // Only a cycle has a parent that comes later.
       .filter((parent) => parent < rank),
   );
+  for (const [rank, commit] of order.entries()) {
+    if (commit.parents.some((sha) => !history.has(sha))) commit.gap = commit.authored;
+    for (const parent of parents[rank] ?? []) {
+      commit.gap = Math.max(commit.gap, order[parent]?.gap ?? commit.gap);
+    }
+  }
   for (const { changes } of places.values()) {
     if (changes.length > 1) setStartsOf(changes, ranks, parents);
   }
@@ -277,6 +340,25 @@ function parentsOf(commit: Commit, history: Map<string, Commit>): Commit[] {
 }
 
 // The log
+
+/** Whether the audit can read what it needs. An event left out would make a change look unexplained. */
+function isReadable(event: RoomEvent): boolean {
+  if (parseTime(event.ts) === null) return false;
+  if (isLeaseEvent(event)) {
+    const { leaseId, globs, expiresAt } = event.data;
+    return typeof leaseId === 'string' && isTexts(globs) && parseTime(expiresAt) !== null;
+  }
+  if (event.kind === 'tool.decided') {
+    const { decision, paths } = event.data;
+    return (decision === 'allow' || decision === 'deny') && (paths === null || isTexts(paths));
+  }
+  if (event.kind === 'tool.completed' || event.kind === 'tool.failed') {
+    const { offline, occurredAt, paths } = event.data;
+    const isKnown = typeof offline === 'boolean' && parseTime(occurredAt) !== null;
+    return isKnown && (paths === null || isTexts(paths));
+  }
+  return true;
+}
 
 function readLog(events: readonly RoomEvent[]): Log {
   const log: Log = {
@@ -357,11 +439,12 @@ function isEnd({ kind }: LeaseEvent): boolean {
 
 /** Ends the spans of a lease. When the log did not name it before, only its last moment is known. */
 function endLease(own: Span[], event: LeaseEvent, at: number, index: number): Span | null {
-  const expired = event.kind === 'lease.expired';
-  const end = expired ? (parseTime(event.data.expiresAt) ?? at) : at;
+  const expiry = event.kind === 'lease.expired' ? parseTime(event.data.expiresAt) : null;
+  const end = expiry ?? at;
   for (const span of own) span.to = Math.min(span.to, end);
   if (own.length > 0) return null;
-  return spanOf(event, expired ? event.on_behalf_of : 'unknown', { from: end, to: end }, index);
+  // Whoever ends a lease need not be the one who had it.
+  return spanOf(event, 'unknown', { from: end, to: end }, index);
 }
 
 function holdLease(own: Span[], event: LeaseEvent, at: number, index: number): Span | null {

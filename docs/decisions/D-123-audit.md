@@ -16,10 +16,14 @@ part. The CLI reads git and the log (KC-233).
 3. **A change is `attributed` when an allowed `write` on that path, or on a folder above it, was decided within its window.** The window
    ends when the commit was made. It starts when the newest ancestor that changed the same path was authored, and is open when there is
    none. So one write doesn't explain every later change to a file, and a rebase doesn't break the link.
-4. **Both ends of the window have five minutes of slack**, because git uses the member's clock and the log the server's.
+4. **A call that lies up to five minutes outside the window makes the change `unknown`, with the reason `clock`.** Git uses the member's clock and the log the
+   server's, so nobody can tell whether the call belongs to this commit or to the one before or after. An agent often commits right after its last
+   write, so counting that write for the next commit as well would hide a later edit by hand.
 5. **A change is `offline` when no decision explains it, but a tool outcome that was synced later names the path.** Its time is `occurredAt`.
    The log doesn't say whether that call wrote or read, so this is weaker than `attributed`.
-6. **A change is `unknown` when the commit was authored before the log starts.** The log starts with its first event, which
+6. **A change is also `unknown` when the log or the history can't tell.** `missing-history`: a parent isn't in the list, and the call may belong to a commit
+   that is missing. That holds for calls up to the time the commit with the missing parent was authored. `path-too-deep`: the path has more than 64 parts, which no event can name.
+   `before-log`: the commit was authored before the log starts. The log starts with its first event, which
    is later than the room when old events were deleted.
 7. **Every other change is `unattributed`.** It comes with what a person needs to judge it: how many allowed commands with unknown paths ran in the
    window, and whether the window began before the log did.
@@ -33,24 +37,29 @@ part. The CLI reads git and the log (KC-233).
 
 11. **Details.**
     - An explanation wins over `unknown`: a commit authored before the log, but made after a recorded write in its window, is `attributed`.
-    - The slack applies to decisions, offline outcomes, commands and the leases of unattributed changes. Git also cuts its times to whole seconds. It doesn't apply to where the log starts.
+    - The slack also applies to the commands and leases that an unattributed change lists. Git cuts its times to whole seconds, so a window starts one second after
+      the ancestor's time and ends 999 ms after the commit's.
+    - A call inside the window wins over one outside it, also when that one is newer. It doesn't apply to where the log starts.
     - An empty log has no start, so every change is `unknown`.
     - A folder above the path counts for offline outcomes too, and so does a write that also touched something outside the repository.
     - An ancestor that says it was authored after the commit was made counts as authored at that moment.
     - Boundaries belong to both sides. Of two events with the same time, the later one in the log counts as newer.
     - A lease has one entry for each fence and holder it had in the window, in the order of the log. A pending lease is held by the member it is
-      kept for. A release, a break or an expiry doesn't change the holder. When the log first names a lease in a release or a break, its holder is `unknown`.
-      In an expiry it is the member the event names, because the server records that for the holder, and the lease counts as held
-      only at `expiresAt`. An `unknown` holder counts as another member.
+      kept for. A release, a break or an expiry doesn't change the holder. When the log first names a lease as it ends, its holder is `unknown`,
+      and it counts as held at that moment only. An `unknown` holder counts as another member.
     - At the moment of a takeover both holders count.
     - A lease that is past its time is still held until the log says that it ended, because the server extends leases on its own.
-    - An event whose time can't be read is skipped. When it is the first one, the log has no start.
+    - What can't be read is refused, a commit with its hash and the events as a whole. Skipping an event would make a change look unexplained.
     - Parents that form a cycle can't come from git. The audit still ends, but windows there may start too early.
-    - A path given twice in one commit is reported once. Two spellings that differ in case are two paths. A hash given twice is refused before its times are read.
+    - A path given twice in one commit is reported once. Two spellings that differ in case are two findings, but they are
+      matched as one path, as leases are. A hash given twice is refused before its times are read.
 
 ## Known limits
 
 - An unattributed change to a path that was also written with a decision in the same window is not found.
+- **A change made by hand after an agent's last-minute write is `unknown`**, not `unattributed`: the log can't tell them apart.
+- A write that was allowed and then failed still explains a change.
+- When the window began before the log, leases that are not named again are missing too, not only writes.
 - A squash or an amended ancestor can move a window, and then a change can be reported wrongly in either direction.
 - A clock that is wrong by more than five minutes has the same effect.
 

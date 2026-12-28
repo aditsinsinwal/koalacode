@@ -2321,4 +2321,5 @@ These will be added without changing anything above:
 - one-time sign-in links for the dashboard (KC-130).
 
 `koala audit` needs no endpoint of its own. The client reads the whole log as an owner or operator, checks its
-chain with `verifyChain`, and gives it to `audit` in `packages/core` together with the git history (D-123).
+chain with `verifyChain`, and gives it to `audit` in `packages/core` together with the git history (D-123). Where
+commits are missing, as in a shallow clone, the audit says `unknown` instead of guessing.

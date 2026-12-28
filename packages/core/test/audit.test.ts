@@ -164,10 +164,11 @@ function finding(
   return found[0] as AuditFinding;
 }
 
-/** The status, and the event that explains the change if there is one. */
+/** The status, with the event that explains the change or the reason why it is unknown. */
 function verdict(...args: Parameters<typeof finding>): string {
   const found = finding(...args);
-  return 'source' in found ? `${found.status} ${found.source.eventId}` : found.status;
+  if ('source' in found) return `${found.status} ${found.source.eventId}`;
+  return found.status === 'unknown' ? `unknown ${found.reason}` : found.status;
 }
 
 function commandsOf(...args: Parameters<typeof finding>): number {
@@ -309,17 +310,35 @@ test('a write explains one change, not every later one', () => {
   assert.equal(verdict(events), 'unattributed');
 });
 
-test('both ends of the window have five minutes of slack', () => {
+test('a call within five minutes outside the window leaves the change unknown', () => {
   assert.equal(AUDIT_SLACK_MS, SLACK);
+  // Git cuts its times to whole seconds, so each commit can be up to 999 ms later than it says.
   const cases: [Timestamp, string][] = [
     [at(10, -SLACK - 1), 'unattributed'],
-    [at(10, -SLACK), 'attributed e_write'],
-    [at(20, SLACK), 'attributed e_write'],
+    [at(10, -SLACK), 'unknown clock'],
+    [at(10, 999), 'unknown clock'],
+    [at(10, 1_000), 'explained'],
+    [at(20, 999), 'explained'],
+    [at(20, 1_000), 'unknown clock'],
+    [at(20, SLACK), 'unknown clock'],
     [at(20, SLACK + 1), 'unattributed'],
   ];
   for (const [ts, expected] of cases) {
-    assert.equal(verdict(log(decided(ts, { id: 'e_write' }))), expected, ts);
+    const is = (status: string) => (expected === 'explained' ? `${status} e_call` : expected);
+    assert.equal(verdict(log(decided(ts, { id: 'e_call' }))), is('attributed'), ts);
+    assert.equal(verdict(log(outcome(at(30), ts, { id: 'e_call' }))), is('offline'), ts);
   }
+});
+
+test('a write just before one commit does not explain the next one', () => {
+  const events = log(decided(at(10, -2 * MINUTE), { id: 'e_write' }));
+  assert.equal(verdict(events, HISTORY, 'c_old'), 'attributed e_write');
+  assert.equal(verdict(events), 'unknown clock');
+});
+
+test('a call in the window wins over a newer one just after it', () => {
+  const events = log(decided(at(15), { id: 'e_in' }), decided(at(20, MINUTE), { id: 'e_after' }));
+  assert.equal(verdict(events), 'attributed e_in');
 });
 
 test('the window is open when no ancestor changed the path', () => {
@@ -389,11 +408,37 @@ test('a rebase keeps the link between a write and its commit', () => {
   assert.equal(seen(19, 'c_next'), 'unattributed');
 });
 
-test('a parent that is not in the list is ignored', () => {
-  const events = log(decided(at(1), { id: 'e_write' }));
-  assert.equal(verdict(events, [NEW]), 'attributed e_write');
+test('a call that may belong to a commit missing from the list leaves the change unknown', () => {
+  const calls = (hours: number, ms = 0) => [
+    log(decided(at(hours, ms), { id: 'e_call' })),
+    log(outcome(at(60), at(hours, ms), { id: 'e_call' })),
+  ];
+  for (const events of calls(1)) assert.equal(verdict(events, [NEW]), 'unknown missing-history');
+  assert.equal(verdict(log(), [NEW]), 'unattributed');
+
+  // One of two parents is missing, and the other one still starts the window.
   const both = commit('c_new', at(20), { parents: ['c_missing', 'c_old'] });
-  assert.equal(verdict(events, [both, OLD]), 'unattributed');
+  for (const events of calls(15)) {
+    assert.equal(verdict(events, [both, OLD]), 'unknown missing-history');
+  }
+  assert.equal(verdict(log(decided(at(1))), [both, OLD]), 'unattributed');
+
+  // What is missing is older than the commit that names it, whatever that one changed.
+  const chain = [
+    commit('c_new', at(20), { parents: ['c_mid'] }),
+    commit('c_mid', at(12), { parents: ['c_missing'], paths: ['src/b.ts'] }),
+  ];
+  for (const events of calls(12, 999)) {
+    assert.equal(verdict(events, chain), 'unknown missing-history');
+  }
+  assert.equal(
+    verdict(log(decided(at(12, 1_000), { id: 'e_write' })), chain),
+    'attributed e_write',
+  );
+  assert.equal(
+    verdict(log(decided(at(15), { id: 'e_write' })), chain.toReversed()),
+    'attributed e_write',
+  );
 });
 
 test('a cycle in the parents ends', () => {
@@ -409,8 +454,7 @@ test('a cycle in the parents ends', () => {
 test('an ancestor authored after the commit was made counts as authored at that moment', () => {
   const late = commit('c_old', at(30));
   assert.equal(verdict(log(decided(at(20, -SLACK - 1))), [NEW, late]), 'unattributed');
-  const events = log(decided(at(20, -SLACK), { id: 'e_write' }));
-  assert.equal(verdict(events, [NEW, late]), 'attributed e_write');
+  assert.equal(verdict(log(decided(at(20, -SLACK))), [NEW, late]), 'unknown clock');
   // Made at hour 40, so the ancestor is not late.
   const rebased = commit('c_new', at(20), { parents: ['c_old'], committedAt: at(40) });
   assert.equal(verdict(log(decided(at(25))), [rebased, late]), 'unattributed');
@@ -562,14 +606,6 @@ test('an outcome explains nothing when it was not offline or names another path'
   }
 });
 
-test('the slack of the window counts for calls synced later', () => {
-  const seen = (hours: number, ms: number) => verdict(log(outcome(at(30), at(hours, ms))));
-  assert.equal(seen(20, SLACK), 'offline e_other');
-  assert.equal(seen(20, SLACK + 1), 'unattributed');
-  assert.equal(seen(10, -SLACK), 'offline e_other');
-  assert.equal(seen(10, -SLACK - 1), 'unattributed');
-});
-
 test('a decision wins over a newer call synced later', () => {
   const events = log(decided(at(12), { id: 'e_write' }), outcome(at(30), at(18)));
   assert.equal(verdict(events), 'attributed e_write');
@@ -586,7 +622,7 @@ test('a change authored before the log starts is unknown', () => {
 
 test('the log starts with its first event, of any kind', () => {
   const events = [event('turn.ended', at(15), {})];
-  assert.equal(verdict(events, HISTORY, 'c_old'), 'unknown');
+  assert.equal(verdict(events, HISTORY, 'c_old'), 'unknown before-log');
   assert.equal(verdict(events), 'unattributed');
 });
 
@@ -613,7 +649,7 @@ test('every change is unknown when the log is empty', () => {
 
 test('the start of the log has no slack', () => {
   const alone = (authoredAt: Timestamp) => [commit('c_new', authoredAt)];
-  assert.equal(verdict(log(), alone(at(0, -1))), 'unknown');
+  assert.equal(verdict(log(), alone(at(0, -1))), 'unknown before-log');
   assert.equal(verdict(log(), alone(at(0))), 'unattributed');
   assert.equal(partialOf(log(), [NEW, commit('c_old', at(0, -1))]), true);
   assert.equal(partialOf(log(), [NEW, commit('c_old', at(0))]), false);
@@ -803,10 +839,10 @@ test('an offline change sees the holder and fence of that moment', () => {
 
 // Details settled later
 
-test('a lease first named when it expires was held by the member it names', () => {
+test('a lease first named when it expires has an unknown holder, and was held until then', () => {
   const expired = (expiresAt: Timestamp) =>
     leased('lease.expired', at(14), { who: 'm_bea', fence: 4, expiresAt });
-  assert.deepEqual(leasesOf(expired(at(12))), [held('m_bea', 4)]);
+  assert.deepEqual(leasesOf(expired(at(12))), [{ leaseId: 'l_1', fence: 4, holder: 'unknown' }]);
   assert.deepEqual(leasesOf(expired(at(8))), []);
 });
 
@@ -843,7 +879,66 @@ test('two spellings of a path in one commit are two findings', () => {
   assert.equal(verdict(log(decided(at(5))), commits, 'c_old'), 'attributed e_other');
 });
 
+test('a lease in the same folder that does not cover the path is not listed', () => {
+  const globs = ['src/*.md', 'src/b/**', 'src/a', 'src/**/c.ts'];
+  assert.deepEqual(leasesOf(leased('lease.granted', at(12), { globs })), []);
+});
+
+test('a path with more parts than an event can name is unknown', () => {
+  const deep = (parts: number) => Array(parts).fill('d').join('/');
+  const events = log(decided(at(12), { id: 'e_write', paths: ['d'] }));
+  const seen = (parts: number) =>
+    verdict(events, [commit('c_new', at(20), { paths: [deep(parts)] })]);
+  assert.equal(seen(64), 'attributed e_write');
+  assert.equal(seen(65), 'unknown path-too-deep');
+  assert.equal(seen(100_000), 'unknown path-too-deep');
+});
+
 // Refusals
+
+test('what can not be read is refused, and nothing throws', () => {
+  const thrower = new Proxy({}, { get: () => assert.fail('a getter that throws') });
+  const refused = (sha: string | null) => ({
+    ...{ ok: false, code: 'invalidCommit', sha, reason: 'unreadable' },
+  });
+  const wrongCommits: [unknown, string | null][] = [
+    ...[null, undefined, 7, 'c_new', {}].map((list): [unknown, null] => [list, null]),
+    ...[null, undefined, 7, thrower].map((one): [unknown, null] => [[OLD, one], null]),
+    [[{ ...NEW, sha: 7 }], null],
+    ...[null, undefined, 'c_old', [7]].map((parents): [unknown, string] => [
+      [{ ...NEW, parents }],
+      'c_new',
+    ]),
+    ...[null, undefined, PATH, [7], [null]].map((paths): [unknown, string] => [
+      [{ ...NEW, paths }],
+      'c_new',
+    ]),
+  ];
+  for (const [index, [list, sha]] of wrongCommits.entries()) {
+    assert.deepEqual(audit(list as AuditCommit[], log()), refused(sha), `commits ${index}`);
+  }
+  const { data: _, ...bare } = decided(at(12));
+  const wrongEvents: unknown[] = [
+    ...[null, undefined, 7, 'e_1', {}],
+    ...[[null], [undefined], [thrower], [bare]],
+    // Skipping one of these would make a change look unexplained.
+    [{ ...decided(at(12)), data: {} }],
+    [{ ...outcome(at(12), at(12)), data: {} }],
+    [{ ...leased('lease.granted', at(12)), data: {} }],
+    [decided('soon')],
+    [outcome(at(12), 'soon')],
+    [leased('lease.expired', at(12), { expiresAt: 'soon' })],
+    [decided(at(12), { paths: [7] as never })],
+    [leased('lease.granted', at(12), { globs: null as never })],
+  ];
+  for (const [index, events] of wrongEvents.entries()) {
+    assert.deepEqual(
+      audit(HISTORY, events as RoomEvent[]),
+      { ok: false, code: 'invalidEvents' },
+      `events ${index}`,
+    );
+  }
+});
 
 test('a commit with a bad time is refused', () => {
   const refusal = { ok: false, code: 'invalidCommit', sha: 'c_bad', reason: 'bad-time' };
