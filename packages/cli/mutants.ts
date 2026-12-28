@@ -1,5 +1,6 @@
 /**
- * KC-224. KC-226. KC-233. Issue #85. Pure data. Reads only the literal changes below, one per fresh copy.
+ * KC-224. KC-226. KC-233. Issue #81. Issue #85. Pure data. Reads only the literal changes below,
+ * one per fresh copy.
  */
 import type { Mutant } from '../../scripts/kit/mutants.ts';
 
@@ -201,6 +202,27 @@ export const joinMutants: Mutant[] = [
   },
 ];
 
+export const idMutants = [
+  change(
+    'id.path',
+    'ids checked as core does',
+    'index',
+    "parseId('id', args.id).ok",
+    "/^[A-Za-z0-9_-]{1,64}$/.test(args.id ?? '')",
+    'Send a path id that redaction would change.',
+    'client',
+  ),
+  change(
+    'id.header',
+    'ids checked as core does',
+    'index',
+    'parseId(name, value).ok',
+    '/^[A-Za-z0-9_-]{1,64}$/.test(value)',
+    'Send a session, sub-agent or correlation id that redaction would change.',
+    'client',
+  ),
+];
+
 const session = (id: string, search: string, replacement: string, description: string): Mutant => ({
   id: `cli.session.${id}`,
   gate: 'people-only commands refuse agent shells',
@@ -220,7 +242,7 @@ export const sessionMutants = [
   ),
   session(
     'marker-value',
-    'CLAUDE_MARKERS.some((name) => env[name] !== undefined)',
+    'has(CLAUDE_MARKERS)',
     "CLAUDE_MARKERS.some((name) => env[name] === '1' || name === 'CLAUDE_CODE_SESSION_ID' && env[name] !== undefined)",
     'only the value 1 counts as a Claude Code marker',
   ),
@@ -229,6 +251,18 @@ export const sessionMutants = [
     "parseId('sessionId', sessionId).ok",
     '/^[A-Za-z0-9_-]{1,64}$/.test(sessionId)',
     'a session id that redaction would change is sent',
+  ),
+  session(
+    'plugin-marker',
+    'return has(PLUGIN_MARKERS)',
+    'return false',
+    'a plugin hook with only the plugin variables is taken for a person',
+  ),
+  session(
+    'codex-next',
+    "if (has(CODEX_MARKERS)) return { ok: false, code: 'agentShell' };",
+    "if (has(CODEX_MARKERS)) return { ok: false, code: 'sessionUnusable' };",
+    'a Codex shell is told to start a new session',
   ),
 ];
 
