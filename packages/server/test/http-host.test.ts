@@ -1,12 +1,15 @@
-/** KC-111. Web pages can't use the API: the Host and Origin headers, also after DNS rebinding. */
+/** KC-111. KC-127. Web pages can't use the API: the Host and Origin headers, also after DNS rebinding. */
 import assert from 'node:assert/strict';
 import { networkInterfaces } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
 
+import { startServer } from '../src/index.ts';
 import { dump, SETTINGS } from './helpers.ts';
 import {
   call,
   createRoom,
+  folderFor,
   invalid,
   newRoom,
   newServer,
@@ -134,4 +137,13 @@ test('a server on the IPv6 loopback address', { skip: !hasIpv6 }, async (t) => {
   assert.equal(room.server.url, `http://[::1]:${room.port}`);
   ok(await call(room, 'GET /v1/health'));
   ok(await createRoom(room));
+});
+
+test('this computer in another spelling needs no TLS either', async (t) => {
+  for (const host of ['127.1.2.3', '0:0:0:0:0:0:0:1', '::ffff:7f00:1']) {
+    const result = await startServer({ file: join(folderFor(t), 'room.db'), host });
+    if (result.ok) await result.value.close();
+    // Not every system can listen on each of these, and that is another answer.
+    else assert.equal(result.code, 'cannotListen', host);
+  }
 });

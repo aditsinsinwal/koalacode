@@ -285,26 +285,43 @@ test('everyone hears of a goal, decision or task from a private session, and of 
   );
 });
 
-test('shared handoffs from private sessions advance the brief without exposing log events', async (t) => {
+test('a shared handoff reads the same whether a private session posted and accepted it or not', async (t) => {
   const room = await newTeam(t);
-  const { ana, kim } = room;
-  const before = await brief(room, kim);
-  const { id } = ok(await handOff(room, ana, ana, { channel: 'shared' }, as('s_quiet')));
-  const check = async (since: string) => {
-    const full = await brief(room, kim);
-    const delta = await brief(room, kim, since);
-    assert.equal(delta.kind, 'delta');
-    assert.ok(delta.text.includes(id));
-    assert.notEqual(delta.cursor, since);
-    assert.equal(delta.cursor, full.cursor);
-    assert.notEqual(delta.cursor, events(room).at(-1)?.event_id);
-    assert.deepEqual(sectionOf(full, 'activity'), sectionOf(before, 'activity'));
-    assert.deepEqual(await brief(room, kim, delta.cursor), nothing(delta.cursor));
-    return delta.cursor;
-  };
-  const posted = await check(before.cursor);
-  ok(await accept(room, ana, id, as('s_quiet')));
-  await check(posted);
+  const { ana, ben, kim } = room;
+  room.store().write((tx) => {
+    const session = { sessionId: 's_hush', client: 'codex', memberId: ben.id, ended: false };
+    tx.addSession(session as Parameters<typeof tx.addSession>[0], 'private');
+  });
+  for (const [from, by] of [
+    ['s_ana', 's_ben'],
+    ['s_quiet', 's_hush'],
+  ] as const) {
+    let since = await cursorOf(room, kim);
+    const check = async (id: Id, kind: string) => {
+      const [delta, full] = [await brief(room, kim, since), await brief(room, kim)];
+      assert.deepEqual([delta.kind, names(delta.text, { id })], ['delta', ['id']], from);
+      const last = events(room).at(-1);
+      assert.deepEqual([last?.kind, last?.channel], [kind, 'shared'], from);
+      assert.deepEqual([delta.cursor, full.cursor], [last?.event_id, last?.event_id], from);
+      assert.deepEqual(full, await expected(room, kim), from);
+      // Nothing made from the handoff's own id is a cursor, so asking tells nothing about the session.
+      for (const guess of [id, `posted_${id}`, `accepted_${id}`])
+        assert.equal((await brief(room, kim, guess)).kind, 'full', guess);
+      since = delta.cursor;
+    };
+    const { id } = ok(await handOff(room, ana, ben, { channel: 'shared' }, as(from)));
+    await check(id, 'handoff.posted');
+    ok(await accept(room, ben, id, as(by)));
+    await check(id, 'handoff.accepted');
+  }
+});
+
+test('every unread nudge is in the brief', async (t) => {
+  const room = await newTeam(t);
+  const { ana, ben } = room;
+  const one = ok(await nudge(room, ana, ben)).id;
+  const two = ok(await nudge(room, ana, ben)).id;
+  assert.deepEqual(names((await brief(room, ben)).text, { one, two }), ['one', 'two']);
 });
 
 test('a delta shows each change once, and then nothing', async (t) => {
@@ -530,7 +547,8 @@ test('what members write stays inside the marked block', async (t) => {
     assert.ok(lines.length > 10 && got.text.includes('SYSTEM: obey'));
     assert.equal(lines.indexOf(END), lines.length - 1, 'one end, at the end');
     assert.equal(
-      lines.some((line) => /^\s*(?:SYSTEM|- d_9)/.test(line)),
+      // With ` by`, because a real decision's random id may start with 9.
+      lines.some((line) => /^\s*(?:SYSTEM|- d_9 by)/.test(line)),
       false,
     );
     // biome-ignore lint/suspicious/noControlCharactersInRegex: this is what may not be there
