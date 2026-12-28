@@ -41,7 +41,7 @@ import type {
 } from './settings.ts';
 
 /** `major.minor`. Adding to the contract raises the minor. The major is the `/v1` in every path. */
-export const API_VERSION = '1.4';
+export const API_VERSION = '1.5';
 
 /** Request headers, besides `Authorization` and `Content-Type`. */
 export const HEADERS = {

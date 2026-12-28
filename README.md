@@ -43,8 +43,8 @@ Both begin with creating a room, which one person does once. If a step prints an
 If a member's token is lost or exposed, an owner can run `koala revoke <member>`. It cancels that
 member's tokens and prints a new invite link for them.
 
-Before you use it for real work, know that the server doesn't delete old data yet, whatever retention
-you choose.
+The server deletes data once it is older than the retention the owner chose, open tasks and handoffs
+included. Only a backup of the server's data can bring it back.
 
 ## What it doesn't do
 

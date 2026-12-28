@@ -29,7 +29,7 @@ that the store enforces its own invariants.
 10. **Every change runs in one transaction that takes the write lock first.** Work that throws changes nothing.
     After the store has refused something, the transaction can't be saved any more, even if the caller catches the
     error.
-11. **Migrations are numbered and only add.** A file made by a newer version is refused and not touched.
+11. **Migrations are numbered and only add,** except migration 7 ([D-121](D-121-retention.md), point 13). A file made by a newer version is refused and not touched.
     A file of another program is refused too. The store looks at a file through a read-only connection first.
 12. **A broken invariant is a bug in the server, not an answer to a member.** The store throws an error with a
     code, and without SQL or stored text.

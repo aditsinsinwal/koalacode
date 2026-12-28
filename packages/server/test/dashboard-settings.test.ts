@@ -204,12 +204,17 @@ test('one wrong value is refused at once, also when the other is a shorter time'
   });
 });
 
-test('the page and the question say that nothing is deleted yet', async (t) => {
+test('the page and the question say what gets deleted, and the question that it is for good', async (t) => {
   const { room, people, web } = await withOwner(t, { events: days(90), content: FOREVER });
   const pages = [
     await page(web, SETTINGS),
     await page(await signedIn(room, people.viewer), SETTINGS),
     await save(web, { 'events-days': '7' }),
   ];
-  for (const { root } of pages) assert.match(textOf(root), /doesn't delete old data yet/);
+  for (const { root } of pages) {
+    assert.match(textOf(root), /deletes what is older .* open tasks and open handoffs included/);
+    assert.doesNotMatch(textOf(root), /yet\. It keeps|doesn't delete/);
+  }
+  const { root } = pages.at(-1) ?? assert.fail();
+  assert.match(textOf(root), /Nobody can bring it back, except from a backup/);
 });

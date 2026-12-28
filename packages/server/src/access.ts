@@ -23,7 +23,7 @@ export const newSecret = (prefix: 'kc' | 'inv' | 'setup' | 'dash'): string =>
 const digest = (secret: string): Buffer => createHash('sha256').update(secret).digest();
 export const hashOf = (secret: string): string => digest(secret).toString('hex');
 
-export const newId = (prefix: 'r' | 'm' | 'e' | 'l' | 'a' | 'd' | 't' | 'h' | 'n'): Id =>
+export const newId = (prefix: 'r' | 'm' | 'e' | 'l' | 'a' | 'd' | 't' | 'h' | 'n' | 'k'): Id =>
   `${prefix}_${random(16)}`;
 /**
  * The key of a member's `SaltedHash`es (D-126). It comes from a salt that never leaves the server, made for the

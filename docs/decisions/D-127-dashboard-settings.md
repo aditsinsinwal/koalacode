@@ -19,7 +19,7 @@ D-117, but no command or page used them.
 4. **Keeping something for less time asks first.** The page shows what is set now and what would be, and nothing changes until the second button is pressed.
    What gets deleted can't come back, and a missing digit is easily typed. Keeping data for as long or longer is saved at once.
 5. **The API checks the values.** What isn't a number goes to it as it was sent, and its words say what is wrong. Such a form is refused, never asked about.
-6. **The page says that this version doesn't delete old data yet.** KC-120 removes that sentence when it deletes.
+6. **The page says what gets deleted and when** (D-121), and the question that only a backup brings it back.
 
 ## Request
 
