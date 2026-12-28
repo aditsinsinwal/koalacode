@@ -40,8 +40,10 @@ missing field.
 - **Whole numbers.** A fence, a number of minutes and a number of days start at 1. A cap or a duration
   may be 0. A cap of 0 allows none.
 - A list of roles names each role once. `field` is the repeated entry.
-- **Paths** have no empty, `.` or `..` part, no `\`, and no drive letter. In a glob, `**` is a whole
+- **Paths** have at most 64 parts, no empty, `.` or `..` part, no `\`, and no drive letter. In a glob, `**` is a whole
   part, as in `src/**`. Only `*` and `**` are special, so `app/[id]/page.tsx` is a plain path.
+  A glob that contains something like a secret is `bad-format`, because every member sees globs.
+- **Ids** are made of `A-Z a-z 0-9 _ -`. One that contains something like a secret is `bad-format`, also in a header or path.
 - `commit` is 7 to 64 lowercase hex digits, and hashes are lowercase too. `worktree` is a folder name,
   never a path, `.` or `..`.
 - Codes and cursors are made of `A-Z a-z 0-9 _ - . ~`.
@@ -98,6 +100,8 @@ agent session. This guards against mistakes. It is not a security boundary.
 - Leases and approvals are always visible to every member, even from a private session, because
   others have to work around them. They hold paths and ids, never text. The same goes for their
   events.
+- The goal, decisions and tasks have no channel, so every member sees them. The events `goal.set`,
+  `decision.recorded`, `task.created` and `task.changed` are `shared` even from a private session.
 - An event is shown whole or not at all, so that its hash can be checked. Its `causation_id` or
   `prev_hash` may therefore name an event you can't see.
 
@@ -244,7 +248,7 @@ Response:
 
 **Who:** every role.
 
-Everything `koala status` and the status line show. `approvals` holds the pending ones this member
+Everything `koala status` and the status line show. `members` holds the active ones. `approvals` holds the pending ones this member
 asked for or may decide.
 
 Response:
@@ -493,9 +497,12 @@ More rules:
   that slip through are found later by `koala audit`.
 - `outsideRepo` changes no decision, and paths outside the repository are not listed. The fact is
   recorded.
-- Asking again with the same `callId` is decided afresh but counted once. A client may have to ask
-  twice for one call. The cap never refuses a call that was already counted.
-- An approval is used up by the first call it allows. The same `callId` may use it again.
+- Asking again with the same `callId` and `callHash` is decided afresh but counted once. A client may have
+  to ask twice for one call. The cap never refuses a call that was already counted.
+- An approval is used up by the first call it allows. The same `callId` with the same `callHash` may use it
+  again.
+- Protected paths matter for a `write`, and for an `execute` whose paths are known. A folder above a protected
+  path counts as protected too.
 - A call that is destructive and touches a protected path needs an approval for each. Both are used up
   when it is allowed, and `approvalId` names the destructive one.
 - **A retry has a new `callId`, and still finds its approval.** An approval counts for calls by the same
@@ -683,8 +690,12 @@ Claims paths. The default is 60 minutes, and the most is 480.
   fence.
 - Paths that differ only in case or in Unicode form count as the same path. `src/**` also covers `src`.
 - Two sessions of the same member conflict with each other too.
+- When a claim changes your other leases, each has an event of its own.
+- A claim that brings all your leases over their limit together is `invalidInput` for `globs`, `too-long`. Renewing is
+  never refused for this.
+- An unknown `taskId` is `notFound`.
 
-Errors: `leaseConflict`.
+Errors: `leaseConflict`, `notFound`.
 
 Request:
 
@@ -913,7 +924,7 @@ Response:
 
 The brief as text for an agent's context. Without `since` it is the full brief, for session start.
 With `since`, a `cursor` from an earlier brief, it is only what changed, and `text` is empty when
-nothing did. `budget` can lower the room's token budget, not raise it.
+nothing did. If the server can't tell what changed since then, the answer is the full brief, with `kind: "full"`. `budget` can lower the room's token budget, not raise it.
 
 - Over the budget, the activity digest is dropped first, then the oldest items. The goal, your role and
   your own leases always stay. In a delta, so do the results of your own approval requests.
@@ -1121,7 +1132,7 @@ Response:
 Changes only the fields you send. To take or pass on a task, send `assigneeId` with
 `expectedAssigneeId`, who you think has it now. If that is out of date, the answer is
 `alreadyClaimed`, so two people racing for a task get one winner. When the task has become
-unassigned instead, the change goes through.
+unassigned instead, the change goes through. Any member who isn't forgotten can be the assignee, also a viewer.
 
 Errors: `notFound`, `alreadyClaimed`.
 
@@ -1261,6 +1272,7 @@ Response:
 
 Takes the work over. Only the recipient can. Leases that are still pending move to the calling
 session with new fences. Leases that expired are left out, so claim them again.
+Without a session, the leases stay pending for the person, who gets them with their next claim.
 
 Errors: `notFound`, `alreadyDecided`.
 
@@ -1521,7 +1533,7 @@ Response:
 
 **Who:** owner; people only.
 
-Cancels all of a member's tokens and unused invites, and frees their leases.
+Cancels all of a member's tokens and unused invites, ends their sessions, and frees their leases.
 
 Errors: `notFound`.
 
@@ -2263,7 +2275,7 @@ Example:
 ## Limits
 
 Anything over a limit is refused with `invalidInput`, never cut short. Text is counted in
-characters.
+characters, as it was sent. If redaction makes a text longer than its limit, the stored text is cut there.
 
 | What                                              | Limit                                |
 | ------------------------------------------------- | ------------------------------------ |
@@ -2273,8 +2285,11 @@ characters.
 | Decision or task text, and each part of a handoff | 4,000                                |
 | Nudge                                             | 500                                  |
 | One path or glob                                  | 1,024                                |
+| Parts of one path or glob: folders and file name  | 64                                   |
 | Paths in one tool call                            | 200                                  |
 | Globs in one lease or task                        | 50                                   |
+| Globs of one claim together                       | 4,096                                |
+| Globs of all leases a member holds, together      | 16,384                               |
 | Events in one batch                               | 100                                  |
 | Items on one page                                 | 100                                  |
 | Lease                                             | 60 minutes unless asked, at most 480 |

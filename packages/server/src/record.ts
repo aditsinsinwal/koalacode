@@ -1,0 +1,111 @@
+/**
+ * KC-111. KC-112. KC-119. KC-125. Records what happened, with who did it.
+ *
+ * Reads and writes: the store, through the transaction it is given.
+ */
+import {
+  type Actor,
+  type Channel,
+  canSeeEvent,
+  type EventData,
+  type EventKind,
+  type HumanPrincipal,
+  type Id,
+  LIMITS,
+  type Member,
+  type RequestContext,
+  type RoomEvent,
+  type UnsealedEvent,
+} from '@koalacode/core';
+
+import { newId } from './access.ts';
+import type { ReadTx, WriteTx } from './store/store.ts';
+
+/** For a request without a token: the member it made or let in. */
+export const person = (memberId: Id): Actor => ({
+  principal: `human:${memberId}`,
+  onBehalfOf: `human:${memberId}`,
+  memberId,
+  sessionId: null,
+});
+
+/** The channel filter of every read of the log. */
+export const isVisible = (event: RoomEvent, { id: memberId, role }: Member): boolean =>
+  canSeeEvent(event, { memberId, role });
+
+/** `null` for an event that does not exist, and for one that the member can't see. */
+export function findVisible(tx: ReadTx, member: Member, id: Id): RoomEvent | null {
+  const event = tx.event(id);
+  return event !== null && isVisible(event, member) ? event : null;
+}
+
+/** The event log, newest first. Reads only as far back as it is asked for. */
+export function* newestEvents(tx: ReadTx): Generator<RoomEvent, void> {
+  let before: Id | null = null;
+  do {
+    const batch: RoomEvent[] = tx.eventsBefore({ before, limit: LIMITS.pageSize }) ?? [];
+    yield* batch;
+    before = batch.at(-1)?.event_id ?? null;
+  } while (before !== null);
+}
+
+/** About items that everyone sees anyway, so these are shared from a private session too (D-116, 8). */
+const ALWAYS_SHARED: ReadonlySet<EventKind> = new Set<EventKind>([
+  'goal.set',
+  'decision.recorded',
+  'task.created',
+  'task.changed',
+]);
+
+/** Private when the session is, or the item it is about (D-115, 2; D-116, 8). Returns the id of the new event. */
+export function record<K extends EventKind>(
+  tx: WriteTx,
+  { actor, context }: { actor: Actor; context: RequestContext },
+  kind: K,
+  data: EventData[K],
+  itemChannel: Channel = 'shared',
+): Id {
+  const sessionChannel =
+    actor.sessionId === null || ALWAYS_SHARED.has(kind) ? 'shared' : tx.channelOf(actor.sessionId);
+  return append(tx, kind, data, {
+    actor_id: actor.principal,
+    on_behalf_of: actor.onBehalfOf,
+    causation_id: visibleCause(tx, actor.memberId, context.causationId),
+    correlation_id: context.correlationId,
+    client: context.client,
+    model: actor.sessionId === null ? 'unknown' : context.model,
+    channel: itemChannel === 'shared' ? sessionChannel : 'private',
+  });
+}
+
+/** For what the server does by itself, to something of this person. */
+export function recordSystem<K extends EventKind>(
+  tx: WriteTx,
+  onBehalfOf: HumanPrincipal,
+  kind: K,
+  data: EventData[K],
+): Id {
+  return append(tx, kind, data, {
+    actor_id: 'system',
+    on_behalf_of: onBehalfOf,
+    causation_id: null,
+    correlation_id: 'unknown',
+    client: 'server',
+    model: 'unknown',
+    channel: 'shared',
+  });
+}
+
+/** An id is kept only if the member can see that event, or the log would tell that it exists. */
+function visibleCause(tx: ReadTx, memberId: Id, causationId: Id | null): Id | null {
+  const member = causationId === null ? null : tx.member(memberId);
+  if (causationId === null || member === null) return null;
+  return findVisible(tx, member, causationId) === null ? null : causationId;
+}
+
+type Attribution = Omit<UnsealedEvent, 'event_id' | 'ts' | 'kind' | 'data'>;
+
+function append(tx: WriteTx, kind: EventKind, data: object, by: Attribution): Id {
+  const event = { event_id: newId('e'), ...by, kind, data };
+  return tx.append(event as Omit<UnsealedEvent, 'ts'>).event_id;
+}

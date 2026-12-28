@@ -67,11 +67,14 @@ function isLonger(text: string, limit: number): boolean {
   return text.length > 2 * limit || Array.from(text).length > limit;
 }
 
-/** Text of at most `limit` characters for which `fits` is true. */
-function text(limit: number, fits: (text: string) => boolean): Check<string> {
+/** Text of at most `limit` characters, and `maxParts` parts between `/`, for which `fits` is true. */
+function text(limit: number, fits: (text: string) => boolean, maxParts?: number): Check<string> {
   return (value, path) => {
     if (typeof value !== 'string') return refuse(path, 'wrong-type');
     if (isLonger(value, limit)) return refuse(path, 'too-long');
+    if (maxParts !== undefined && value.split('/').length > maxParts) {
+      return refuse(path, 'too-long');
+    }
     return fits(value) ? accept(value) : refuse(path, 'bad-format');
   };
 }
@@ -91,7 +94,8 @@ const isFolderName = (value: string) =>
 const line = (limit: number) => text(limit, (value) => isOneLine(value) && !isBlank(value));
 const longText = (limit: number) => text(limit, isLongText);
 const filledText = (limit: number) => text(limit, (value) => isLongText(value) && !isBlank(value));
-const id = text(64, (value) => /^[\w-]+$/.test(value));
+/** Members see ids, and a redacted one would no longer name the same thing (D-114, 12). */
+const id = text(64, (value) => /^[\w-]+$/.test(value) && redact(value) === value);
 const code = text(LIMITS.opaque, (value) => /^[\w.~-]+$/.test(value));
 const memberName = text(LIMITS.memberName, (value) => /^[a-z0-9-]+$/.test(value));
 const commit = text(LIMITS.commit.max, (value) => /^[0-9a-f]{7,}$/.test(value));
@@ -99,8 +103,13 @@ const saltedHash = text(Number.POSITIVE_INFINITY, (value) =>
   /^hmac-sha256:[0-9a-f]{64}$/.test(value),
 );
 const time = text(Number.POSITIVE_INFINITY, (value) => parseTime(value) !== null);
-const path = text(LIMITS.path, isPath);
-const glob = text(LIMITS.path, isGlob);
+const path = text(LIMITS.path, isPath, LIMITS.pathParts);
+/** Every member sees globs, and redacted ones would match other paths, so one with a secret is refused (D-113, 10). */
+const glob = text(
+  LIMITS.path,
+  (value) => isGlob(value) && redact(value) === value,
+  LIMITS.pathParts,
+);
 const model = line(LIMITS.model);
 const branch = line(LIMITS.branch);
 const worktree = text(LIMITS.worktree, isFolderName);
@@ -289,6 +298,10 @@ const reportedEvent = tagged<'kind', ReportedEvent>('kind', {
   'subagent.ended': reported('subagent.ended', object({ sessionId: id, subagentId: id })),
 });
 
+const claimGlobs = withRule(list(glob, LIMITS.leaseGlobs, 1), (globs) =>
+  isLonger(globs.join(''), LIMITS.claimGlobs) ? refuse('globs', 'too-long') : accept(globs),
+);
+
 type ApprovalRequest = RequestOf<'POST /v1/approvals'>;
 type RequestedSubject = Extract<ApprovalRequest, { subject: unknown }>['subject'];
 
@@ -340,7 +353,7 @@ const REQUESTS: {
 
   'GET /v1/leases': null,
   'POST /v1/leases': object<RequestOf<'POST /v1/leases'>>({
-    globs: list(glob, LIMITS.leaseGlobs, 1),
+    globs: claimGlobs,
     minutes: { optional: wholeNumber(1, LIMITS.leaseMinutes.max) },
     taskId: { optional: id },
   }),

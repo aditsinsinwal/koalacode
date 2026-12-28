@@ -1,5 +1,6 @@
 /**
- * KC-110. The tables of the store and the rules the database itself enforces (D-110).
+ * KC-110. KC-111. KC-112. KC-113. KC-119. KC-125. The tables of the store and the rules the database itself enforces
+ * (D-110 to D-113, D-115, D-116).
  *
  * Reads and writes: nothing. `store.ts` runs the SQL and registers `eventFits` as `event_fits`.
  *
@@ -163,5 +164,215 @@ create table lease_globs (
 create unique index lease_globs_live on lease_globs (glob_key) where state = 'live';
 `;
 
+/** The check on `hash` refuses a token or code in clear. */
+const SECOND = `
+create table tokens (
+  hash text primary key check (length(hash) = 64 and hash not glob '*[^0-9a-f]*'),
+  member_id text not null references members (id),
+  created_at text not null,
+  expires_at text,
+  revoked_at text
+) strict;
+
+create table invites (
+  hash text primary key check (length(hash) = 64 and hash not glob '*[^0-9a-f]*'),
+  member_id text not null references members (id),
+  created_at text not null,
+  expires_at text not null,
+  used_at text,
+  revoked_at text
+) strict;
+
+-- Secrets of the room itself, in clear. Never show, log or record one.
+create table keys (
+  name text primary key,
+  value text not null
+) strict;
+`;
+
+const THIRD = `
+alter table sessions add column channel text not null default 'shared'
+  check (channel in ('shared', 'private'));
+
+create table approvals (
+  id text primary key,
+  subject text not null check (json_valid(subject)),
+  call_hash text,
+  state text not null check (state in ('pending', 'approved', 'denied', 'expired', 'used')),
+  requested_by text not null,
+  on_behalf_of text not null,
+  -- Null, and so refused, for anyone but a person.
+  member_id text not null references members (id) generated always as (
+    iif(on_behalf_of glob 'human:*', substr(on_behalf_of, 7), null)
+  ) virtual,
+  requested_at text not null,
+  expires_at text not null,
+  decided_by text,
+  decided_at text,
+  sole_human_self_approval integer not null check (sole_human_self_approval in (0, 1)),
+  -- The call that used it.
+  used_by text,
+  used_call_hash text,
+  check ((state = 'used') = (used_by is not null)),
+  check (used_call_hash is null or used_by is not null)
+) strict;
+
+create trigger approvals_update before update on approvals
+when old.state in ('denied', 'expired', 'used') begin
+  select raise(abort, 'the approval is over');
+end;
+
+-- Each call once, on the UTC day it was first asked.
+create table counted_calls (
+  member_id text not null references members (id),
+  call_id text not null,
+  call_hash text not null,
+  day text not null check (day glob '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'),
+  primary key (member_id, call_id, call_hash)
+) strict;
+
+create index counted_calls_day on counted_calls (member_id, day);
+
+-- The client events that were recorded. An event may be pruned from the log, so nothing refers to it.
+create table reported (
+  session_id text not null references sessions (id),
+  client_event_id text not null,
+  event_id text not null,
+  primary key (session_id, client_event_id)
+) strict;
+`;
+
+/** The newest decision of each call, so that nobody has to search the log for it. */
+const FOURTH = `
+create table newest_calls (
+  member_id text not null references members (id),
+  call_id text not null,
+  seq integer not null,
+  primary key (member_id, call_id)
+) strict;
+
+insert into newest_calls (member_id, call_id, seq)
+select member_id, body ->> '$.data.callId', max(seq) from events
+where body ->> '$.kind' = 'tool.decided' group by 1, 2;
+
+create trigger events_decided after insert on events
+when new.body ->> '$.kind' = 'tool.decided' begin
+  insert into newest_calls (member_id, call_id, seq)
+  values (new.member_id, new.body ->> '$.data.callId', new.seq)
+  on conflict (member_id, call_id) do update set seq = excluded.seq;
+end;
+`;
+
+/** Who wrote an item, and when. */
+const AUTHORSHIP = `
+  created_by text not null,
+  on_behalf_of text not null,
+  -- Null, and so refused, for anyone but a person.
+  member_id text not null references members (id) generated always as (
+    iif(on_behalf_of glob 'human:*', substr(on_behalf_of, 7), null)
+  ) virtual,
+  created_at text not null`;
+
+/** `seq` is the order they were added in. */
+const FIFTH = `
+create table goal (
+  only_row integer primary key check (only_row = 1),${AUTHORSHIP},
+  text text not null
+) strict;
+
+create table decisions (
+  seq integer primary key,
+  id text not null unique,${AUTHORSHIP},
+  title text not null,
+  text text not null,
+  supersedes text references decisions (id)
+) strict;
+
+create trigger decisions_update before update on decisions begin
+  select raise(abort, 'decisions never change');
+end;
+
+create table tasks (
+  seq integer primary key,
+  id text not null unique,${AUTHORSHIP},
+  title text not null,
+  text text not null,
+  state text not null check (state in ('open', 'in-progress', 'done', 'dropped')),
+  assignee_id text references members (id),
+  globs text not null check (json_valid(globs)),
+  branch text,
+  updated_at text not null
+) strict;
+
+create table handoffs (
+  seq integer primary key,
+  id text not null unique,${AUTHORSHIP},
+  to_member_id text not null references members (id),
+  to_client text check (to_client in ('claude-code', 'codex')),
+  channel text not null check (channel in ('shared', 'private')),
+  state text not null check (state in ('open', 'accepted')),
+  drafted_by text not null check (drafted_by in ('member', 'agent')),
+  done text not null,
+  remaining text not null,
+  open_questions text not null,
+  task_id text references tasks (id),
+  branch text,
+  commit_hash text,
+  worktree text,
+  -- What was handed over. A lease ends long before the handoff, so nothing refers to it.
+  lease_ids text not null check (json_valid(lease_ids)),
+  accepted_at text,
+  check ((state = 'accepted') = (accepted_at is not null))
+) strict;
+
+create trigger handoffs_update before update of
+  seq, id, created_by, on_behalf_of, created_at, to_member_id, to_client, channel, drafted_by, done,
+  remaining, open_questions, task_id, branch, commit_hash, worktree, lease_ids
+on handoffs begin
+  select raise(abort, 'a handoff keeps what it says');
+end;
+
+create trigger handoffs_accept before update of state, accepted_at on handoffs
+when old.state <> 'open' or new.state <> 'accepted' begin
+  select raise(abort, 'a handoff is accepted once');
+end;
+
+create table nudges (
+  seq integer primary key,
+  id text not null unique,${AUTHORSHIP},
+  to_member_id text not null references members (id),
+  channel text not null check (channel in ('shared', 'private')),
+  text text not null,
+  read_at text
+) strict;
+
+create trigger nudges_update before update of
+  seq, id, created_by, on_behalf_of, created_at, to_member_id, channel, text
+on nudges begin
+  select raise(abort, 'a nudge keeps what it says');
+end;
+
+create trigger nudges_read before update of read_at on nudges
+when old.read_at is not null or new.read_at is null begin
+  select raise(abort, 'a nudge is read once');
+end;
+`;
+
+/** For the deltas of the brief. Nothing else reads it, so it has the lease as one value. */
+const SIXTH = `
+create table ended_leases (
+  lease text not null check (json_valid(lease)),
+  id text not null unique generated always as (lease ->> '$.id') virtual,
+  ended_at text not null
+) strict;
+`;
+
 /** Each runs in a transaction of its own, which also sets `user_version` to its number. */
-export const MIGRATIONS: readonly { number: number; sql: string }[] = [{ number: 1, sql: FIRST }];
+export const MIGRATIONS: readonly { number: number; sql: string }[] = [
+  { number: 1, sql: FIRST },
+  { number: 2, sql: SECOND },
+  { number: 3, sql: THIRD },
+  { number: 4, sql: FOURTH },
+  { number: 5, sql: FIFTH },
+  { number: 6, sql: SIXTH },
+];

@@ -65,8 +65,14 @@ export const LIMITS = {
   itemText: 4_000,
   nudgeText: 500,
   path: 1_024,
+  /** In one path or glob, the file name included. */
+  pathParts: 64,
   paths: 200,
   leaseGlobs: 50,
+  /** All globs of one claim together (D-113). */
+  claimGlobs: 4_096,
+  /** All globs of the leases a member holds (D-113). */
+  memberGlobs: 16_384,
   eventsPerBatch: 100,
   pageSize: 100,
   leaseMinutes: { default: 60, max: 480 },

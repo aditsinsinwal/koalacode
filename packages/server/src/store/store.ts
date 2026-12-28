@@ -11,9 +11,9 @@ import type { Timestamp } from '@koalacode/core';
 
 import { Connection, SQLITE, StoreError, sqliteCode } from './connection.ts';
 import { eventFits, MIGRATIONS } from './migrations.ts';
-import { Reads, type ReadTx, Writes, type WriteTx } from './transactions.ts';
+import { ENDED_LEASES_KEPT_MS, Reads, type ReadTx, Writes, type WriteTx } from './transactions.ts';
 
-export { type ReadTx, StoreError, type WriteTx };
+export { ENDED_LEASES_KEPT_MS, type ReadTx, StoreError, type WriteTx };
 
 export interface Store {
   /** Everything `work` reads is from one moment. */
@@ -87,6 +87,8 @@ function failureFrom(error: unknown): OpenFailure['code'] {
  * other one can move the write-ahead log into the file.
  */
 function findProblem(file: string): OpenFailure['code'] | null {
+  // SQLite takes a file of one byte for an empty one, and would write over it.
+  if (statSync(file).size === 1) return 'storeDamaged';
   const db = new DatabaseSync(file, { timeout: BUSY_TIMEOUT_MS, readOnly: true });
   try {
     db.exec('begin');
