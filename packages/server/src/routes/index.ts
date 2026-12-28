@@ -1,5 +1,5 @@
 /**
- * KC-111. KC-112. KC-113. KC-114. KC-119. KC-125. KC-126. KC-130. The handler of every endpoint. A new endpoint is one more line here.
+ * KC-111. KC-112. KC-113. KC-114. KC-119. KC-121. KC-125. KC-126. KC-130. The handler of every endpoint. A new endpoint is one more line here.
  *
  * Reads and writes: nothing itself.
  */
@@ -10,6 +10,7 @@ import { readBrief } from './brief.ts';
 import { makeLink } from './dashboard.ts';
 import { decide, deny } from './decide.ts';
 import { readEvents, reportEvents } from './events.ts';
+import { exportRoom } from './export.ts';
 import {
   acceptHandoff,
   markNudgesRead,
@@ -21,7 +22,14 @@ import {
 import { health } from './health.ts';
 import { join } from './join.ts';
 import { breakLease, claimLease, readLeases, releaseLease } from './leases.ts';
-import { addMember, changeMember, inviteMember, readMembers, revokeMember } from './members.ts';
+import {
+  addMember,
+  changeMember,
+  forgetMember,
+  inviteMember,
+  readMembers,
+  revokeMember,
+} from './members.ts';
 import {
   addDecision,
   addTask,
@@ -38,7 +46,7 @@ import { endOwnSession, startSession, startSubagent } from './sessions.ts';
 import { changeSettings, readSettings } from './settings.ts';
 import { readStatus } from './status.ts';
 
-export const routesWith = (setup: SetupCode, sessions: Sessions): Routes => ({
+export const routesWith = (setup: SetupCode, sessions: Sessions, emptyLog: () => void): Routes => ({
   'GET /v1/health': { read: health },
   'POST /v1/room': { write: createRoom(setup), stored: () => setup.spend() },
   'POST /v1/join': { write: join },
@@ -48,6 +56,8 @@ export const routesWith = (setup: SetupCode, sessions: Sessions): Routes => ({
   'PATCH /v1/members/{id}': { write: changeMember },
   'POST /v1/members/{id}/invites': { write: inviteMember },
   'POST /v1/members/{id}/revoke': { write: revokeMember },
+  'POST /v1/members/{id}/forget': { write: forgetMember, stored: emptyLog },
+  'GET /v1/export': { read: exportRoom },
   'GET /v1/settings': { read: readSettings },
   'PATCH /v1/settings': { write: changeSettings },
   'GET /v1/status': { read: readStatus },

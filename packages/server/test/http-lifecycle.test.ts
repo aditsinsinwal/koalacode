@@ -252,13 +252,14 @@ test('it prints nothing, needs no options, and leaves nothing running', {
   assert.deepEqual({ status, stdout, stderr }, { status: 0, stdout: '', stderr: '' });
 });
 
-test('a later endpoint answers for its room', async (t) => {
+test('a failure of the server says what the room chose for one', async (t) => {
   const room = await newRoom(t);
-  const later = () => call(room, 'GET /v1/export', { token: room.owner.token });
-  refused(await later(), notYet);
+  room.raw().exec('drop table nudges');
+  const broken = () => call(room, 'GET /v1/nudges', { token: room.owner.token });
+  refused(await broken(), notYet);
   room.store().write((tx) => tx.saveSettings({ ...SETTINGS, failMode: 'closed' }));
   const params = { reason: 'server-error', failMode: 'closed' } as const;
-  refused(await later(), { code: 'roomUnreachable', params });
+  refused(await broken(), { code: 'roomUnreachable', params });
 });
 
 test('a log that fails does not stop the room', async (t) => {

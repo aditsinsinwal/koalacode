@@ -20,7 +20,7 @@ const __kc_m0 = (() => {
  */
 
 /** `major.minor`. Adding to the contract raises the minor. The major is the `/v1` in every path. */
-const API_VERSION = '1.5';
+const API_VERSION = '1.6';
 
 /** Request headers, besides `Authorization` and `Content-Type`. */
 const HEADERS = {
