@@ -65,8 +65,8 @@ folders stay.
 - A JSON error is `{ "code", "params", "message", "next" }`. Codes from the room are listed in
   [api-v1](../../docs/api-v1.md). The command adds its own: `usage`, `internal`, `notConnected`,
   `notARepository`, `gitUnavailable`, `configDirUnusable`, `configInRepository`, `configInvalid`,
-  `tokenMissing`, `tokenFileExposed`, `keychainUnavailable`, `tokenStoreFailed`, `sessionUnusable`
-  and `invalidInput`.
+  `tokenMissing`, `tokenFileExposed`, `keychainUnavailable`, `tokenStoreFailed`, `sessionUnusable`,
+  `agentShell` and `invalidInput`.
 - Every question can also be answered by a flag. Without a terminal, or with `--json`, a missing
   answer is a usage error that names the flag.
 

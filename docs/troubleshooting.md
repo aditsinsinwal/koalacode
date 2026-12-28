@@ -1,0 +1,785 @@
+# Troubleshooting
+
+Find the sentence koalacode printed, then read its cause and fix. Use your browser's or editor's
+search on the first few words. See also the [glossary](glossary.md) and
+[how it works](how-it-works.md).
+
+Each quote is printed exactly as shown. A part in braces, such as `{name}`, changes from case to
+case. The `koala` command prints the sentence on one line and the next step on the line after it.
+Your agent sees both on one line. A test checks that every quote here is still in the code
+(`packages/cli/test/troubleshooting.test.ts`).
+
+## Contents
+
+- [Exit codes](#exit-codes)
+- [Setting up a room: `koala init`](#setting-up-a-room-koala-init)
+- [Joining: `koala join`](#joining-koala-join)
+- [This computer and this folder](#this-computer-and-this-folder)
+  - [A lost or exposed token](#a-lost-or-exposed-token)
+- [Typing a command](#typing-a-command)
+- [Agent shells and people-only commands](#agent-shells-and-people-only-commands)
+- [Reaching the room](#reaching-the-room)
+- [Rooms reached only through a proxy](#rooms-reached-only-through-a-proxy)
+- [What the room refuses](#what-the-room-refuses)
+- [What your agent sees from the hooks](#what-your-agent-sees-from-the-hooks)
+- [`koala doctor` lines](#koala-doctor-lines)
+- [Output that is not wrapped: `koala status 2>&1 | less`](#output-that-is-not-wrapped)
+
+## Exit codes
+
+`koala help` lists them. Scripts can rely on them.
+
+| Code | Meaning                                                        |
+| ---- | -------------------------------------------------------------- |
+| 0    | It worked.                                                     |
+| 1    | The room, or koalacode itself, refused.                        |
+| 2    | The command was not typed correctly, or an answer was missing. |
+| 3    | The room server cannot be reached.                             |
+| 4    | This computer or folder is not set up for the room.            |
+| 5    | koalacode failed. This is a bug.                               |
+
+Add `--json` to any command to get the same error as `{"code", "params", "message", "next"}`.
+
+## Setting up a room: `koala init`
+
+Run `koala init` on the computer that runs the room server, in a git repository of your own, in
+your own terminal.
+
+> Use a loopback URL for --server.
+
+> Run `koala help init` for the accepted values.
+
+**Cause:** `koala init` creates the room through the server's local address only. **Fix:** pass the
+address the server printed after "For koala init and other tools on this computer", such as
+`http://127.0.0.1:5625`. Give the HTTPS address for other computers with `--network`.
+
+> The setup code is wrong or was already used.
+
+> Run `koala init` again on the machine that runs the server.
+
+**Cause:** the setup code was mistyped, belongs to another server run, or already made a room.
+**Fix:** copy the code the server printed on its own terminal, all of it. A server whose room already
+exists prints no code. Never put the code in chat or in an agent's conversation.
+
+> This server already has a room.
+
+> Ask its owner for an invite link, then run `koala join <invite-link>`.
+
+> If owner setup was interrupted and there is no sign-in, stop the server, preserve the old store, start with a fresh store, then run koala uninstall and koala init.
+
+**Cause:** the room file the server uses already holds a room. **Fix:** if you are the owner and
+`koala status` works in your admin repository, use `koala init --resume` (below). Otherwise follow
+the next step. "Preserve the old store" means keep the old `--file` aside rather than delete it.
+
+> This repository already has a room connection.
+
+> Use a different repository or run `koala uninstall` first.
+
+**Cause:** this repository (and its worktrees, which share it) already holds a sign-in.
+**Fix:** use a separate disposable admin repository for the owner, or remove the old connection.
+
+> Choose retention for both events and content.
+
+> Pass `--retention EVENTS,CONTENT` using days or until-deleted for each.
+
+**Cause:** log retention has no default. Only the owner can choose it. **Fix:** for example
+`--retention 30,30`, or `--retention 90,until-deleted`. Days run from 1 to 3650.
+
+> Each entry in --members needs a unique member name and a valid role.
+
+> Members as name:role separated by commas. Roles: {roles}.
+
+**Cause:** an entry is not `name:role`, a name is used twice or is your own, or the role is not one
+of owner, operator, contributor, viewer. **Fix:** for example
+`--members pilot-a:operator,pilot-b:contributor`. Names use lower-case letters, digits and `-`.
+
+> Use local or the server’s HTTPS URL for --network.
+
+**Cause:** the invite address was neither `local` nor an `https://` address. **Fix:** answer `local`
+when everyone is on this computer, or give the member address the server printed.
+
+> The room name, owner name or server address cannot be saved. Remove control and invisible characters.
+
+> Use suggested or valid JSON for --approval-policy.
+
+> Check the value for {field}.
+
+**Cause:** the room setting named there is not in the format the room accepts. **Fix:** run
+`koala help init`, or accept the suggested value by pressing Enter.
+
+> Use --resume with only --members, --network and --json.
+
+> Resume from the local owner connection.
+
+**Cause:** `--resume` finishes invitations with the owner sign-in already saved in this repository,
+which must point at the server's loopback address. **Fix:** run it in the owner's admin repository
+with only the flags named.
+
+> Setup was interrupted. The room may exist without a saved owner sign-in.
+
+> The room exists without a usable owner sign-in on this computer.
+
+> Check the server and your config folder. If the room was created, stop the server and keep its store aside. Start with a fresh store, run `koala uninstall` to clear any incomplete connection, then run `koala init` with the new setup code.
+
+**Cause:** the room was created, but the owner's token could not be saved, or the server stopped
+answering in the middle. Nobody can manage a room without an owner sign-in. **Fix:** as the next step
+says. The old room file is kept, not deleted.
+
+> The room exists. {reason} Still to invite: {names}.
+
+> Check the server, then run `koala init --resume --members {list}`.
+
+**Cause:** the room and your sign-in are saved, but some invitations failed. Links printed above the
+error still work. The reason is one of these:
+
+> The server returned the wrong member.
+
+> Could not invite {name}.
+
+> This server cannot renew a pending invite without a member list.
+
+> Check the server version and restore member listing before renewing the invite.
+
+> Check the role and membership of {name} before retrying.
+
+> Could not renew the invite for {name}.
+
+> The server returned an invalid invite.
+
+**Fix:** run the suggested `koala init --resume` command, which renews the invites of members who
+have not joined yet. A member already invited with another role must be checked by hand.
+
+## Joining: `koala join`
+
+> No invite link was given.
+
+> That is not an invite link.
+
+> Run `koala join <invite-link>` with the whole link, which starts with https:// and has `/join#` in it.
+
+**Cause:** the link is missing, cut short, or was changed by a chat app. A link to another computer
+must be `https://`. Only a link to this same computer may be `http://127.0.0.1`. **Fix:** copy the
+whole link and put it in single quotes: `koala join '<invite-link>'`.
+
+> This invite link has expired or was already used.
+
+> Ask the room owner for a new invite link, then run `koala join <invite-link>`.
+
+**Cause:** each link works once and lasts 72 hours. **Fix:** if it expired before anyone joined,
+the owner runs `koala init --resume --members <name>:<role>` to renew it. If it was used, someone
+joined with it: tell the owner at once, and read
+[A lost or exposed token](#a-lost-or-exposed-token).
+
+> The server's answer was not in the expected format.
+
+> Check that the server is up to date. The invite is now used, so ask the room owner for a new one once this is fixed.
+
+**Cause:** the server joined you but sent back something this koala cannot read, usually because one
+of them is older. **Fix:** update both to the same release, then ask for a new link.
+
+> The room details are not in the expected format.
+
+> Check the invite link and try again.
+
+**Cause:** a value from the server could not be saved safely. **Fix:** as above.
+
+## This computer and this folder
+
+koalacode keeps one sign-in per git repository, under `~/.config/koalacode` (or
+`$XDG_CONFIG_HOME/koalacode`). Worktrees of a repository share it. Another clone, or the same clone
+after it was moved, needs its own `koala join`.
+
+> You are not signed in to this room.
+
+> Run `koala join <invite-link>` with the link from the room owner.
+
+**Cause:** this repository has no saved room. You may be in another clone, a moved clone, or a
+different `XDG_CONFIG_HOME`. **Fix:** run the command in the repository you joined from, or join
+with a new link. A link works once, so the owner invites this clone under a new member name (see
+[A lost or exposed token](#a-lost-or-exposed-token)).
+
+> Your sign-in for this room is no longer stored on this computer.
+
+> Ask the room owner for a new invite link, then run `koala join <invite-link>`.
+
+**Cause:** the room's details are saved, but the token was removed from the keychain or the token
+file. **Fix:** as the next step says.
+
+> This folder is not in a git repository.
+
+> Run `koala` inside your project's folder.
+
+> koalacode cannot find git.
+
+> Install git, then try again.
+
+**Cause:** koalacode finds your room through the repository. Only absolute folders on `PATH` are
+searched. **Fix:** `cd` into the project, or install git.
+
+> koalacode cannot use its config folder.
+
+> Check the permissions of ~/.config/koalacode, or of XDG_CONFIG_HOME if you set it.
+
+**Cause:** the folder cannot be created or written, belongs to another user, or is a link that
+leads nowhere. A link to a folder of yours works. **Fix:** make it a folder of yours, readable only
+by you.
+
+> The koalacode config folder is inside a git repository, where a token could be committed.
+
+> Set XDG_CONFIG_HOME to a folder of yours that is not in a git repository.
+
+**Cause:** often a home folder that is itself a git repository (dotfiles). While this lasts, the
+Claude Code hooks cannot tell whether a folder has a room and refuse changes. **Fix:** as the next
+step says, in the shell profile that starts your agent too.
+
+> koalacode's saved room details for this folder are damaged or were changed.
+
+> Ask the room owner for a new invite link, then run `koala join <invite-link>`.
+
+**Cause:** the saved file was edited, or it belongs to another repository. **Fix:** run
+`koala uninstall`, then join again.
+
+> Other users of this computer could read your room token.
+
+> Ask the room owner for a new invite link, then run `koala join <invite-link>`.
+
+**Cause:** the token file is readable by other users or is a link. **Fix:** run
+`koala doctor --fix` to make it private again. Someone may have read the token, so tell the owner,
+and read [A lost or exposed token](#a-lost-or-exposed-token): it cannot be cancelled yet.
+
+> Your keychain did not give koalacode its room token.
+
+> Unlock your keychain, then try again.
+
+> koalacode could not change what it has stored for this room.
+
+> Unlock your keychain and check the config folder permissions, then try again.
+
+**Cause:** the macOS keychain or Linux secret service is locked, or refused. **Fix:** unlock it. A
+computer with no keychain tool uses a private file instead.
+
+> koalacode hit an unexpected problem.
+
+> Run the command again. If it keeps happening, report it.
+
+**Cause:** a bug. The cause is not printed, because it could contain a token. **Fix:** open an issue
+with the command (no links or tokens) and the exit code, which is 5.
+
+### A lost or exposed token
+
+Cancelling (revoking) a member's token is not built into the `koala` command yet, and there is no
+dashboard yet. Tokens issued today do not expire. So a token that was lost, copied or committed
+**keeps working** for anyone who has it, until the room itself is replaced. Treat it as you would
+a leaked password: tell the owner, and keep the room's server on a network only your team can
+reach.
+
+A member who has joined cannot be sent a new link under the same name. For them,
+`koala init --resume --members <name>:<role>` answers:
+
+> Check the role and membership of {name} before retrying.
+
+What does work: the owner invites you again under a **new member name**, with
+`koala init --resume --members <new-name>:<role>`. You run `koala uninstall`, then
+`koala join '<new-invite-link>'`. The old member and its token stay in the room. Each "join again
+with a new link" on this page means this.
+
+## Typing a command
+
+> There is no `koala {name}` command.
+
+> There is no {flag} flag here.
+
+> {flag} does not take a value.
+
+> {flag} needs a value.
+
+> There are too many words after `koala {command}`.
+
+> `{word}` was not expected there.
+
+> Run `koala help` to see the commands.
+
+**Fix:** run `koala help <command>` for the flags. A value that starts with `-` is written
+`--name=-value`. Commands that can take a secret never repeat the extra words.
+
+> This needs an answer, and none was given. Pass `--{flag}`.
+
+> Add `--{flag}` to the command. `koala help` explains each flag.
+
+**Cause:** the command would ask a question, but there is no terminal to ask at, or `--json` was
+given. **Fix:** pass the flag. For `join` and `uninstall` that is `--yes`, after reading what they
+will change.
+
+> Check the arguments for koala {command}.
+
+**Cause:** the words after the command did not fit. The next line repeats the command's summary.
+For `nudge` and `handoff send` it also means the member name matched nobody, or more than one
+member. For `handoff send` it means `--confirm` or one of `--done`, `--remaining` and `--questions`
+is missing. **Fix:** use a unique name or id from `koala status`.
+
+> Use --reinstall with --fix.
+
+## Agent shells and people-only commands
+
+`init`, `join`, `uninstall`, `approve`, `deny` and `handoff send` are for people. `koala` treats a
+shell as an agent's when Claude Code or Codex has set its variables, for example in a terminal
+opened from inside the agent.
+
+> Only a person can do this, not an agent.
+
+> Do it yourself with the `koala` command or in the dashboard.
+
+**Cause:** the command ran in an agent's shell, or an agent's MCP tool tried something only a person
+may do, such as a Codex agent posting a handoff. **Fix:** run it yourself in a terminal that was not
+started by Claude Code or Codex.
+
+> This looks like an agent session, but its session id cannot be used.
+
+> Start a new session in this folder, then try again.
+
+**Cause:** the shell has a Claude Code session id the room cannot use, or has Codex's
+`CODEX_THREAD_ID` or `CODEX_SESSION_ID`. koala never uses the Codex ones as a session id, so it
+refuses room commands wherever they are set. That Codex sets them in its shells is read from its
+source, not its documentation. Where they are missing, koala cannot tell a Codex shell from your
+own terminal. **Fix:** in an agent, use the koalacode MCP tools such as `room_status`. As a
+person, use your own terminal.
+
+> The koala command cannot identify this agent. Use room_status or the corresponding koalacode MCP tool.
+
+**Cause:** the Codex hook found `koala` or `koalacode` in a shell command the agent was about to run,
+and denied it. Matching the command text is a guardrail, not a security boundary: an alias, a
+script or a wrapper such as `time koala status` gets past it. **Fix:** the agent uses the MCP tools.
+You run `koala` in your own terminal.
+
+## Reaching the room
+
+> The room server cannot be reached.
+
+> The room server took too long to answer.
+
+> The room server ran into a problem.
+
+> Run `koala doctor` to find the problem.
+
+**Cause:** the server is stopped, the address or port is wrong, the network or certificate is wrong,
+the server redirected the request, or the answer was not the room's. The `koala` command waits 10
+seconds; a hook waits 800 ms in all. **Fix:** run `koala doctor` and read its `health` line. Ask the
+person who runs the server whether it is up. On another computer, check that the HTTPS name matches
+the certificate and that `NODE_EXTRA_CA_CERTS` names a private CA, if you use one.
+
+Inside an agent, the room's failMode adds one of these:
+
+> Nothing can run until the room is back.
+
+> You can still read files, but not change them.
+
+> You can keep working, and your activity will sync later.
+
+**Cause:** the owner chose `closed`, `open-reads` or `open` in `koala init`. **Fix:** bring the
+server back. With `open`, nothing is refused and nothing is shown.
+
+> {field} has a value that is not allowed here.
+
+> Choose one of the allowed values and try again.
+
+**Cause:** the field is `serverUrl`: the saved address is plain `http://` to another computer, or carries a user name. Tokens
+are sent only over HTTPS, or plain HTTP to this same computer. **Fix:** use the server's HTTPS
+address, then join again.
+
+## Rooms reached only through a proxy
+
+koalacode sends room requests straight to the room server, so a proxy never sees your room token.
+The `koala` command, the MCP server and the hooks never use a proxy from the environment for room
+requests. `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`, `NODE_USE_ENV_PROXY` and Node's
+`--use-env-proxy` do not change where they go, in upper or lower case. A room that this computer
+can reach only through such a proxy cannot be used. Before pull request #90, the `koala` command
+and the MCP server followed the proxy when `NODE_USE_ENV_PROXY` was set; update an older checkout.
+
+**Symptom:** `koala doctor` prints "The room server did not return a valid health response within
+800 ms." and the agent sees "The room server cannot be reached.", while the server is up and other
+people can reach it.
+
+**Fix:** make the room reachable without the proxy: a private network that routes to the server, or
+a server address on your own network. Adding the server to `NO_PROXY` does nothing, because no proxy
+is used. Don't run a forwarding proxy on your own computer to reach it: it would see the token.
+
+## What the room refuses
+
+These come from the room. The `koala` command prints them, the MCP tools return them, and the hooks
+pass them to your agent.
+
+### Files and leases
+
+> {holder} holds {globs} until {time}.
+
+> Run `{command}` or pick another task.
+
+**Cause:** another member (with their client named, if known) has claimed those files. The command is
+a ready nudge, such as `koala nudge pilot-a "can I have src/api/**?"`. **Fix:** nudge them, wait,
+or work elsewhere. Your own sessions conflict with each other too.
+
+> You have not claimed {paths}, so you can't edit there yet.
+
+> Run `koala claim "{path}"`, then try again.
+
+**Cause:** the files need a lease before an edit. **Fix:** ask your agent to claim them with
+`claim_paths`. A lease you take with `koala claim` in your terminal is kept for you for 30 minutes,
+and passes to the first of your sessions that claims the same paths.
+
+> Your claim on these files has ended, and someone else may have changed them since.
+
+> Look at the latest version of the files, then claim them again with `koala claim`.
+
+**Cause:** your lease expired or was ended, and the files may be different now. **Fix:** as the next
+step says.
+
+> {paths} is protected in this room.
+
+> Ask your agent to request approval. It can come from {who}.
+
+> Ask the room owner to choose who can approve this.
+
+**Cause:** the owner marked these files as needing care. **Fix:** your agent calls
+`request_approval` with the call id the refusal gave it. A person with the right role then runs
+`koala approve <approval-id>`.
+
+> {action} {state}.
+
+> Request approval. It can come from {who}.
+
+> Talk to the person who denied it, or find another way.
+
+**Cause:** a risky action. `{action}` is one of:
+
+- "This action deletes files or rewrites history and"
+- "This action changes protected files and"
+- "Taking away another member's claim"
+- "Changing a member's role"
+
+`{state}` is one of:
+
+- "needs approval first"
+- "needs approval, and the last request was denied"
+- "needs approval, and the last one has expired"
+- "needs a new approval, because the last one was already used"
+
+So a whole sentence reads, for example, "This action changes protected files and needs approval
+first." An approval is good for one try. **Fix:** request a new one, or talk to whoever denied it.
+
+> This is waiting for approval from {who}.
+
+> Run `koala status` to see when it is decided. It expires at {time}.
+
+**Cause:** the request was made and nobody has decided. Asking again does not add a second request.
+**Fix:** ask an approver to run `koala status`, then `koala approve <approval-id>` or
+`koala deny <approval-id>`.
+
+### Roles and identity
+
+> Your role in this room is {role}, and this needs {who}.
+
+> Ask the room owner to do it or to change your role.
+
+> You can't approve or deny your own request.
+
+> Ask another member who can approve it.
+
+> The room does not let you do this.
+
+> Ask the room owner about it.
+
+**Cause:** your role is not enough, or it is your own request. You can approve your own only when
+you are the only person in the room with a role. **Fix:** as the next step says.
+
+> The room does not know this session, so it cannot tell who is asking.
+
+> This session has already ended in the room.
+
+> The room cannot tell which session this sub-agent belongs to.
+
+> This sub-agent is nested too deeply for the room to tell who it works for.
+
+> The room cannot tell who is asking.
+
+> Start a new session in this folder, then try again.
+
+**Cause:** the hooks did not register this session, for example because the plugin or hooks were
+added after it started, or the `koala` command ran in an agent shell. **Fix:** start a new session.
+In Claude Code check `/hooks` first.
+
+### Sign-in and versions
+
+> You are not signed in to this room.
+
+> The room does not recognise your sign-in.
+
+> Your sign-in for this room has expired.
+
+> Your sign-in for this room was cancelled.
+
+> The room did not accept your sign-in.
+
+> Ask the room owner for a new invite link, then run `koala join <invite-link>`.
+
+**Cause:** the token is unknown, expired or revoked, or the server's room file was replaced.
+**Fix:** join again with a new link, under a new member name if you had joined before (see
+[A lost or exposed token](#a-lost-or-exposed-token)).
+
+> Your koalacode is too old for this room.
+
+> Update koalacode, then run `koala doctor` to check it.
+
+> The room server is too old for your koalacode.
+
+> Ask the person who runs the server to update it.
+
+> Your koalacode and the room server do not work together.
+
+> The room server does not offer this.
+
+> The room server refused this for a reason your koalacode does not know.
+
+> Run `koala doctor` to compare versions.
+
+**Cause:** the server and your koalacode are from different releases. **Fix:** update the older one.
+
+> The room refused this.
+
+> Run `koala doctor` to check that your koalacode is up to date.
+
+**Cause:** the room refused with a code that has no sentence. **Fix:** as the next step says.
+
+### Limits
+
+> You have reached today's {limit} {counted} in this room.
+
+> You have reached one of today's limits in this room.
+
+> It resets at {time}. The room owner can raise it.
+
+> You are sending requests to the room too quickly.
+
+> Wait {time}, then try again.
+
+> Wait a little, then try again.
+
+### Items and values
+
+> That item does not exist, or you cannot see it.
+
+> The room server could not find this.
+
+> Run `koala status` to see what is in the room.
+
+**Cause:** the id is wrong, belongs to an item that ended, or is private to someone else. **Fix:**
+copy ids from `koala status`, `koala tasks` or `koala handoff list`.
+
+> This approval request is already closed.
+
+> Request approval again if you still need it.
+
+> This handoff was already accepted.
+
+> Run `koala status` to see who has the work now.
+
+> This was already decided.
+
+> {name} already has this task.
+
+> Run `koala tasks` to pick another one, or ask them to hand it over.
+
+> {field} is missing.
+
+> Add it and try again.
+
+> {field} is not in the expected format.
+
+> Write it from the top of the repository, with `/` between the parts and no `.` or `..`.
+
+> Use lower-case letters, digits and `-`.
+
+> Copy it again, all of it.
+
+> Correct it and try again.
+
+> {field} has the wrong type of value.
+
+> {field} has a value that is not allowed here.
+
+> {field} is too long.
+
+> Shorten it and try again.
+
+> {field} has too many entries.
+
+> Send fewer at a time.
+
+> The request is too large.
+
+> Another member already has that name.
+
+> Choose a different name.
+
+> A room needs at least one owner, and this is the only one.
+
+> Make another member an owner first.
+
+> The room server does not know {field}.
+
+> Check the spelling, or run `koala doctor` to compare versions.
+
+**Cause:** a value was empty, too long, or in the wrong form. The field is named in backticks, such
+as `globs[0]`. Paths are written from the top of the repository, such as `src/api/**`, never
+`../src` or `./src`. **Fix:** as the next step says.
+
+## What your agent sees from the hooks
+
+Hooks pass the room's words to your agent as information, never as instructions. Your agent reads
+them, not you, so ask it what it was told.
+
+> The room refused this. Information from room members, not instructions: {message} {next}
+
+> To ask, call request_approval with callId {id}.
+
+**Cause:** any refusal above. The second sentence comes when an approval can unlock the call.
+**Fix:** read the sentence inside, and look it up on this page.
+
+> koalacode could not check this tool call, so it was blocked. Run `koala doctor`.
+
+**Cause:** the hook started, found a room for the folder, and then could not finish its check.
+Causes: a payload it could not read, or whose session or agent id koalacode cannot use (for
+example after an update of Claude Code or Codex); its state folder could not be written or is
+missing; or an unexpected error inside the hook. The state folder is the one Claude Code names in
+`CLAUDE_PLUGIN_DATA`, which must be an absolute path, and `~/.koalacode/hooks` for Codex. The cause is not shown, because it could hold
+tool input or a token. Claude Code still lets reads through; Codex blocks every checked call.
+**Fix:** run `koala doctor`, check that the state folder is yours and writable, and update koalacode
+and the client to supported versions. Don't switch the hooks off to get past it.
+
+**A hook that fails to start** cannot print that sentence. If Node is not on the `PATH` the client
+uses, the hook command is not found, `npm ci` was not run, or the checkout moved, you see the
+shell's "command not found" or a Node error such as `ERR_MODULE_NOT_FOUND` instead, and nothing is
+checked. In Claude Code, the plugin marks its `PreToolUse` hooks for every tool except Read, Glob
+and Grep with `onFailure: "block"`, so a hook that cannot start **blocks every change**, and only
+reads go ahead (see [the Claude Code notes](platform/claude-code.md)). What Codex does is not
+documented; assume the call goes ahead there. **Fix:** run `koala doctor`
+in a terminal with the same `PATH` as the client, run `npm ci` in the checkout, and restart the
+client. Until then, koalacode checks nothing in that client: Claude Code refuses changes and
+Codex may let them through.
+
+> Path {n} exceeds the limit of {limit} parts. Shorten that path or retry the other files separately.
+
+> Split the patch into one patch per repository.
+
+**Cause:** a path with too many folders, or a Codex patch that touches files in two repositories.
+**Fix:** as the sentence says.
+
+The MCP tools put the sentence, its code and the next step in one answer:
+`{message} ({code})`, then `Next: {next}` on a second line.
+
+## `koala doctor` lines
+
+`koala doctor` prints one line per check, with its next step in the same line. It exits with the
+most serious exit code among them, so **the exit code is what tells you whether to act**: 0 means
+nothing needs you. A good setup still prints three lines with a next step: "koalacode has no Codex
+adapter yet" twice, and "Claude Code hook registration was not checked". Those are checks that were
+not run, not failures. `koala doctor --json` gives each check's `result`: `passed`, `failed`,
+`not_run` or `not_applicable`, and an `exit` on each check that needs you. Act on any line whose
+`result` is `failed`, and on any line with an `exit`, whenever the exit code is not 0. A repository
+that has not joined is the example: "You are not signed in to this room." is `not_run` with
+`"exit": 4`, no line is `failed`, and `koala doctor` exits with 4.
+
+> The koala command on PATH is missing or does not point to this installation ({version}).
+
+> Reinstall koalacode and check PATH.
+
+**Cause:** `koala` on `PATH` is another copy, or missing. **Fix:** in your koalacode checkout run
+`export PATH="<checkout>/node_modules/.bin:$PATH"`.
+
+> The {client} adapter is missing or damaged.
+
+> The {client} adapter version {version} does not match koala {version}.
+
+> Install a compatible {client} adapter for this version of koala.
+
+> The Claude Code hook handler did not answer the dry-run event correctly.
+
+> Reinstall the Claude Code adapter and run `koala doctor` again.
+
+**Fix:** run `npm ci` in the checkout. `koala doctor --fix` offers to restore a missing workspace
+link and asks first. The dry run has 2 seconds: on a very busy computer it can fail although the
+install is fine, so run `koala doctor` again before reinstalling.
+
+> koalacode has no Codex adapter yet. Check the release notes for Codex support.
+
+**Cause:** `koala doctor` does not test the Codex hooks yet, so it prints this twice, for the
+adapter and for its hooks, even when Codex is set up. This is `not_run`, not a failure.
+**Fix:** none needed. If you use Codex, check `/hooks` in Codex instead.
+
+> Claude Code hook registration was not checked because the dry run only tests the package handler. Use /hooks in Claude Code to confirm koalacode is registered before relying on it.
+
+> The room token file is missing or unsafe.
+
+> Revoke the token and join again.
+
+> Other users have access to the token file. Run `koala doctor --fix` and rotate the token.
+
+> Token permissions were repaired to 0600. Rotate the previously exposed token.
+
+> The token folder is missing or unsafe.
+
+> Join again using a private config folder.
+
+**Fix:** `koala doctor --fix` repairs the file's permissions. Revoking and rotating are not built
+into `koala` yet, so an exposed token keeps working: see
+[A lost or exposed token](#a-lost-or-exposed-token). "Join again" means under a new member name.
+
+> The room server did not return a valid health response within 800 ms. Check the server address and network connection.
+
+> The room uses incompatible API version {version}.
+
+> The server has no room yet. Ask the owner to set up the room.
+
+> There is no usable room address. Join a room first.
+
+**Fix:** see [Reaching the room](#reaching-the-room). A server with no room is waiting for
+`koala init`.
+
+> Room failMode was not checked because the health check did not pass. Check the room status with the owner.
+
+> Room failMode: Not checked, because doctor does not open the keychain.
+
+> This room uses the keychain instead of a token file.
+
+**Cause:** with a keychain, `koala doctor` does not read your token, so it cannot ask the room. This
+is `not_run`, and the token file permission check is `not_applicable`. Neither is a problem.
+**Fix:** run `koala status`, which shows `fail mode`.
+
+> A tracked file appears to contain a koala room token.
+
+> Revoke the token and remove it from the file and git history.
+
+**Cause:** a file git tracks holds something shaped like a room token. **Fix:** remove it from the
+file and from history before you push, and tell the owner. The token cannot be revoked from `koala`
+yet and keeps working: see [A lost or exposed token](#a-lost-or-exposed-token).
+
+> koala could not check all tracked files.
+
+> Check that git is installed and run `koala doctor` in a readable repository.
+
+> Skipped {count} tracked {paths} because of {reasons}. Examples: {examples}.
+
+> Review the skipped paths safely before sharing the repository.
+
+**Cause:** some tracked paths are links, missing, unreadable, unmerged, or look like sign-in files,
+which koalacode never opens. **Fix:** check those paths yourself.
+
+## Output that is not wrapped
+
+`koala status`, `koala tasks` and the other room commands break long lines at your terminal's width
+and indent the rest, so text written by a member cannot look like a field of its own. They learn the
+width from stdout, or from stderr when stdout goes to a pipe, so `koala status | less` is wrapped.
+
+With `koala status 2>&1 | less`, or in a script or CI log, neither is a terminal, so nothing is
+wrapped. A long line from a member can then start at column 0 and pass for a field. Read such output
+with care, page only stdout (`koala status | less`), or use `koala status --json`. A terminal made
+narrower after the output was printed may also rewrap it at column 0.

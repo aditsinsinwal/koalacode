@@ -171,7 +171,7 @@ describe('koala join', () => {
       { CODEX_THREAD_ID: 't' },
       { CODEX_SESSION_ID: 't', CLAUDE_CODE_SESSION_ID: 's_1' },
     ]) {
-      assert.deepEqual(detectSession(env), { ok: false, code: 'sessionUnusable' });
+      assert.deepEqual(detectSession(env), { ok: false, code: 'agentShell' });
     }
   });
 

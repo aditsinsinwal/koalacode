@@ -26,6 +26,7 @@ import {
   changeTask,
   readDecisions,
   readGoal,
+  readTask,
   readTasks,
   setGoal,
 } from './memory.ts';
@@ -67,6 +68,7 @@ export const routesWith = (setup: SetupCode): Routes => ({
   'GET /v1/decisions': { read: readDecisions },
   'POST /v1/decisions': { write: addDecision },
   'GET /v1/tasks': { read: readTasks },
+  'GET /v1/tasks/{id}': { read: readTask },
   'POST /v1/tasks': { write: addTask },
   'PATCH /v1/tasks/{id}': { write: changeTask },
   'GET /v1/handoffs': { read: readHandoffs },

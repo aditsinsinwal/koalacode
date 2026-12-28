@@ -1,6 +1,6 @@
 /**
- * KC-210, KC-224, issue #85. The typed client for server API v1, shared by the CLI, the MCP server
- * and the hooks.
+ * KC-210, KC-224, issue #81, issue #85. The typed client for server API v1, shared by the CLI,
+ * the MCP server and the hooks.
  *
  * Purity: I/O. Sends HTTP requests to the given room server and to nothing else.
  * Reads: only its arguments. No files, no environment.
@@ -16,6 +16,7 @@ import {
   type EventClient,
   type Failure,
   type Id,
+  parseId,
   type QueryOf,
   type RequestOf,
   type ResponseOf,
@@ -64,6 +65,10 @@ export interface Client {
   call<E extends keyof Api>(endpoint: E, ...args: Rest<E>): Promise<ClientResult<ResponseOf<E>>>;
 }
 
+/**
+ * The shape of an id, for JSON schemas and quick checks. A request checks each id with core's
+ * `parseId`, which also refuses one that redaction would change (issue #81).
+ */
 export const ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 const DEFAULT_TIMEOUT_MS = 800;
 const CONTRACT = '1.0';
@@ -137,7 +142,7 @@ export function createClient(options: ClientOptions): Client {
     const [method = '', template = ''] = endpoint.split(' ');
     let path = template;
     if (template.includes('{id}')) {
-      if (!ID_PATTERN.test(args.id ?? '')) return badInput('id', 'bad-format');
+      if (!parseId('id', args.id).ok) return badInput('id', 'bad-format');
       path = template.replace('{id}', args.id ?? '');
     }
     const query = new URLSearchParams();
@@ -156,7 +161,7 @@ export function createClient(options: ClientOptions): Client {
       ['Koala-Correlation', options.correlationId],
     ] as const) {
       if (value === undefined) continue;
-      if (!ID_PATTERN.test(value)) return badInput(name, 'bad-format');
+      if (!parseId(name, value).ok) return badInput(name, 'bad-format');
       headers[name] = value;
     }
     // A model name a header cannot carry is left out, which the room records as `unknown`.

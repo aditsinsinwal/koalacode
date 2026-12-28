@@ -19,7 +19,7 @@ const __kc_m0 = (() => {
  */
 
 /** `major.minor`. Adding to the contract raises the minor. The major is the `/v1` in every path. */
-const API_VERSION = '1.1';
+const API_VERSION = '1.2';
 
 /** Request headers, besides `Authorization` and `Content-Type`. */
 const HEADERS = {
@@ -146,6 +146,7 @@ const ENDPOINTS                                           = {
   'GET /v1/decisions': everyone,
   'POST /v1/decisions': editors,
   'GET /v1/tasks': everyone,
+  'GET /v1/tasks/{id}': everyone,
   'POST /v1/tasks': editors,
   'PATCH /v1/tasks/{id}': editors,
   'GET /v1/handoffs': everyone,
@@ -4230,6 +4231,7 @@ const REQUESTS
   }),
 
   'GET /v1/tasks': null,
+  'GET /v1/tasks/{id}': null,
   'POST /v1/tasks': object                             ({
     title: line(LIMITS.title),
     text: { optional: longText(LIMITS.itemText) },
@@ -4353,6 +4355,7 @@ const QUERIES
     ...page,
     state: param(oneOf(...TASK_STATES)),
     assigneeId: param(id),
+    branch: param(branch),
   },
   'GET /v1/handoffs': {
     ...page,
@@ -4886,15 +4889,15 @@ return {
 // packages/cli/src/client/index.ts
 const __kc_m34 = (() => {
 /**
- * KC-210, KC-224, issue #85. The typed client for server API v1, shared by the CLI, the MCP server
- * and the hooks.
+ * KC-210, KC-224, issue #81, issue #85. The typed client for server API v1, shared by the CLI,
+ * the MCP server and the hooks.
  *
  * Purity: I/O. Sends HTTP requests to the given room server and to nothing else.
  * Reads: only its arguments. No files, no environment.
  *
  * It never throws, and no error it builds contains the token or the underlying exception.
  */
-const { describeFailure, ENDPOINTS } = __kc_m31;
+const { describeFailure, ENDPOINTS, parseId } = __kc_m31;
 const { AnswerTooLarge, createSend } = __kc_m33;
 
 /* export */
@@ -4906,6 +4909,10 @@ const { AnswerTooLarge, createSend } = __kc_m33;
 /** Endpoints with no id and no body can be called with the name alone. */
 
 
+/**
+ * The shape of an id, for JSON schemas and quick checks. A request checks each id with core's
+ * `parseId`, which also refuses one that redaction would change (issue #81).
+ */
 const ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 const DEFAULT_TIMEOUT_MS = 800;
 const CONTRACT = '1.0';
@@ -4979,7 +4986,7 @@ function createClient(options               )         {
     const [method = '', template = ''] = endpoint.split(' ');
     let path = template;
     if (template.includes('{id}')) {
-      if (!ID_PATTERN.test(args.id ?? '')) return badInput('id', 'bad-format');
+      if (!parseId('id', args.id).ok) return badInput('id', 'bad-format');
       path = template.replace('{id}', args.id ?? '');
     }
     const query = new URLSearchParams();
@@ -4998,7 +5005,7 @@ function createClient(options               )         {
       ['Koala-Correlation', options.correlationId],
     ]         ) {
       if (value === undefined) continue;
-      if (!ID_PATTERN.test(value)) return badInput(name, 'bad-format');
+      if (!parseId(name, value).ok) return badInput(name, 'bad-format');
       headers[name] = value;
     }
     // A model name a header cannot carry is left out, which the room records as `unknown`.
@@ -6293,7 +6300,7 @@ return {
 // packages/adapter-shared/src/hook.ts
 const __kc_m42 = (() => {
 /**
- * KC-220, KC-221, KC-224. Shared room hook handling.
+ * KC-220, KC-221, KC-224, issue #88. Shared room hook handling.
  *
  * Purity: I/O. Calls the room server through `koalacode/client`, and reads and writes `stateDir`.
  * Reads: the payload it is given, the repository of its room (the one `locate` gives, else the one
@@ -6806,6 +6813,13 @@ async function gate(
   if (deep >= 0)
     return deny(
       `Path ${deep + 1} exceeds the limit of ${LIMITS.pathParts} parts. Shorten that path or retry the other files separately.`,
+    );
+  // A write names its files, or is all outside the repository (D-120, 3). One on the repository's
+  // own folder names neither, and the room would refuse it as bad input. Say why here instead.
+  const unnamed = what.paths === null || (what.paths.length === 0 && !what.outsideRepo);
+  if (what.action === 'write' && unnamed)
+    return deny(
+      'This would change the repository folder itself, not a file in it, so koalacode blocked it. Name the files to change instead.',
     );
   const read = what.action === 'read';
   const stopped = (error             ) => {
