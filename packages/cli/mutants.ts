@@ -285,6 +285,15 @@ function command(
   };
 }
 export const commandMutants = [
+  {
+    id: 'cli.refusal-exit',
+    gate: 'Everyday room refusals reach the shell',
+    file: 'packages/cli/src/main.ts',
+    search: 'process.exitCode = await run(',
+    replacement: 'await run(',
+    description: 'Print refusals but discard the exit code.',
+    test: 'packages/cli/test/refusal.test.ts',
+  },
   command(
     'everyday',
     'people',
