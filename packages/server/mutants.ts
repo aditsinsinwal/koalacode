@@ -1037,4 +1037,13 @@ export const serverMutants = [
     'Accept the settings form of another session.',
     'dashboard-settings',
   ),
+  change(
+    'dashboard.settings-refuse',
+    'dashboard settings',
+    'dashboard/settings',
+    'KINDS.every((kind) => isAllowed(next[kind]))',
+    'KINDS.some((kind) => isAllowed(next[kind]))',
+    'Ask about a form with one value that the API refuses.',
+    'dashboard-settings',
+  ),
 ];

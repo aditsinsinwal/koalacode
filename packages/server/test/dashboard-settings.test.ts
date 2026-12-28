@@ -179,3 +179,37 @@ test('a number the API does not allow is refused with its words, and never asked
     }
   });
 });
+
+test('one wrong value is refused at once, also when the other is a shorter time', async (t) => {
+  const { room, web } = await withOwner(t, { events: days(90), content: days(90) });
+  const wrong = [
+    { keep: 'days', count: '' },
+    { keep: 'days', count: '7\u200b' },
+    { keep: 'days', count: '0' },
+    { keep: 'days', count: `${LIMITS.retentionDays.max + 1}` },
+    { keep: 'forever', count: '7' },
+  ];
+  await changesNothing(room, async () => {
+    for (const { keep, count } of wrong) {
+      for (const [bad, good] of [
+        ['events', 'content'],
+        ['content', 'events'],
+      ] as const) {
+        const sent = { [bad]: keep, [`${bad}-days`]: count, [good]: 'days', [`${good}-days`]: '7' };
+        const answer = await save(web, sent);
+        assert.equal(answer.status, 400, `${bad}: ${keep} ${count}`);
+        assert.equal(formsTo(answer, SETTINGS).length, 0, 'it does not ask');
+      }
+    }
+  });
+});
+
+test('the page and the question say that nothing is deleted yet', async (t) => {
+  const { room, people, web } = await withOwner(t, { events: days(90), content: FOREVER });
+  const pages = [
+    await page(web, SETTINGS),
+    await page(await signedIn(room, people.viewer), SETTINGS),
+    await save(web, { 'events-days': '7' }),
+  ];
+  for (const { root } of pages) assert.match(textOf(root), /doesn't delete old data yet/);
+});

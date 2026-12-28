@@ -59,16 +59,20 @@ function choice(keep: string, days: string): Retention {
   return { keep, days: /^\d{1,9}$/.test(days) ? Number(days) : days } as Retention;
 }
 
-/** Whether something would be kept for less time than now. Not for what the API refuses. */
+/** Whether something would be kept for less time than now. Not when the API refuses either value. */
 export function isShorter(next: RetentionSettings, now: RetentionSettings): boolean {
-  const { min, max } = LIMITS.retentionDays;
   const days = (kept: Retention) => (kept.keep === 'days' ? kept.days : Number.POSITIVE_INFINITY);
-  return KINDS.some((kind) => {
-    const wanted = days(next[kind]);
-    // It may still be text. That is for the API to refuse.
-    if (typeof wanted !== 'number' || wanted < min || wanted > max) return false;
-    return wanted < days(now[kind]);
-  });
+  return (
+    KINDS.every((kind) => isAllowed(next[kind])) &&
+    KINDS.some((kind) => days(next[kind]) < days(now[kind]))
+  );
+}
+
+/** What was sent may still be any text. */
+function isAllowed(sent: Retention): boolean {
+  if (sent.keep !== 'days') return sent.keep === 'until-deleted';
+  const { min, max } = LIMITS.retentionDays;
+  return typeof sent.days === 'number' && sent.days >= min && sent.days <= max;
 }
 
 // Pages.
