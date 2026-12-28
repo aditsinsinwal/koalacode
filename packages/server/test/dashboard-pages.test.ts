@@ -34,6 +34,7 @@ import {
   plain,
   redirected,
   refusedPage,
+  SETTINGS,
   SIGN_IN,
   SIGN_OUT,
   STYLE,
@@ -368,11 +369,16 @@ function accessible({ root, text }: Page, name: string): void {
   }
   const names = all(root, 'button').map((button) => nameOf(root, button));
   assert.ok(!names.includes('') && new Set(names).size === names.length, `${name}: ${names}`);
-  for (const { attrs } of all(root, 'input')) assert.equal(attrs['type'], 'hidden', name);
+  for (const { attrs } of all(root, 'input')) {
+    if (attrs['type'] === 'hidden') continue;
+    const labels = all(root, 'label').filter((label) => label.attrs['for'] === attrs['id']);
+    assert.equal(labels.map(textOf).filter(Boolean).length, 1, `${name}: a label`);
+    if (attrs['aria-describedby']) byId(root, attrs['aria-describedby']);
+  }
   assert.doesNotMatch(text, /tabindex="[1-9]|autofocus/, name);
 }
 
-const PAGES = [HOME, APPROVALS, TASKS, HANDOFFS, ACTIVITY];
+const PAGES = [HOME, APPROVALS, TASKS, HANDOFFS, ACTIVITY, SETTINGS];
 
 test('every page can be used with a keyboard and a screen reader', async (t) => {
   const { room, people } = await everyRole(t);

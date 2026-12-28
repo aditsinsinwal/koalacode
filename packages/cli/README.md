@@ -2,8 +2,8 @@
 
 The `koala` command, also installed as `koalacode`.
 
-Commands include `koala help`, `koala --version`, `koala init`, `koala join`, `koala uninstall`
-and `koala revoke`.
+Commands include `koala help`, `koala --version`, `koala init`, `koala join`, `koala uninstall`,
+`koala revoke` and `koala dashboard`.
 The full list of names is in [D-203](../../docs/decisions/D-203-cli-names.md).
 
 ## Creating a room
@@ -58,6 +58,41 @@ the link for your room token. `--yes` answers the question. The link must be
 It does not yet install anything in Claude Code or Codex, or run `koala doctor`, and says so in its
 result. `koala uninstall` removes the token and room details for the repository. The empty config
 folders stay.
+
+## Watching for approvals and handoffs
+
+`koala watch` shows a desktop notification for each approval and handoff addressed to you: an
+approval someone else asked for that you may decide, and an open handoff to you. It uses
+`osascript` on macOS and `notify-send` on Linux. With `--print`, on other systems, or when the tool
+is missing or fails, it prints each notice instead, and says once when the tool is missing. Press
+Ctrl-C to stop, or send SIGTERM. It exits with code 0.
+
+- It reads the room every 30 seconds. `--interval <seconds>` takes 5 to 3,600. When the room asks
+  it to slow down, it waits as long as the room says, up to an hour. When the room cannot be
+  reached, it tries again after doubling waits of at most 5 minutes, and says when it is back.
+- Each item is shown once while it runs. What is waiting when it starts is shown once too.
+- It only reads. It never decides, accepts or marks anything, and never starts an agent turn.
+- Room text is cut short and stripped of control characters, and never passes through a shell.
+  The notifier is found only on absolute `PATH` entries, never in the current folder.
+- A private handoff shows only who it is from, never its text, because a notification can show on
+  a locked screen.
+- It refuses to run in an agent session.
+
+The choices are in [D-209](../../docs/decisions/D-209-koala-watch.md).
+
+## Signing in to the dashboard
+
+`koala dashboard`, run in your own terminal inside the repository, prints a link such as
+`https://room.example/dashboard/sign-in?code=...` and a notice. Open the link in your browser and
+press the button. The link signs the browser in as you. It works once and ends after 5 minutes, so
+never share it or paste it into a chat or an agent. Every role can get one. An agent's shell is
+refused, so the link never reaches a transcript. koala only prints the link: it never opens a
+browser, because another program's arguments can be read by anyone on the computer.
+
+With `--json`, the result is `{ "link", "expiresAt", "notice" }`. The link is the only output that
+shows a dashboard code. Everything else koala prints hides one as `dash_[redacted]`, while names
+such as `src/dash_board` stay as they are. The request needs a room server with API version 1.3 or
+later. An older one is reported as too old. Every other request still sends 1.0.
 
 ## Revoking a member's token
 
@@ -116,8 +151,8 @@ link. `--network` works as it does for `koala init`.
 Inside Claude Code (`CLAUDE_CODE_SESSION_ID`) requests must carry `Koala-Session`. If the id is
 missing or unusable there, commands that talk to the room refuse. In a Codex shell
 (`CODEX_THREAD_ID` or `CODEX_SESSION_ID`, an unverified lead) they always refuse. `init`, `join`,
-`uninstall` and `revoke` refuse in any agent session. This guards against mistakes and is not a security
-boundary.
+`uninstall`, `revoke` and `watch` refuse in any agent session. This guards against mistakes and is
+not a security boundary.
 
 **Owned by the Clients lane.** The other lane does not edit files here. To ask for a change, open an
 issue labelled `lane:clients`.

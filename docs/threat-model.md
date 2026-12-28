@@ -1,68 +1,101 @@
 # Threat model
 
-> **Status: skeleton (KC-001).** Nothing described here is built yet. Mitigations are the plan from
-> [brief §9](brief.md). KC-140 replaces them with what was built, and each claim then names its
-> test. Until then every test is `not_run`.
-
 koalacode is for trusted collaborators. It limits mistakes and makes actions traceable. It does not
 defend against a determined, malicious member.
+
+"Test" names the files that check a claim. `not_run` means that no test checks it.
+[Privacy](privacy.md) says what is stored and who can see it.
 
 ## Prompt injection between members
 
 - **Threat:** handoffs, nudges, tasks and decisions written by one member reach another member's
   agent.
-- **Planned mitigation:** member text is delimited, labelled as information, cleaned and capped. No
-  hook decision depends on it.
-- **Test:** not_run
+- **What is done:** member text is cleaned of hidden characters, cut to a length, marked as
+  information from members and kept inside its place in the brief. No decision about a tool call
+  depends on it.
+- **What is left:** an agent can still follow what it reads. Marking the text lowers that risk and
+  doesn't remove it.
+- **Test:** `packages/core/test/render.test.ts`, `packages/core/test/text.test.ts`,
+  `packages/adapter-claude-code/test/hooks.test.ts`. Whether a real agent follows such text: not_run
 
 ## A member disabling their hooks
 
-- **Threat:** a member turns off their own hooks and edits without a lease or a record.
-- **Planned mitigation:** none that prevents it. `koala audit` detects it by comparing git history
-  with the event log, leases and fences.
-- **Test:** not_run
+- **Threat:** a member turns off their own hooks and edits without a claim or a record.
+- **What is done:** nothing prevents it. The code that compares git history with the event log
+  exists, but no command uses it yet, so for now nobody is told.
+- **Test:** `packages/core/test/audit.test.ts` for the comparison
+
+## Hooks are guardrails
+
+- **Threat:** someone takes the hooks for a security boundary.
+- **What is left:** the person who runs Claude Code or Codex can bypass their hooks or switch them
+  off. A command can also change files in ways that no hook can recognise. While the server can't be
+  reached, the room's setting decides what may still run.
+- **Test:** `packages/adapter-claude-code/test/classify.test.ts`,
+  `packages/adapter-claude-code/test/gates.test.ts`, `packages/adapter-codex/test/hooks.test.ts`
 
 ## Confused deputy
 
 - **Threat:** an agent or sub-agent acts with more rights than the person who asked.
-- **Planned mitigation:** every tool call is decided with the rights of the requesting human. An
-  unresolved principal is refused.
-- **Test:** not_run
+- **What is done:** every tool call is decided with the rights of the person the agent works for. A
+  call is refused when that person can't be found. Agents can't decide approvals.
+- **Test:** `packages/core/test/resolve.test.ts`, `packages/server/test/http-decide.test.ts`,
+  `packages/server/test/http-approvals.test.ts`
 
 ## Cross-member leakage
 
-- **Threat:** private-channel content reaches a member who should not see it.
-- **Planned mitigation:** one channel filter on every read path, tested with canary probes on the
-  API, the dashboard and the MCP tools.
-- **Test:** not_run
+- **Threat:** private content reaches a member who should not see it.
+- **What is done:** one filter is used wherever events and handoffs are read. Nudges have a stricter
+  rule: only the sender and the person a nudge is for can read it. Asking for a hidden item gives
+  the same answer as asking for one that doesn't exist.
+- **Test:** `packages/server/test/http-private.test.ts` on the API,
+  `packages/server/test/http-brief.test.ts` on the brief,
+  `packages/server/test/dashboard-private.test.ts` on every page of the dashboard
 
 ## Stolen room token
 
-- **Threat:** someone uses another member's room token or dashboard link.
-- **Planned mitigation:** tokens are kept in the OS keychain or a `0600` file, never in the repo,
-  stored on the server only as hashes, and can expire or be revoked. Dashboard links are single-use
-  and short-lived.
-- **Test:** not_run
+- **Threat:** someone uses another member's room token, invite link or dashboard link.
+- **What is done:**
+  - The token is in the system's keychain, or in a file that only its owner can read. `koala doctor`
+    looks for tokens in files that git tracks, but not in older commits.
+  - The server stores only hashes of tokens and invites.
+  - An invite works once, for up to 72 hours. A dashboard link works once, for up to 5 minutes, and
+    its session lasts at most 12 hours.
+  - An owner can cancel all of a member's tokens and invites with `koala revoke`. That also ends the
+    member's sessions.
+- **What is left:** a room token has no end date. It works until someone revokes it. An agent runs
+  as its user, so it can read what that user can read, the token included.
+- **Test:** `packages/cli/test/config.test.ts`, `packages/cli/test/doctor-tracked.test.ts`,
+  `packages/cli/test/revoke.test.ts`, `packages/server/test/http-secrets.test.ts`,
+  `packages/server/test/http-members.test.ts`, `packages/server/test/http-revoke.test.ts`,
+  `packages/server/test/dashboard-sign-in.test.ts`
 
 ## Network
 
-- **Threat:** traffic is read or changed in transit, or the server is reachable by strangers.
-- **Planned mitigation:** loopback by default. Other computers need HTTPS from the server itself, TLS 1.2 or
-  newer, with a certificate that the host names (D-118). A proxy on the same computer isn't supported. Tokens are rate-limited. The dashboard has CSRF protection and a
-  strict CSP.
-- **Test:** not_run
+- **Threat:** traffic is read or changed on its way, or strangers reach the server.
+- **What is done:**
+  - The server listens only on its own computer unless the person who starts it says otherwise.
+  - Other computers need HTTPS from the server itself, with TLS 1.2 or newer and a certificate for
+    the host's name ([D-118](decisions/D-118-starting-the-server.md)).
+  - Requests are limited for each token, and more strictly for an address without a valid token.
+  - A web page from elsewhere can't use the API or send the dashboard's forms. The dashboard has no
+    JavaScript, and its content policy allows none.
+- **What is left:** the server isn't made for the public internet. Use a private network. A proxy on
+  the same computer isn't supported.
+- **Test:** `packages/server/test/start-listen.test.ts`, `packages/server/test/address.test.ts`,
+  `packages/server/test/http-host.test.ts`, `packages/server/test/http-limits.test.ts`,
+  `packages/server/test/dashboard-requests.test.ts`
 
 ## A malicious server
 
-- **Threat:** the member who runs the server changes or invents room state.
-- **Planned mitigation:** none that prevents it. The server can lie about coordination. By design it
-  never receives credentials or file contents.
-- **Test:** not_run
-
-## Hooks are guardrails
-
-- Hooks in Claude Code and Codex can be bypassed or switched off by the person who runs them. They
-  are not a security boundary.
+- **Threat:** the member who runs the server changes or invents what the room says.
+- **What is done:** nothing prevents it. That person can change the database, and can make a new log
+  whose hashes fit. The hashes show accidental damage and careless changes, not a careful forgery.
+- **What it never receives from koalacode:** Claude or ChatGPT credentials, and the text of prompts,
+  tool calls and files. It does receive fingerprints, so it can check guesses at a prompt or at what
+  a tool was given ([privacy](privacy.md#events)).
+- **Test:** `packages/adapter-claude-code/test/hooks.test.ts`,
+  `packages/core/test/event-log.test.ts`, and `scripts/kc verify --only no-credentials`
 
 ## Reporting
 

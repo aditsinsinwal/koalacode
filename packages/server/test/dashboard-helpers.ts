@@ -1,5 +1,5 @@
 /**
- * KC-130. KC-137. Shared by the dashboard's tests: a browser without JavaScript, which keeps the cookie and sends
+ * KC-130. KC-137. KC-139. Shared by the dashboard's tests: a browser without JavaScript, which keeps the cookie and sends
  * forms, and a strict reader of HTML. Every answer is checked for what D-124 asks of all of them.
  */
 import assert from 'node:assert/strict';
@@ -37,6 +37,7 @@ export const APPROVALS = '/dashboard/approvals';
 export const TASKS = '/dashboard/tasks';
 export const HANDOFFS = '/dashboard/handoffs';
 export const ACTIVITY = '/dashboard/activity';
+export const SETTINGS = '/dashboard/settings';
 export const STYLE = '/dashboard/style.css';
 
 // Reading HTML.
@@ -312,9 +313,12 @@ export class Browser {
   }
 }
 
-const fieldsOf = (form: Element = assert.fail('no such form')): Record<string, string> =>
+/** What a browser sends for a form that nobody has changed. */
+export const fieldsOf = (form: Element = assert.fail('no such form')): Record<string, string> =>
   Object.fromEntries(
-    all(form, 'input').map(({ attrs }) => [attrs['name'] ?? '', attrs['value'] ?? '']),
+    all(form, 'input')
+      .filter(({ attrs }) => attrs['type'] !== 'radio' || 'checked' in attrs)
+      .map(({ attrs }) => [attrs['name'] ?? '', attrs['value'] ?? '']),
   );
 
 export const browser = ({ port }: Pick<Running, 'port'>): Browser =>

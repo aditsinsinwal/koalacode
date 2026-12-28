@@ -41,7 +41,7 @@ import type {
 } from './settings.ts';
 
 /** `major.minor`. Adding to the contract raises the minor. The major is the `/v1` in every path. */
-export const API_VERSION = '1.4';
+export const API_VERSION = '1.5';
 
 /** Request headers, besides `Authorization` and `Content-Type`. */
 export const HEADERS = {
@@ -264,7 +264,7 @@ export interface Api {
       resumed: boolean;
       me: MemberSummary;
       failMode: FailMode;
-      /** The key for every `SaltedHash` in this room. Never log it. */
+      /** The key for every `SaltedHash` that this member's clients send. Never log it. */
       hashSalt: string;
       /** Open handoffs this session may accept. */
       handoffs: Handoff[];

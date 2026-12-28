@@ -1,5 +1,5 @@
 /**
- * KC-130. KC-137. Pure data. The dashboard's style sheet.
+ * KC-130. KC-137. KC-139. Pure data. The dashboard's style sheet.
  *
  * Reads and writes: nothing. Text has a contrast of at least 4.5:1, and borders of controls and the focus
  * outline at least 3:1, in both colour schemes.
@@ -102,6 +102,45 @@ h2 {
 }
 main nav {
   margin-bottom: 1rem;
+}
+h3 {
+  margin: 1rem 0 0;
+  font-size: 1rem;
+}
+section + section {
+  margin-top: 2rem;
+}
+.stack {
+  display: grid;
+  gap: 1rem;
+  margin-top: 1rem;
+}
+fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0.5rem 1rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: 0.25rem;
+}
+fieldset > div {
+  margin-top: 0.5rem;
+}
+fieldset p {
+  margin: 0.25rem 0 0;
+  color: var(--quiet);
+}
+input[type='number'] {
+  width: 7rem;
+  min-height: 2.25rem;
+  padding: 0.25rem 0.5rem;
+  border: 1px solid var(--line);
+  border-radius: 0.25rem;
+  background: var(--page);
+  color: var(--text);
+  font: inherit;
+}
+input[type='radio'] {
+  accent-color: var(--accent);
 }
 article {
   padding: 1rem 0;

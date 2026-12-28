@@ -1,5 +1,5 @@
 /**
- * KC-210, KC-224, issue #81, issue #85. The typed client for server API v1, shared by the CLI,
+ * KC-210, KC-224, KC-265, issue #81, issue #85. The typed client for server API v1, shared by the CLI,
  * the MCP server and the hooks.
  *
  * Purity: I/O. Sends HTTP requests to the given room server and to nothing else.
@@ -72,6 +72,11 @@ export interface Client {
 export const ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 const DEFAULT_TIMEOUT_MS = 800;
 const CONTRACT = '1.0';
+/**
+ * Each request sends the oldest contract version that has what it uses (api-v1, "Versions"), so
+ * one that needs a newer room fails alone, and every other request keeps working with an older one.
+ */
+const NEEDS: Partial<Readonly<Record<Endpoint, string>>> = { 'POST /v1/dashboard/links': '1.3' };
 /**
  * Not `fetch`: with `NODE_USE_ENV_PROXY` it sends through a proxy named in the environment, which
  * over plain http would see the token (issue #85).
@@ -152,7 +157,7 @@ export function createClient(options: ClientOptions): Client {
     if (query.size > 0) path += `?${query}`;
 
     const headers: Record<string, string> = {
-      'Koala-Version': CONTRACT,
+      'Koala-Version': NEEDS[endpoint] ?? CONTRACT,
       'Koala-Client': options.client,
     };
     for (const [name, value] of [
