@@ -1,5 +1,5 @@
 /**
- * KC-125. GET /v1/brief: what core may put into a member's brief, and since when (D-116).
+ * KC-125. KC-137. GET /v1/brief: what core may put into a member's brief, and since when (D-116).
  *
  * Reads and writes: only reads the store, through the transaction it is given.
  *
@@ -17,7 +17,7 @@ import {
   renderDelta,
 } from '@koalacode/core';
 
-import { newestVisible } from '../record.ts';
+import { visibleEvents } from '../record.ts';
 import {
   concernsMember,
   currentApprovals,
@@ -80,7 +80,7 @@ function visibleItems(
 /** Oldest first. */
 function digestEvents(tx: ReadTx, member: Member): RoomEvent[] {
   const events: RoomEvent[] = [];
-  for (const event of newestVisible(tx, member)) {
+  for (const event of visibleEvents(tx, member, { order: 'newest' })) {
     events.push(event);
     if (events.length === DIGEST_EVENTS) break;
   }
@@ -93,7 +93,7 @@ function digestEvents(tx: ReadTx, member: Member): RoomEvent[] {
  */
 function changesSince(tx: ReadTx, member: Member, since: Id): RoomEvent[] | null {
   const changes: RoomEvent[] = [];
-  for (const event of newestVisible(tx, member)) {
+  for (const event of visibleEvents(tx, member, { order: 'newest' })) {
     if (event.event_id === since) {
       // A lease that ended before that may be deleted by now.
       const age = Date.parse(tx.now) - Date.parse(event.ts);

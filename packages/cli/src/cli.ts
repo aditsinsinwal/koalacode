@@ -4,7 +4,7 @@
  * Purity: I/O through the `Io` it is given.
  * Reads: the arguments, the environment it is given, and this package's manifest.
  *
- * Only freshly issued invite links from init may include an invite code.
+ * Only freshly issued invite links from init and revoke may include an invite code.
  */
 import { readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
@@ -23,6 +23,7 @@ import { initCommand } from './init.ts';
 import { joinCommand, uninstallCommand } from './join.ts';
 import { memoryCommands } from './memory.ts';
 import { type Ask, createPrompt, type Prompt } from './prompt.ts';
+import { revokeCommand } from './revoke.ts';
 import { detectSession, type Session } from './session.ts';
 import { transferCommands } from './transfer.ts';
 
@@ -35,6 +36,8 @@ export interface Io {
   ask: Ask | null;
   /** The terminal's width, when the output reaches one. */
   columns?: number | undefined;
+  /** How long a command waits for the room, when not its own default. Tests set it (issue #68). */
+  timeoutMs?: number | undefined;
 }
 
 export interface Flag {
@@ -52,6 +55,8 @@ export interface Context {
   session: Session | null;
   /** The terminal's width, when the output reaches one. */
   columns?: number | undefined;
+  /** How long to wait for the room, when not the command's own default. */
+  timeoutMs?: number | undefined;
 }
 
 export type Outcome =
@@ -65,6 +70,8 @@ export interface Invitations {
   invites: { name: string; link: string }[];
   notice: string;
   remaining: string[];
+  /** Set by `koala revoke`: whose tokens were cancelled. `tokensRevoked` is `null` when unknown. */
+  revoked?: { memberId: string; name: string; tokensRevoked: number | null };
 }
 
 export interface Command {
@@ -152,6 +159,7 @@ export const COMMANDS: readonly Command[] = [
   joinCommand,
   uninstallCommand,
   doctorCommand,
+  revokeCommand,
   ...everydayCommands,
   ...memoryCommands,
   ...transferCommands,
@@ -228,6 +236,7 @@ async function dispatch(argv: string[], io: Io, commands: Command[]): Promise<Ou
     session,
     prompt: createPrompt(given, given['json'] ? null : io.ask),
     columns: io.columns,
+    timeoutMs: io.timeoutMs,
   });
 }
 

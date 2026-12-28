@@ -319,6 +319,7 @@ const REQUESTS: {
   'GET /v1/health': null,
   'POST /v1/room': object({ setupCode: code, ownerName: memberName, settings: object(SETTINGS) }),
   'POST /v1/join': object({ inviteCode: code }),
+  'POST /v1/dashboard/links': nothing,
   'GET /v1/status': null,
 
   'POST /v1/sessions': object<RequestOf<'POST /v1/sessions'>>({
@@ -501,7 +502,11 @@ const page = {
 const QUERIES: {
   readonly [E in Endpoint as QueryOf<E> extends null ? never : E]: Fields<QueryOf<E>>;
 } = {
-  'GET /v1/events': { after: param(id), limit: page.limit },
+  'GET /v1/events': {
+    after: param(id),
+    limit: page.limit,
+    order: param(oneOf('oldest', 'newest')),
+  },
   'GET /v1/approvals': {
     ...page,
     state: param(oneOf(...APPROVAL_STATES)),

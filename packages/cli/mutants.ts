@@ -190,6 +190,18 @@ export const sendMutants = [
   ),
 ];
 
+export const joinMutants: Mutant[] = [
+  {
+    id: 'cli.join.timeout',
+    gate: 'join deadline',
+    file: 'packages/cli/src/join.ts',
+    search: 'timeoutMs: timeoutMs ?? TIMEOUT_MS',
+    replacement: 'timeoutMs: TIMEOUT_MS',
+    description: 'Ignore the deadline the command was given (issue #68).',
+    test: 'packages/cli/test/join.test.ts',
+  },
+];
+
 export const idMutants = [
   change(
     'id.path',
@@ -404,5 +416,205 @@ export const sentenceMutants = [
     'packages/cli/src/errors.ts',
     "'Your sign-in for this room is no longer stored on this computer.'",
     "'Your sign-in for this room is gone from this computer.'",
+  ),
+];
+
+/** KC-264: `koala revoke`. */
+function revoke(
+  id: string,
+  search: string,
+  replacement: string,
+  description: string,
+  file = 'revoke',
+): Mutant {
+  return {
+    id: `cli.revoke.${id}`,
+    gate: 'koala revoke',
+    file: `packages/cli/src/${file}.ts`,
+    search,
+    replacement,
+    description,
+    test:
+      id === 'client-fetch'
+        ? 'packages/cli/test/proxy.test.ts'
+        : 'packages/cli/test/revoke.test.ts',
+  };
+}
+export const revokeMutants = [
+  revoke('people', '  peopleOnly: true,', '  peopleOnly: false,', 'An agent shell may revoke.'),
+  revoke(
+    'unknown',
+    'matches.length === 1 ? matches[0] : undefined',
+    'matches[0] ?? items[1]',
+    'Guess a member when the name matches nobody.',
+  ),
+  revoke(
+    'ambiguous',
+    'if (matches.length > 1)',
+    'if (false)',
+    'Take the first of two members with the same name.',
+  ),
+  revoke('by-id', 'byId.length > 0 ? byId : ', '', 'Match only by name, never by id.'),
+  revoke(
+    'forgotten',
+    "items.filter((item) => item.state !== 'forgotten')",
+    'items',
+    'Revoke a forgotten member, who is no longer an item.',
+  ),
+  revoke(
+    'name-check',
+    'if (!MEMBER_NAME.test(member.name))',
+    'if (false)',
+    'Print whatever name the server sent, escape sequences and tokens included.',
+  ),
+  revoke(
+    'self',
+    'if (member.id === me.id)',
+    'if (false)',
+    'Let the owner revoke the token it needs.',
+  ),
+  revoke(
+    'sole-owner',
+    'otherOwner\n            ?',
+    'true\n            ?',
+    'Tell a sole owner to ask another owner.',
+  ),
+  revoke(
+    'network-first',
+    '    if (!base.ok) return base;\n',
+    '',
+    'Revoke before a bad --network is refused.',
+  ),
+  revoke(
+    'confirm-skip',
+    'const agreed = await prompt.confirm(',
+    'const agreed = { ok: true as const, value: true } ?? prompt.confirm(',
+    'Revoke without asking or --yes.',
+  ),
+  revoke(
+    'confirm-decline',
+    'if (!agreed.value) return',
+    'if (false) return',
+    'Revoke after the person answered no.',
+  ),
+  revoke(
+    'no-revoke',
+    "const revoked = await client.call('POST /v1/members/{id}/revoke', { id: member.id, body: {} });",
+    'const revoked = { ok: true as const, value: { tokensRevoked: 0 } };',
+    'Issue a new invite without revoking the old token.',
+  ),
+  revoke(
+    'revoke-denied',
+    "if (error.code !== 'roomUnreachable') return { ok: false, error };",
+    "if (error.code !== 'roomUnreachable') return { ok: false, error: { ...error, message: 'The old token no longer works.' } };",
+    'Say the token no longer works when the room refused to revoke it.',
+  ),
+  revoke(
+    'revoke-unknown',
+    "if (error.code !== 'roomUnreachable') return { ok: false, error };",
+    'return { ok: false, error };',
+    'Hide that a lost revoke answer leaves the outcome unknown.',
+  ),
+  revoke(
+    'count',
+    'if (count === 0)',
+    'if (false)',
+    'Claim an old token was revoked from someone who never joined.',
+  ),
+  revoke(
+    'invite-failed',
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: the source text the mutant changes
+    ': `${done} The new invite link could not be issued. ${cause.message}`,',
+    ': cause.message,',
+    'Hide that the old token is already revoked when the invite fails.',
+  ),
+  revoke(
+    'invite-unknown',
+    'message: unknown\n',
+    'message: false\n',
+    'Hide that a lost invite answer leaves the new link unknown.',
+  ),
+  revoke(
+    'rate-limited',
+    "cause.code === 'rateLimited' ?",
+    'false ?',
+    'Lose the time a rate-limited invite must wait.',
+  ),
+  revoke(
+    'retry',
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: the source text the mutant changes
+    'next: `${first} \\`${again}\\`. ${safe}`,',
+    'next: cause.next,',
+    'Leave out how to retry the invite.',
+  ),
+  revoke(
+    'retry-prompt',
+    "const network = base.value === serverUrl ? 'local' : quoted;",
+    "const network = flags['network'] === undefined ? 'local' : quoted;",
+    'Retry with a local address when the address was typed at the prompt.',
+  ),
+  revoke(
+    'retry-local',
+    "const network = base.value === serverUrl ? 'local' : quoted;",
+    'const network = quoted;',
+    'Retry with the loopback URL, which --network refuses, in place of local.',
+  ),
+  revoke(
+    'retry-quote',
+    `base.value.replaceAll("'", "'\\\\''")`,
+    'base.value',
+    'Leave a quote in the address unescaped in the retry.',
+  ),
+  revoke(
+    'retry-dash',
+    "member.id.startsWith('-') ? '-- ' : ''",
+    "''",
+    'Retry an id that starts with a dash without `--`.',
+  ),
+  revoke(
+    'retry-id',
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: the source text the mutant changes
+    "''}${member.id}`;",
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: the source text the mutant changes
+    "''}${name}`;",
+    'Retry by name, which a rename in between would break.',
+  ),
+  revoke(
+    'revoked-null',
+    'revoked: null,',
+    'revoked: false,',
+    'Say the revoke did not happen when its answer was lost.',
+  ),
+  revoke(
+    'owner-joined',
+    " && item.state === 'active'",
+    '',
+    'Count an owner who has not joined as another owner.',
+  ),
+  revoke(
+    'invite-check',
+    'const link = invited.ok ? inviteLink(base.value, invited.value) : undefined;',
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: the source text the mutant changes
+    'const link = invited.ok ? `${base.value}/join#${invited.value.code}` : undefined;',
+    'Print whatever the server sent as an invite, a token included.',
+  ),
+  revoke(
+    'invite-token',
+    '    isToken(code) ||\n',
+    '',
+    'Take a token-shaped invite code for an invite.',
+    'init',
+  ),
+  revoke(
+    'notice',
+    '        notice: [\n          done,\n',
+    '        notice: [\n',
+    'Print the new link without saying the old token no longer works.',
+  ),
+  revoke(
+    'client-fetch',
+    '      timeoutMs: context.timeoutMs ?? 10_000,\n',
+    '      timeoutMs: context.timeoutMs ?? 10_000,\n      fetch: globalThis.fetch,\n',
+    'Send the revoke requests with fetch, which can follow a proxy (issue #85).',
   ),
 ];
