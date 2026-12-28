@@ -1,5 +1,5 @@
 /**
- * KC-111. KC-112. KC-113. KC-114. KC-119. KC-125. The handler of every endpoint. A new endpoint is one more line here.
+ * KC-111. KC-112. KC-113. KC-114. KC-119. KC-125. KC-126. The handler of every endpoint. A new endpoint is one more line here.
  *
  * Reads and writes: nothing itself.
  */
@@ -19,7 +19,7 @@ import {
 import { health } from './health.ts';
 import { join } from './join.ts';
 import { breakLease, claimLease, readLeases, releaseLease } from './leases.ts';
-import { addMember, inviteMember, revokeMember } from './members.ts';
+import { addMember, changeMember, inviteMember, readMembers, revokeMember } from './members.ts';
 import {
   addDecision,
   addTask,
@@ -32,15 +32,20 @@ import {
 import { createRoom } from './room.ts';
 import type { Routes } from './route.ts';
 import { endOwnSession, startSession, startSubagent } from './sessions.ts';
+import { changeSettings, readSettings } from './settings.ts';
 import { readStatus } from './status.ts';
 
 export const routesWith = (setup: SetupCode): Routes => ({
   'GET /v1/health': { read: health },
   'POST /v1/room': { write: createRoom(setup), stored: () => setup.spend() },
   'POST /v1/join': { write: join },
+  'GET /v1/members': { read: readMembers },
   'POST /v1/members': { write: addMember },
+  'PATCH /v1/members/{id}': { write: changeMember },
   'POST /v1/members/{id}/invites': { write: inviteMember },
   'POST /v1/members/{id}/revoke': { write: revokeMember },
+  'GET /v1/settings': { read: readSettings },
+  'PATCH /v1/settings': { write: changeSettings },
   'GET /v1/status': { read: readStatus },
   'POST /v1/sessions': { write: startSession, ignoreSession: true },
   'POST /v1/sessions/{id}/subagents': { write: startSubagent },

@@ -31,7 +31,7 @@ export interface Mutant {
   test: string;
 }
 
-const pending = [['tokens end when a member is forgotten', 'KC-126']].map(([gate, task]) => ({
+const pending = [['tokens end when a member is forgotten', 'KC-121']].map(([gate, task]) => ({
   gate,
   task,
   result: 'pending',
