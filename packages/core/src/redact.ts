@@ -71,6 +71,7 @@ const MORE_TOKENS = [
   SENDGRID,
   'inv_[\\w-]{32,}',
   'setup_[\\w-]{32,}',
+  'dash_[\\w-]{32,}',
 ];
 /** Also right after the `n` of an escaped line break. The older kinds run twice, before and after the names. */
 const LATER_TOKEN = new RegExp(

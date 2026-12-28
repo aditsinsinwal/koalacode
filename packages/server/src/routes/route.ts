@@ -1,5 +1,5 @@
 /**
- * KC-111. Types only: what a handler gets and returns.
+ * KC-111. KC-130. Types only: what a handler gets and returns.
  *
  * Reads and writes: nothing.
  */
@@ -28,6 +28,8 @@ export interface Call<E extends Endpoint> {
   actor: E extends OpenEndpoint ? null : Actor;
   /** The person whose token it is. */
   member: E extends OpenEndpoint ? null : Member;
+  /** The hash of that token. */
+  tokenHash: E extends OpenEndpoint ? null : string;
   /** Health is answered whatever the headers say. */
   context: E extends 'GET /v1/health' ? null : RequestContext;
   /** Whether it was sent from this machine. */
