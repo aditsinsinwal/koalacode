@@ -1,6 +1,6 @@
 # D-209: How `koala watch` reads the room and tells the person
 
-- **Status:** Proposed, by the Clients lane (KC-243). The Clients lead has not decided it yet.
+- **Status:** Decided, by the Clients lead, 2026-12-28 (KC-243).
 
 ## Context
 
