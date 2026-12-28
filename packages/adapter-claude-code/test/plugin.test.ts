@@ -26,7 +26,19 @@ import { startStub } from '../../cli/test/stub-server.ts';
 const plugin = join(import.meta.dirname, '..', 'plugin');
 const config = (name: string) => JSON.parse(readFileSync(join(plugin, name), 'utf8'));
 // biome-ignore lint/suspicious/noTemplateCurlyInString: the plugin's own placeholder
-const expand = (text: string) => text.replaceAll('${CLAUDE_PLUGIN_ROOT}', plugin);
+const PLACEHOLDER = '${CLAUDE_PLUGIN_ROOT}';
+/** KC-225. What `hooks.json` runs: the generated file. Never edited by hand. */
+const GENERATED = `${PLACEHOLDER}/hooks/koala-hook.mjs`;
+/**
+ * KC-225. `npm test` runs the hooks as `hooks.json` gives them. The inlined suite
+ * (`adapter-shared/test/inlined-suite.test.ts`) sets this to run them from the TypeScript source.
+ */
+const fromSource = process.env['KC_HOOK_FROM_SOURCE'] === '1';
+const expand = (text: string) =>
+  (fromSource && text === GENERATED ? join(plugin, '..', 'src', 'main.ts') : text).replaceAll(
+    PLACEHOLDER,
+    plugin,
+  );
 const { hooks } = config('hooks/hooks.json');
 
 const stub = await startStub();
@@ -127,6 +139,7 @@ test('the plugin is named koala and registers every handled event with a timeout
   ]);
   for (const [event, groups] of Object.entries(hooks)) {
     for (const group of groups as { hooks: { args: string[]; timeout: number }[] }[]) {
+      assert.equal(group.hooks[0]?.args[0], GENERATED);
       assert.equal(group.hooks[0]?.args[1], event);
       assert.equal(group.hooks[0]?.timeout, 5);
     }

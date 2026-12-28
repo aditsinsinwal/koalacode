@@ -2,8 +2,8 @@
 
 The `koala` command, also installed as `koalacode`.
 
-Commands include `koala help`, `koala --version`, `koala init`, `koala join`, `koala uninstall`
-and `koala revoke`.
+Commands include `koala help`, `koala --version`, `koala init`, `koala join`, `koala uninstall`,
+`koala revoke` and `koala dashboard`.
 The full list of names is in [D-203](../../docs/decisions/D-203-cli-names.md).
 
 ## Creating a room
@@ -58,6 +58,41 @@ the link for your room token. `--yes` answers the question. The link must be
 It does not yet install anything in Claude Code or Codex, or run `koala doctor`, and says so in its
 result. `koala uninstall` removes the token and room details for the repository. The empty config
 folders stay.
+
+## Watching for approvals and handoffs
+
+`koala watch` shows a desktop notification for each approval and handoff addressed to you: an
+approval someone else asked for that you may decide, and an open handoff to you. It uses
+`osascript` on macOS and `notify-send` on Linux. With `--print`, on other systems, or when the tool
+is missing or fails, it prints each notice instead, and says once when the tool is missing. Press
+Ctrl-C to stop, or send SIGTERM. It exits with code 0.
+
+- It reads the room every 30 seconds. `--interval <seconds>` takes 5 to 3,600. When the room asks
+  it to slow down, it waits as long as the room says, up to an hour. When the room cannot be
+  reached, it tries again after doubling waits of at most 5 minutes, and says when it is back.
+- Each item is shown once while it runs. What is waiting when it starts is shown once too.
+- It only reads. It never decides, accepts or marks anything, and never starts an agent turn.
+- Room text is cut short and stripped of control characters, and never passes through a shell.
+  The notifier is found only on absolute `PATH` entries, never in the current folder.
+- A private handoff shows only who it is from, never its text, because a notification can show on
+  a locked screen.
+- It refuses to run in an agent session.
+
+The choices are in [D-209](../../docs/decisions/D-209-koala-watch.md).
+
+## Signing in to the dashboard
+
+`koala dashboard`, run in your own terminal inside the repository, prints a link such as
+`https://room.example/dashboard/sign-in?code=...` and a notice. Open the link in your browser and
+press the button. The link signs the browser in as you. It works once and ends after 5 minutes, so
+never share it or paste it into a chat or an agent. Every role can get one. An agent's shell is
+refused, so the link never reaches a transcript. koala only prints the link: it never opens a
+browser, because another program's arguments can be read by anyone on the computer.
+
+With `--json`, the result is `{ "link", "expiresAt", "notice" }`. The link is the only output that
+shows a dashboard code. Everything else koala prints hides one as `dash_[redacted]`, while names
+such as `src/dash_board` stay as they are. The request needs a room server with API version 1.3 or
+later. An older one is reported as too old. Every other request still sends 1.0.
 
 ## Revoking a member's token
 
@@ -116,8 +151,56 @@ link. `--network` works as it does for `koala init`.
 Inside Claude Code (`CLAUDE_CODE_SESSION_ID`) requests must carry `Koala-Session`. If the id is
 missing or unusable there, commands that talk to the room refuse. In a Codex shell
 (`CODEX_THREAD_ID` or `CODEX_SESSION_ID`, an unverified lead) they always refuse. `init`, `join`,
-`uninstall` and `revoke` refuse in any agent session. This guards against mistakes and is not a security
-boundary.
+`uninstall`, `revoke` and `watch` refuse in any agent session. This guards against mistakes and is
+not a security boundary.
 
 **Owned by the Clients lane.** The other lane does not edit files here. To ask for a change, open an
 issue labelled `lane:clients`.
+
+## Working on a task in its own worktree
+
+`koala task start <task>` takes a task in its own branch and git worktree, so parallel work does
+not collide.
+
+- It reads the task from the room. A task that is done, dropped, assigned to another member, or in
+  a state this koala does not know is refused.
+- It claims the task's paths. Only when the task names none does it use `--path <glob>`, given once
+  for each path. A person's claim stays pending for them until one of their sessions claims the
+  same paths.
+- The branch is the task's own branch, or `--branch <name>` when it has none, or `koala/<task>`. It
+  is recorded on the task, and the task becomes yours and `in-progress`.
+- The worktree goes next to the repository as `<repository>-<task>`, or where `--worktree <path>`
+  says. An existing branch is reused, and a branch that is already checked out is used where it is.
+  A folder that is in the way is never written into, and a worktree whose folder was deleted, or
+  that lost its `.git`, is reported with `git worktree prune` as the fix, and
+  `git worktree unlock` first when it is locked.
+- The room renews a claim of yours with exactly the same paths instead of making a new one, and
+  moves it to this task. So, before changing anything, start refuses when such a claim is for
+  another task, is a plain `koala claim`, or was handed to you by another member without this
+  task. Paths that only overlap get a claim of their own. Only a claim your own agent made without
+  a task is left to the room.
+- It takes the task before it claims, comparing the assignee as it sets it, so of two starts at once
+  only one goes on, and a task handed to someone else since it was read is left alone.
+- When a step fails, it stops and undoes nothing, as someone else may have changed the task or
+  shared the claim meanwhile. It says what is known to be done (the task and what changed on it,
+  the claim, the worktree, its folder or branch), shows what git printed as plain text, and, when the room's answer was lost, says what
+  may have been done. Then it says to run the same command again, which carries on from there, or
+  to see `koala status`. It prints no command to undo anything: use `koala release` and git
+  yourself.
+
+`koala task finish`, run in the task's worktree, finds the task from the branch, or takes
+`koala task finish <task>`. You write the handoff: in `$VISUAL` or `$EDITOR` on a prepared draft
+when you are at a terminal, by answering questions, or with `--done`, `--remaining` and
+`--questions`. It shows the handoff and asks before storing it, and `--yes` answers. It is for
+yourself unless `--to <member>` says otherwise, and `--client` picks claude-code or codex. It names
+the branch, the commit checked out and the worktree's folder name. Then it releases your claims for
+the task, including one handed over to you, and never another member's. A claim that ended since it
+was read is counted as given up. `--release-only` releases them without a handoff. When the room's
+answer to storing the handoff is lost, it says the handoff may be stored, and keeps your claims and
+your draft. Ask the recipient whether it arrived before running the same command again. It looks
+through the newest open handoffs for one of yours with exactly the same parts and uses it, but it
+stores a second one if the first was accepted since, was changed by the room's redaction of secrets,
+or is older than the first page.
+
+Neither ever commits, pushes or merges. They change what other members see, so an agent
+session is refused. Agents claim paths and post handoffs through their MCP tools instead.

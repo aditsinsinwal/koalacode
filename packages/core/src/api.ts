@@ -41,7 +41,7 @@ import type {
 } from './settings.ts';
 
 /** `major.minor`. Adding to the contract raises the minor. The major is the `/v1` in every path. */
-export const API_VERSION = '1.4';
+export const API_VERSION = '1.6';
 
 /** Request headers, besides `Authorization` and `Content-Type`. */
 export const HEADERS = {
@@ -205,8 +205,8 @@ export interface ExportResponse {
   /** Oldest first, with nothing filtered out. */
   events: RoomEvent[];
   checkpoints: Checkpoint[];
-  /** Ed25519, base64url. Checks the checkpoints' signatures. */
-  checkpointPublicKey: string;
+  /** Ed25519, base64url. Checks the checkpoints' signatures. `null` before the first checkpoint. */
+  checkpointPublicKey: string | null;
   /** The current goal is last. */
   goals: Goal[];
   decisions: Decision[];
@@ -264,7 +264,7 @@ export interface Api {
       resumed: boolean;
       me: MemberSummary;
       failMode: FailMode;
-      /** The key for every `SaltedHash` in this room. Never log it. */
+      /** The key for every `SaltedHash` that this member's clients send. Never log it. */
       hashSalt: string;
       /** Open handoffs this session may accept. */
       handoffs: Handoff[];

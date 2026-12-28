@@ -1,6 +1,6 @@
 # Server API v1
 
-Contract version: **1.4**. The exact shapes are the types in `packages/core/src/api.ts`. This page
+Contract version: **1.6**. The exact shapes are the types in `packages/core/src/api.ts`. This page
 explains how they behave. A test keeps the examples here equal to the type-checked ones.
 
 All example data is made up.
@@ -77,6 +77,8 @@ agent session. This guards against mistakes. It is not a security boundary.
 - Within `/v1` the contract only grows. We add endpoints, optional request fields, response fields,
   event kinds, error codes and enum values. We never remove, rename or change the meaning of one.
   Each addition raises the minor version.
+  Two exceptions: since 1.5, `checkpointId` in a `retention.pruned` event can be `null`, and since 1.6,
+  so can `checkpointPublicKey` in an export. No server before those versions ever sent either.
 - **Clients must accept what they don't know.** Ignore unknown response fields and event kinds.
   Treat a denial with an unknown code as a denial, and show its `message` and `next`.
 - **Treat an enum value you don't know as unknown.** Show the server's `message` and `next` instead of
@@ -377,8 +379,8 @@ Starts or resumes an agent session. Call it at `SessionStart`.
 - `sessionId` is the client's own id. Sending a known one again resumes it, even after it ended. An id
   that belongs to another member gives `principalUnresolved`.
 - The body names the session, so `Koala-Session` and `Koala-Subagent` are not looked at here.
-- `hashSalt` is the key for every `SaltedHash`. Every member's client gets it, so hashes hide text
-  from people who only have the log, not from members.
+- `hashSalt` is the key for every `SaltedHash` that this member's clients send. It is the same in all their
+  sessions, and each member has another one. So hashes hide text from the other members, but not from whoever runs the server.
 - `handoffs` lists the open handoffs addressed to this member and client. To take one over, call its
   `accept` endpoint.
 - `channel` sets the channel of the session's events. The default is `shared`.
@@ -1622,10 +1624,14 @@ Response:
 
 **Who:** owner; people only.
 
-Does everything `revoke` does, deletes what the member wrote, and replaces their name. Events stay,
-because they hold no text. The last owner can't be forgotten.
+Does everything `revoke` does, deletes what the member wrote, and replaces their name with
+`forgotten-` and a number. That covers their decisions, the tasks they made, the handoffs and nudges
+they sent, and the current goal if they set it. What others wrote stays, also when it was for them.
+If they replaced someone else's decision, theirs stays without its text, so that the old one doesn't
+count again. Events stay, because they hold no text. The last owner can't be forgotten: `invalidInput`,
+`last-owner`. A member who is forgotten already is `notFound`.
 
-Errors: `notFound`.
+Errors: `notFound`, `invalidInput`.
 
 Request:
 
@@ -1704,7 +1710,9 @@ Response:
 **Who:** owner; people only.
 
 Changes only the settings you send. Each one replaces its whole old value. Shorter retention deletes
-older data at the next daily prune.
+older data at the next daily prune. Content is as old as its last change, and open tasks and open
+handoffs are deleted too. The current goal always stays. An item can name another that is gone, such
+as in `taskId`.
 
 Request:
 
@@ -1770,8 +1778,9 @@ Response:
 
 **Who:** owner; people only.
 
-Everything in the room as one JSON document, private items included. It holds no tokens, invites or
-salt.
+Everything in the room as one JSON document, private items and the text of all nudges included. It
+holds no tokens, invites or salt. Every list is oldest first. `goals` holds the current goal, or
+nothing. `checkpointPublicKey` is `null` before the first checkpoint.
 
 Response:
 
@@ -2380,5 +2389,6 @@ characters, as it was sent. If redaction makes a text longer than its limit, the
 ## The audit
 
 `koala audit` needs no endpoint of its own. The client reads the whole log as an owner or operator, checks its
-chain with `verifyChain`, and gives it to `audit` in `packages/core` together with the git history (D-123). Where
-commits are missing, as in a shallow clone, the audit says `unknown` instead of guessing.
+chain with `verifyLog`, and gives it to `audit` in `packages/core` together with the git history (D-123). Where
+commits are missing, as in a shallow clone, the audit says `unknown` instead of guessing. Once old
+events were deleted, `verifyLog` also needs the checkpoints and the key, which come with `GET /v1/export`.
