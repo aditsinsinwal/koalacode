@@ -8,41 +8,41 @@
 
 `T` = `node --disable-warning=ExperimentalWarning --import ./scripts/test-setup/no-network.mjs --test --test-concurrency=3`
 
-| Check | Result | Command | Reason |
-| --- | --- | --- | --- |
-| typecheck | passed | `npm run --silent typecheck` | exit 0 |
-| lint and format | passed | `npx biome check .` | 416 files, 1 info in a file this PR does not touch |
-| no-credentials | passed | `scripts/kc verify --only no-credentials` | 426 files scanned |
-| no-model-calls | passed | `scripts/kc verify --only no-model-calls` | 426 files scanned |
-| cli, adapter and mcp tests | passed | `T packages/cli/test/*.test.ts packages/adapter-*/test/*.test.ts packages/mcp/test/*.test.ts` | 318 tests: 317 passed, 0 failed, 1 skipped (non-UTF-8 tracked name) |
-| full verify | not_run | `scripts/kc verify` | machine overloaded, left to CI |
-| mutant runner | not_run | `scripts/kc mutants` | same; mutants applied by hand below |
-| CI | not_run | `gh pr checks 92` | "no checks reported"; see B1 |
+| Check                      | Result  | Command                                                                                       | Reason                                                              |
+| -------------------------- | ------- | --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| typecheck                  | passed  | `npm run --silent typecheck`                                                                  | exit 0                                                              |
+| lint and format            | passed  | `npx biome check .`                                                                           | 416 files, 1 info in a file this PR does not touch                  |
+| no-credentials             | passed  | `scripts/kc verify --only no-credentials`                                                     | 426 files scanned                                                   |
+| no-model-calls             | passed  | `scripts/kc verify --only no-model-calls`                                                     | 426 files scanned                                                   |
+| cli, adapter and mcp tests | passed  | `T packages/cli/test/*.test.ts packages/adapter-*/test/*.test.ts packages/mcp/test/*.test.ts` | 318 tests: 317 passed, 0 failed, 1 skipped (non-UTF-8 tracked name) |
+| full verify                | not_run | `scripts/kc verify`                                                                           | machine overloaded, left to CI                                      |
+| mutant runner              | not_run | `scripts/kc mutants`                                                                          | same; mutants applied by hand below                                 |
+| CI                         | not_run | `gh pr checks 92`                                                                             | "no checks reported"; see B1                                        |
 
 ## Breaks
 
 Each was applied in the verification worktree, tested and restored.
 
-| Break | Result |
-| --- | --- |
-| `cli.session.plugin-marker` | killed, framework |
-| `cli.session.codex-next` | killed, framework |
-| `cli.id.path` | killed, client |
-| `cli.id.header` | killed, client |
-| `claude.root-write` | killed, gates |
-| `codex.root-write` | killed, Codex hooks |
-| `cli.session.marker-value` (changed search) | killed, framework |
-| Own 1: ignore empty markers | killed |
-| Own 2: drop `PLUGIN_DATA` | killed |
-| Own 3: drop `CLAUDE_PLUGIN_DATA` | killed |
-| Own 4: plugin markers beat Claude Code's | killed |
-| Own 5: `agentShell` exits 0 | killed |
-| Own 6: root write silently allowed | killed, both adapters |
-| Own 7: root reads refused too | killed |
-| Own 8: writes outside the repository refused | killed |
-| Own 9: unnamed executes refused | killed |
-| Own 10: `Koala-Subagent` not checked | killed |
-| Own 11: root check moved after registration | **survived**, see N1 |
+| Break                                        | Result                |
+| -------------------------------------------- | --------------------- |
+| `cli.session.plugin-marker`                  | killed, framework     |
+| `cli.session.codex-next`                     | killed, framework     |
+| `cli.id.path`                                | killed, client        |
+| `cli.id.header`                              | killed, client        |
+| `claude.root-write`                          | killed, gates         |
+| `codex.root-write`                           | killed, Codex hooks   |
+| `cli.session.marker-value` (changed search)  | killed, framework     |
+| Own 1: ignore empty markers                  | killed                |
+| Own 2: drop `PLUGIN_DATA`                    | killed                |
+| Own 3: drop `CLAUDE_PLUGIN_DATA`             | killed                |
+| Own 4: plugin markers beat Claude Code's     | killed                |
+| Own 5: `agentShell` exits 0                  | killed                |
+| Own 6: root write silently allowed           | killed, both adapters |
+| Own 7: root reads refused too                | killed                |
+| Own 8: writes outside the repository refused | killed                |
+| Own 9: unnamed executes refused              | killed                |
+| Own 10: `Koala-Subagent` not checked         | killed                |
+| Own 11: root check moved after registration  | **survived**, see N1  |
 
 ## What was probed
 
@@ -71,7 +71,6 @@ Each was applied in the verification worktree, tested and restored.
 ## Verdict
 
 **failed**, for B1 only. No defect was found in the code. The merge makes a new head SHA, which needs its CI result and a short check of the merge.
-
 
 ---
 
