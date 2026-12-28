@@ -15,11 +15,12 @@ starts at the oldest event, so finding the newest ones means reading the whole l
    the navigation. The owner's settings are KC-139.
 2. **`GET /v1/events` gets `order`** (contract 1.4), `oldest` or `newest`. Without it, nothing changes: oldest first. `after` is the last event you have, in the order you
    ask for, and `more` says whether there are more in that direction. The channel filter is the same, and so is `notFound` for an event you can't see.
-3. **A page passes its query to the API as it was sent.** The API checks it, so an unknown field or a bad cursor is a refusal page with the API's words. A page
-   has no rules of its own for this.
+3. **A page passes its query to the API as it was sent, and adds its own `limit=50`, and `order=newest` for activity.** The API checks it, and refuses a field that comes
+   twice. So a bad cursor, an unknown field, or another `limit` is a refusal page with the API's words, and a page has no rules of its own for this.
 4. **Pages of a list.** Each shows at most 50 items. When there are more, a link "Older" goes on, and keeps the filter. There is no link back: the browser has one.
-5. **Tasks** show the title, the text, the state, who has it, the paths and the branch. Links filter by state, and the one in use has `aria-current`.
-6. **Handoffs** show from whom, to whom and for which client, the state, what is done, what remains, open questions, branch, commit and worktree. A private one says
+5. **Tasks** show the title, the text, the state, who has it, the paths and the branch. A task that nobody has says "Nobody". Links filter by state, with "All" first, and the one in
+   use has `aria-current`.
+6. **Handoffs** show from whom, to whom and for which client ("any agent" when it is open), the state, what is done, what remains, open questions, branch, commit and worktree. A private one says
    "Private", in words. Whether a member sees it is the API's decision.
 7. **Activity** has one sentence for each event, with the time, the person and the agent. Every kind of event has its sentence, and a new kind doesn't compile without one.
    Sentences are made only from what the event holds: no text a member wrote, and an id only where nothing better is known. A private event says "Private".
