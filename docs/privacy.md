@@ -5,15 +5,16 @@ a claim. `not_run` means that no test checks it.
 
 ## Where it is stored
 
-**The room server's database.** It is one file on the computer of the member who runs the server. Whoever
-controls that computer can read all of it, private items included. Only that person's account can open the
-file.
+**The room server's database.** It is a file on the computer of the member who runs the server, `room.db` unless they
+chose another name, with up to two more beside it that end in `-wal` and `-shm`. Whoever controls that computer can read
+all of it, private items included. Only that person's account can open the files.
 
 - **Test:** `packages/server/test/store-open.test.ts`, `packages/server/test/store-edges.test.ts`
 
-**Each member's computer.** `koala` keeps the room's address and the member's room token, in the system's
-keychain or in a file that only they can read. The hooks keep a little state, such as the room's salt,
-session ids and events that couldn't be sent yet. It holds no token, prompt or tool text.
+**Each member's computer.** `koala` keeps the room's address, its name, the member's name, where the repository is, and the
+member's room token. The token is in the system's keychain or in a file that only they can read. The hooks keep a
+little state: the member's key for fingerprints, session ids and events that couldn't be sent yet. It holds a hash of the token,
+but no token, prompt or tool text.
 
 - **Test:** `packages/cli/test/config.test.ts`, `packages/adapter-claude-code/test/hooks.test.ts`
 
@@ -34,11 +35,15 @@ holds the hash of the one before.
 
 - **Test:** `packages/adapter-claude-code/test/hooks.test.ts`, `packages/adapter-codex/test/hooks.test.ts`
 
-**What the fingerprints reveal.** They are made with a secret value of the room, so they can't be looked up
-in a list made for another room. Each member's hooks get that value. A member who can see a fingerprint
-could therefore check a guess at a short prompt or command.
+**What the fingerprints reveal.** A fingerprint doesn't show the text, but someone who has the key can check a guess at it. The
+fingerprint of a tool call covers everything the tool was given, such as the new contents of a file. The length of a
+prompt is stored too, which makes guessing easier.
 
-- **Test for the value:** `packages/server/test/http-secrets.test.ts`. For the rest: not_run
+- Each member has their own key, so members can't check guesses about each other
+  ([D-126](decisions/D-126-member-keys.md)).
+- Whoever has the server's database has every key. They can check guesses at anyone's prompts and tool calls, private
+  sessions included.
+- **Test for the keys:** `packages/server/test/http-sessions.test.ts`. For the rest: not_run
 
 **File paths and names can say a lot.** Keep sensitive information out of the names of files, branches,
 worktrees and tools.
@@ -57,10 +62,10 @@ ordinary sentence stays.
 
 ## Who can see it
 
-- **Shared items** are for every member of the room.
+- **Shared handoffs, and the goal, decisions and tasks,** are for every member of the room.
 - **A private handoff** is for the two people it is between, and for owners and operators.
-- **A private nudge** is for its sender and the person it is for. Owners and operators can see in the log that
-  it was sent, but not its text.
+- **The text of a nudge** is only for its sender and the person it is for, also when the nudge is shared. A shared one shows
+  every member in the log that it was sent. A private one shows that only to those two, owners and operators.
 - **What happens in a private session** is for its member, owners and operators, with these exceptions.
 - **Everyone still sees some things from a private session:** its claims and approvals, with their paths, who acted,
   with which agent and model, and when. The goal, decisions and tasks written in it are shared too.
@@ -72,12 +77,13 @@ ordinary sentence stays.
 
 ## What leaves the room
 
-- **Room notes reach model providers.** The hooks and the MCP server give the goal, decisions, tasks, handoffs
-  and nudges to a member's own Claude Code or Codex. From there they go to that member's model provider.
+- **What an agent reads from the room reaches its model provider.** The hooks and the MCP server give a member's own Claude
+  Code or Codex the goal, decisions, tasks, handoffs and nudges. They also give it names of members, claims,
+  approvals, file paths and, when the agent asks for them, events with their fingerprints and counts. The agent sees only what its member may see.
 - **koalacode sends nothing else out.** There is no telemetry, and the server contacts nobody. The programs of
   members contact only the room's server.
-- **Test:** `packages/server/test/http-source.test.ts`, `packages/cli/test/proxy.test.ts`, and
-  `scripts/kc verify --only no-model-calls`
+- **Test:** `packages/server/test/http-source.test.ts` for the server, and
+  `scripts/kc verify --only no-model-calls` for model providers. That members' programs contact nothing else: not_run
 
 With `--log`, the server prints a line for each request: the method, the endpoint, the status and the time taken.
 It doesn't say who sent it.
@@ -91,18 +97,23 @@ chosen for them.
 
 - **Test:** `packages/cli/test/init.test.ts`
 
-**The server doesn't delete old data yet**, whatever was chosen. Everything stays until someone deletes the
-database.
+**These settings aren't applied yet.** Events, decisions, tasks, handoffs and nudges stay until someone deletes the
+database, whatever was chosen. Some things go earlier: claims are deleted 7 days or more after they ended, and
+a new goal, or a change to a task or a name, replaces the old text.
 
 ## How to delete it
 
-| What                            | How                                                          |
-| ------------------------------- | ------------------------------------------------------------ |
-| Everything in the room          | stop the server and delete its database file, and any copies |
-| The connection on your computer | `koala uninstall`                                            |
-| One member's content            | not possible yet                                             |
-| A copy of everything, as JSON   | not possible yet                                             |
+| What                                          | How                                                                                                   |
+| --------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| Everything in the room                        | stop the server and delete `room.db`, the `-wal` and `-shm` files beside it, and any copies           |
+| The room's token and address on your computer | run `koala uninstall` in the repository                                                               |
+| The hooks' state on your computer             | delete it by hand: `~/.koalacode/hooks/codex` for Codex, and the plugin's data folder for Claude Code |
+| One member's content                          | not possible yet                                                                                      |
 
-- **Test for `koala uninstall`:** `packages/cli/test/config.test.ts`, `packages/cli/test/init.test.ts`
+- **Test for `koala uninstall`:** `packages/cli/test/join.test.ts`, `packages/cli/test/config.test.ts`
+
+`koala uninstall` doesn't remove the hooks, the plugin or the MCP setup, and you stay a member of the room.
 
 `koala revoke <member>` cancels a member's tokens. It deletes nothing that they wrote.
+
+There is no command yet that exports everything as JSON.

@@ -44,7 +44,8 @@ says what is stored and who can see it.
 ## Cross-member leakage
 
 - **Threat:** private content reaches a member who should not see it.
-- **What is done:** one filter is used wherever events, handoffs or nudges are read. Asking for a hidden item
+- **What is done:** one filter is used wherever events and handoffs are read. Nudges have a stricter rule: only the sender and
+  the person a nudge is for can read it. Asking for a hidden item
   gives the same answer as asking for one that doesn't exist.
 - **Test:** `packages/server/test/http-private.test.ts` on the API,
   `packages/server/test/http-brief.test.ts` on the brief. Private content on every page of the dashboard: not_run
@@ -54,7 +55,7 @@ says what is stored and who can see it.
 - **Threat:** someone uses another member's room token, invite link or dashboard link.
 - **What is done:**
   - The token is in the system's keychain, or in a file that only its owner can read. `koala doctor` looks for
-    tokens in files that git tracks.
+    tokens in files that git tracks, but not in older commits.
   - The server stores only hashes of tokens and invites.
   - An invite works once, for up to 72 hours. A dashboard link works once, for up to 5 minutes, and its session lasts at
     most 12 hours.
@@ -87,8 +88,9 @@ says what is stored and who can see it.
 - **Threat:** the member who runs the server changes or invents what the room says.
 - **What is done:** nothing prevents it. That person can change the database, and can make a new log whose hashes
   fit. The hashes show accidental damage and careless changes, not a careful forgery.
-- **What it can't get from koalacode:** Claude or ChatGPT credentials, prompts and file contents. The hooks and commands
-  never send them.
+- **What it never receives from koalacode:** Claude or ChatGPT credentials, and the text of prompts, tool calls and files.
+  It does receive fingerprints, so it can check guesses at a prompt or at what a tool was given
+  ([privacy](privacy.md#events)).
 - **Test:** `packages/adapter-claude-code/test/hooks.test.ts`, `packages/core/test/event-log.test.ts`,
   and `scripts/kc verify --only no-credentials`
 
