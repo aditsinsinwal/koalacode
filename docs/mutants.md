@@ -11,7 +11,7 @@ unit suite. CI runs this through `scripts/kc verify --only mutants`.
 - Add `--json` to either a list or a run for machine-readable output in catalogue order.
 
 Only **killed** counts as proof. An assertion failed after the change. **Survived** means the tests
-still passed. Add a test for the missing behavior. **Timeout** means the test exceeded 15
+still passed. Add a test for the missing behavior. **Timeout** means the test exceeded 60
 seconds. **Error** includes a stale or ambiguous search, a broken test process, a runtime
 exception or no active tests.
 All three fail the command. **Pending** names the task that will add a gate and is excluded
@@ -23,11 +23,11 @@ installed dependency will require isolated dependency setup before it can serve 
 
 ## When a gate lands
 
-1. Add a `change` in `packages/core/mutants.ts` for each distinct way the gate could fail.
+1. Add a `change` in the `mutants.ts` of the package for each distinct way the gate could fail.
    Use a unique id, the brief §12 gate name where applicable, the source module, an exact
    string that occurs once, its literal replacement and a one-line description. The test
-   module defaults to the source module. For a new package, add its own catalogue and
-   include it in the runner alongside the core entries.
+   module defaults to the source module. For a new package, add its own `mutants.ts`, which
+   exports only lists. The runner finds it by itself.
 2. Remove the corresponding pending entry in `scripts/kit/mutants.ts`. Keep other pending
    gates even if they share a task.
 3. Run `scripts/kc mutants --only <id>`. If the break survives, add a regression test in

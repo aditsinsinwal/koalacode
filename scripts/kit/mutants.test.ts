@@ -1,5 +1,5 @@
 /**
- * KC-123. I/O in disposable synthetic repositories only. No network.
+ * KC-123. KC-129. I/O in disposable synthetic repositories only. No network.
  */
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -149,6 +149,39 @@ test('list is stable, filters combine ids and gates, and an unmatched pattern fa
   assert.match(none.stdout, /no matching mutants/);
   assert.equal(kc('--only', 'broken').status, 0);
   assert.equal(kc('--only', 'positive').status, 1);
+});
+
+test('every package with a catalogue counts, and one that is passed on counts once', (t) => {
+  const { kc, root, write } = fixture(t);
+  for (const name of ['extra', 'no-catalogue']) mkdirSync(join(root, 'packages', name));
+  write(
+    'packages/extra/mutants.ts',
+    `export const extra = [${JSON.stringify(mutant('new', '0'))}];`,
+  );
+  write(
+    'packages/adapter-claude-code/mutants.ts',
+    "import { extra } from '../extra/mutants.ts';\nexport const claudeCodeMutants = [...extra];",
+  );
+  const { catalogue } = JSON.parse(kc('--list').stdout);
+  assert.deepEqual(
+    catalogue.map(({ id }: Mutant) => id),
+    ['new', 'broken', 'still-good'],
+  );
+});
+
+test('a catalogue that is missing or no list fails', (t) => {
+  const { kc, root, write } = fixture(t);
+  rmSync(join(root, 'packages', 'server', 'mutants.ts'));
+  assert.equal(kc('--list').status, 1);
+  write('packages/server/mutants.ts', 'export const serverMutants = [];');
+  assert.equal(kc('--list').status, 0);
+  mkdirSync(join(root, 'packages', 'extra'));
+  for (const text of ['', 'export const extra = 1;']) {
+    write('packages/extra/mutants.ts', text);
+    const { status, stdout } = kc('--list');
+    assert.equal(status, 1);
+    assert.match(stdout, /extra\/mutants\.ts may only export lists/);
+  }
 });
 
 test('a failed baseline stops before mutation', (t) => {
