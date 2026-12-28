@@ -11,13 +11,16 @@ import {
   allowed,
   approval,
   as,
+  claim,
   DELETE,
   decide,
   deletion,
+  handOff,
   hash,
   kinds,
   moveTo,
   newTeam,
+  nudge,
   report,
   send,
   type Team,
@@ -340,7 +343,7 @@ test('a long run of hidden events is skipped, and a page has up to 100', async (
 
 // The decisions of D-112 that came after the first tests.
 
-test('a cause is kept only for those who can see it', async (t) => {
+test('a cause is kept only when everyone who can see the event can see it too', async (t) => {
   const room = await newTeam(t);
   const { ana, ben, owner } = room;
   const [hidden] = await added(room, () => send(room, ana, 's_quiet', report('ce_1')));
@@ -348,12 +351,39 @@ test('a cause is kept only for those who can see it', async (t) => {
   const headers = { 'Koala-Causation': cause };
   const causes = async (work: () => unknown) =>
     (await added(room, work)).map(({ causation_id }) => causation_id);
+  const quiet = { ...as('s_quiet'), ...headers };
+  // Everyone sees these events, but not the cause.
   assert.deepEqual(await causes(() => decide(room, ben, {}, headers)), [null]);
-  assert.deepEqual(await causes(() => decide(room, ana, {}, headers)), [cause]);
-  assert.deepEqual(await causes(() => decide(room, owner, {}, headers)), [cause]);
-  const about = report('ce_1', { causationId: cause });
+  assert.deepEqual(await causes(() => decide(room, ana, {}, headers)), [null]);
+  assert.deepEqual(await causes(() => decide(room, owner, {}, headers)), [null]);
+  assert.deepEqual(await causes(() => claim(room, ana, quiet, ['a/**'])), [null]);
+  const about = report('ce_2', { causationId: cause });
   assert.deepEqual(await causes(() => send(room, ben, 's_ben', about)), [null]);
-  assert.deepEqual(await causes(() => send(room, ana, 's_ana', about)), [cause]);
+  assert.deepEqual(await causes(() => send(room, ana, 's_ana', about)), [null]);
+  // An addressee sees these, but not the cause.
+  assert.deepEqual(await causes(() => handOff(room, ana, ben, { channel: 'private' }, quiet)), [
+    null,
+  ]);
+  assert.deepEqual(await causes(() => nudge(room, ana, ben, {}, quiet)), [null]);
+  // Nobody but its member sees this event, and that member can't see the cause.
+  room.store().write((tx) => {
+    const session = { sessionId: 's_hush', client: 'codex', memberId: ben.id, ended: false };
+    tx.addSession(session as Parameters<typeof tx.addSession>[0], 'private');
+  });
+  assert.deepEqual(await causes(() => send(room, ben, 's_hush', about)), [null]);
+  // Whoever sees these sees the cause.
+  assert.deepEqual(await causes(() => decide(room, ana, {}, quiet)), [cause]);
+  assert.deepEqual(await causes(() => send(room, ana, 's_quiet', about)), [cause]);
+  // A cause that everyone sees is always kept, also a lease event that an older version stored as private.
+  const [open] = await added(room, () => claim(room, ana, as('s_quiet'), ['b/**']));
+  room.store().write((tx) => {
+    const { hash: _, prev_hash: __, ts: ___, ...old } = open ?? assert.fail();
+    tx.append({ ...old, event_id: 'e_old', channel: 'private' });
+  });
+  for (const id of [open?.event_id, 'e_old']) {
+    const from = { ...as('s_ben'), 'Koala-Causation': id };
+    assert.deepEqual(await causes(() => decide(room, ben, {}, from)), [id]);
+  }
 });
 
 test('the sub-agent of the request is checked, but each event has its own', async (t) => {

@@ -1,5 +1,6 @@
 /**
- * KC-104. The channel filter: which events, handoffs and nudges a member can see (brief §3, D-105).
+ * KC-104. KC-133. The channel filter: which events, handoffs and nudges a member can see, and which
+ * causes an event may name (brief §3, D-105, D-122).
  *
  * Purity: pure.
  * Reads: only its arguments.
@@ -55,12 +56,31 @@ const OPEN: Partial<Record<EventKind, boolean>> = {
   'approval.used': true,
 } satisfies Record<LeaseOrApprovalKind, boolean>;
 
+/**
+ * Whether every member sees the events of this kind, whatever their channel says. `=== true`, because
+ * a kind such as `constructor` would find something else.
+ */
+export const isOpenKind = (kind: EventKind): boolean => OPEN[kind] === true;
+
+/** Whether every member sees this event. */
+export const isOpenEvent = ({ kind, channel }: Pick<RoomEvent, 'kind' | 'channel'>): boolean =>
+  channel === 'shared' || isOpenKind(kind);
+
+/** The one member, besides its author, who sees a private event. */
+const addresseeOf = (event: Pick<RoomEvent, 'kind' | 'data'>): Id | null =>
+  event.kind === 'handoff.posted' || event.kind === 'nudge.sent'
+    ? (event.data as { toMemberId: Id }).toMemberId
+    : null;
+
+/** Whether everyone who sees `event` sees `cause` as well, if its author does (D-122, 2). */
+export const canNameCause = (
+  event: Pick<RoomEvent, 'kind' | 'channel' | 'data'>,
+  cause: RoomEvent,
+): boolean => isOpenEvent(cause) || (!isOpenEvent(event) && addresseeOf(event) === null);
+
 export function canSeeEvent(event: RoomEvent, viewer: Viewer): boolean {
-  // `=== true`, because a kind such as `constructor` would find something else.
-  const open = OPEN[event.kind] === true;
-  const addresseeId =
-    event.kind === 'handoff.posted' || event.kind === 'nudge.sent' ? event.data.toMemberId : null;
-  return canSee(open ? 'shared' : event.channel, event.on_behalf_of, addresseeId, viewer);
+  const channel = isOpenEvent(event) ? 'shared' : event.channel;
+  return canSee(channel, event.on_behalf_of, addresseeOf(event), viewer);
 }
 
 export function canSeeHandoff(handoff: Handoff, viewer: Viewer): boolean {
