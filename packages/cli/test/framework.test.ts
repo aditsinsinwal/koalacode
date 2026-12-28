@@ -292,6 +292,28 @@ describe('agent sessions', () => {
     }
   });
 
+  test('any Claude Code marker alone, with any value, is an agent and never a person', () => {
+    for (const name of ['CLAUDECODE', 'CLAUDE_CODE_CHILD_SESSION']) {
+      for (const value of ['1', 'true', '']) {
+        assert.deepEqual(
+          detectSession({ [name]: value }),
+          { ok: false, code: 'sessionUnusable' },
+          `${name}=${value}`,
+        );
+        const agent = detectSession({ [name]: value, CLAUDE_CODE_SESSION_ID: 's_1' });
+        assert.ok(agent.ok && agent.value.kind === 'agent', `${name}=${value} with a session id`);
+      }
+    }
+  });
+
+  test('a session id that redaction would change is refused, not sent', () => {
+    const unsafe = ['k', 'c', '_', 'x'.repeat(43)].join('');
+    assert.deepEqual(detectSession({ CLAUDE_CODE_SESSION_ID: unsafe }), {
+      ok: false,
+      code: 'sessionUnusable',
+    });
+  });
+
   test('reach a command that talks to the room', async () => {
     const room = command({
       talksToRoom: true,
