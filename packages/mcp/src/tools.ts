@@ -12,6 +12,7 @@ import {
   HANDOFF_STATES,
   type InputProblem,
   LIMITS,
+  parseId,
   parseQuery,
   parseRequest,
   type RequestOf,
@@ -78,7 +79,7 @@ function problemWith(field: Field, value: unknown): InputProblem | undefined {
   switch (field.type) {
     case 'id':
       if (typeof value !== 'string') return 'wrong-type';
-      return ID_PATTERN.test(value) ? undefined : 'bad-format';
+      return parseId('id', value).ok ? undefined : 'bad-format';
     case 'text':
       if (typeof value !== 'string') return 'wrong-type';
       return [...value].length > field.max ? 'too-long' : undefined;
