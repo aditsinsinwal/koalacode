@@ -1,6 +1,6 @@
 /**
- * KC-130. KC-137. The dashboard's requests: finds the page, checks who sent a form, and asks the API
- * (D-124, D-125).
+ * KC-130. KC-137. KC-139. The dashboard's requests: finds the page, checks who sent a form, and asks the API
+ * (D-124, D-125, D-127).
  *
  * Reads and writes: the request and the response it is given, and the links and sessions. The room only
  * through the API's own checks and handlers.
@@ -17,9 +17,10 @@ import * as lists from './lists.ts';
 import * as pages from './pages.ts';
 import * as parts from './parts.ts';
 import { formToken, isSameSecret, type Sessions } from './sessions.ts';
+import * as settings from './settings.ts';
 import { STYLE_SHEET } from './style.ts';
 
-const { HOME, SIGN_IN, SIGN_OUT, APPROVALS, TASKS, HANDOFFS, ACTIVITY, STYLE } = parts;
+const { HOME, SIGN_IN, SIGN_OUT, APPROVALS, TASKS, HANDOFFS, ACTIVITY, SETTINGS, STYLE } = parts;
 
 /** On every answer (D-124, 9). */
 const HEADERS = {
@@ -115,6 +116,10 @@ export class Dashboard {
       on(TASKS, { GET: (visit) => this.#tasks(visit) }),
       on(HANDOFFS, { GET: (visit) => this.#handoffs(visit) }),
       on(ACTIVITY, { GET: (visit) => this.#activity(visit) }),
+      on(SETTINGS, {
+        GET: (visit) => this.#settings(visit),
+        POST: (visit) => this.#saveRetention(visit),
+      }),
       on(STYLE, { GET: showStyle }),
     ];
   }
@@ -206,6 +211,30 @@ export class Dashboard {
     const list = this.#checks.ask(session, endpoint, { query: `?${new URLSearchParams(fields)}` });
     const status = this.#checks.ask(session, 'GET /v1/status');
     return { view: { status, form: session.form }, list };
+  }
+
+  #settings(visit: Visit): Reply {
+    const session = this.#session(visit);
+    const status = this.#checks.ask(session, 'GET /v1/status');
+    const isOwner = status.me.role === 'owner';
+    const all = isOwner ? this.#checks.ask(session, 'GET /v1/settings') : null;
+    return { status: 200, body: settings.settingsPage({ status, form: session.form }, all) };
+  }
+
+  /** Only `confirmed` with `yes` lets data be kept for less time. Anything else asks first. */
+  async #saveRetention(visit: Visit): Promise<Reply> {
+    const sent = await readForm(visit.request, settings.RETENTION_FIELDS);
+    const session = this.#session(visit);
+    if (isForeign(session, sent.form)) return OLD_FORM;
+    const { retention: now } = this.#checks.ask(session, 'GET /v1/settings');
+    const retention = settings.retentionIn(sent);
+    if (sent.confirmed !== 'yes' && settings.isShorter(retention, now)) {
+      const status = this.#checks.ask(session, 'GET /v1/status');
+      const view = { status, form: session.form };
+      return { status: 200, body: settings.confirmPage(view, sent, retention) };
+    }
+    this.#checks.ask(session, 'PATCH /v1/settings', { body: { retention } });
+    return redirect(SETTINGS);
   }
 
   async #decide(visit: Visit): Promise<Reply> {
