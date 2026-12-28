@@ -2,7 +2,8 @@
 
 The `koala` command, also installed as `koalacode`.
 
-Commands include `koala help`, `koala --version`, `koala init`, `koala join` and `koala uninstall`.
+Commands include `koala help`, `koala --version`, `koala init`, `koala join`, `koala uninstall` and
+`koala dashboard`.
 The full list of names is in [D-203](../../docs/decisions/D-203-cli-names.md).
 
 ## Creating a room
@@ -57,6 +58,19 @@ the link for your room token. `--yes` answers the question. The link must be
 It does not yet install anything in Claude Code or Codex, or run `koala doctor`, and says so in its
 result. `koala uninstall` removes the token and room details for the repository. The empty config
 folders stay.
+
+## Signing in to the dashboard
+
+`koala dashboard`, run in your own terminal inside the repository, prints a link such as
+`https://room.example/dashboard/sign-in?code=...` and a notice. Open the link in your browser and
+press the button. The link signs the browser in as you. It works once and ends after 5 minutes, so
+never share it or paste it into a chat or an agent. Every role can get one. An agent's shell is
+refused, so the link never reaches a transcript. koala only prints the link: it never opens a
+browser, because another program's arguments can be read by anyone on the computer.
+
+With `--json`, the result is `{ "link", "expiresAt", "notice" }`. The link is the only output that
+shows a dashboard code. Everything else koala prints hides one as `dash_[redacted]`. The request
+needs a room server with API version 1.3 or later. Every other request still sends 1.0.
 
 ## Output
 

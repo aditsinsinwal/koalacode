@@ -27,7 +27,7 @@ The command is `koala`, with `koalacode` as an alias.
 | `koala nudge`                   | Send a note to another member                       | KC-233 |
 | `koala handoff`                 | Hand work over                                      | KC-233 |
 | `koala tasks`                   | List tasks                                          | KC-233 |
-| `koala dashboard`               | Print a one-time sign-in link                       | KC-233 |
+| `koala dashboard`               | Print a one-time sign-in link                       | KC-265 |
 | `koala export`                  | Export everything as JSON                           | KC-233 |
 | `koala forget <member>`         | Delete a member's content                           | KC-233 |
 | `koala audit`                   | Flag changes made without attribution               | KC-233 |
@@ -36,6 +36,8 @@ The command is `koala`, with `koalacode` as an alias.
 | `koala watch`                   | Desktop notifications                               | KC-243 |
 
 `koala tasks` lists. `koala task` acts on one task.
+
+`koala dashboard` was first listed under KC-233. KC-265 built it, after the dashboard (D-124).
 
 ## Considered
 

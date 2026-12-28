@@ -1,5 +1,5 @@
 /**
- * Issue #85. The `koala` command never sends a room request through a proxy named in the
+ * Issue #85. KC-265. The `koala` command never sends a room request through a proxy named in the
  * environment, which over plain http would see the invite code and the token.
  *
  * Purity: I/O. A temporary HOME, fake keychain tools, child Node processes and loopback only.
@@ -131,4 +131,30 @@ test('an everyday command such as koala status never sends through a proxy', asy
   assert.ok(
     stub.seen.slice(before).some((seen) => seen.headers['authorization'] === `Bearer ${TOKEN}`),
   );
+});
+
+test('koala dashboard never sends through a proxy, so no proxy sees the sign-in code', async () => {
+  const saved = saveConnection(
+    fileBox.repo,
+    {
+      serverUrl: stub.url,
+      token: TOKEN,
+      room: { id: 'r_1', name: 'Harbour app' },
+      member: { id: 'm_sam', name: 'sam' },
+      expiresAt: null,
+    },
+    { platform: 'linux', env: fileBox.env },
+  );
+  assert.ok(saved.ok);
+  const code = `dash_${'sample'.repeat(7)}x`;
+  stub.replies.set('POST /v1/dashboard/links', {
+    body: { code, expiresAt: '2027-03-04T09:05:00.000Z' },
+  });
+  const before = stub.seen.length;
+  const dashboard = await koala(['dashboard', '--json'], fileBox);
+  assert.equal(dashboard.exit, 0, dashboard.stdout);
+  assert.deepEqual(proxy.seen, []);
+  const sent = stub.seen.slice(before).find((seen) => seen.endpoint === 'POST /v1/dashboard/links');
+  assert.equal(sent?.headers['authorization'], `Bearer ${TOKEN}`);
+  assert.equal(JSON.parse(dashboard.stdout).link, `${stub.url}/dashboard/sign-in?code=${code}`);
 });
