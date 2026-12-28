@@ -40,10 +40,11 @@ your agent to it yet, so the quick starts show how to do that by hand.
 Both begin with creating a room, which one person does once. If a step prints an error, look it up in
 [troubleshooting](docs/troubleshooting.md).
 
-Two things to know before you use it for real work:
+If a member's token is lost or exposed, an owner can run `koala revoke <member>`. It cancels that
+member's tokens and prints a new invite link for them.
 
-- A room token can't be cancelled from the command line yet.
-- The server doesn't delete old data yet, whatever retention you choose.
+Before you use it for real work, know that the server doesn't delete old data yet, whatever retention
+you choose.
 
 ## What it doesn't do
 

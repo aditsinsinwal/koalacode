@@ -1,5 +1,5 @@
 /**
- * KC-224. KC-226. KC-233. Issue #81. Issue #85. Pure data. Reads only the literal changes below,
+ * KC-224. KC-226. KC-233. KC-265. Issue #81. Issue #85. Pure data. Reads only the literal changes below,
  * one per fresh copy.
  */
 import type { Mutant } from '../../scripts/kit/mutants.ts';
@@ -603,6 +603,148 @@ export const watchMutants = [
     description: 'Print what a command writes while it runs without hiding tokens.',
     test: 'packages/cli/test/watch.test.ts',
   },
+];
+
+/** KC-265: `koala dashboard` prints a one-time sign-in link, and nothing else holds its code. */
+function dashboard(
+  id: string,
+  file: string,
+  search: string,
+  replacement: string,
+  description: string,
+  test = 'dashboard',
+): Mutant {
+  return {
+    id: `cli.dashboard.${id}`,
+    gate: 'koala dashboard prints only its one-time link',
+    file: `packages/cli/src/${file}.ts`,
+    search,
+    replacement,
+    description,
+    test: `packages/cli/test/${test}.test.ts`,
+  };
+}
+export const dashboardMutants = [
+  dashboard(
+    'version',
+    'client/index',
+    "'Koala-Version': NEEDS[endpoint] ?? CONTRACT,",
+    "'Koala-Version': CONTRACT,",
+    'Ask for a link with version 1.0, which a 1.3 room refuses.',
+  ),
+  dashboard(
+    'version-all',
+    'client/index',
+    "'Koala-Version': NEEDS[endpoint] ?? CONTRACT,",
+    "'Koala-Version': '1.3',",
+    'Send 1.3 with every request, so an older room refuses them all.',
+  ),
+  dashboard(
+    'people',
+    'dashboard',
+    '  peopleOnly: true,',
+    '  peopleOnly: false,',
+    "Let an agent's shell ask for a link, which would put it in the transcript.",
+  ),
+  dashboard(
+    'shape',
+    'dashboard',
+    'const CODE = /^dash_[A-Za-z0-9_-]{32,256}$/;',
+    'const CODE = /^[^]+$/;',
+    'Print a code of any shape.',
+  ),
+  dashboard(
+    'shape-length',
+    'dashboard',
+    '[A-Za-z0-9_-]{32,256}$/;',
+    '[A-Za-z0-9_-]{1,256}$/;',
+    'Print a code shorter than any the server makes.',
+  ),
+  dashboard(
+    'token',
+    'dashboard',
+    "code.includes('kc_') || isToken(code)",
+    'isToken(code)',
+    'Print a code that holds a room token.',
+  ),
+  dashboard(
+    'expiry',
+    'dashboard',
+    'link === undefined || !timestamp(expiresAt)',
+    'link === undefined',
+    'Print a link whose end the room did not say.',
+  ),
+  dashboard(
+    'base',
+    'dashboard',
+    '/dashboard/sign-in?code=',
+    '/dashboard/sign-in?c=',
+    'Print a link that is not the documented one.',
+  ),
+  dashboard(
+    'saved-url',
+    'dashboard',
+    'const link = signInLink(base, code);',
+    'const link = signInLink(serverUrl, code);',
+    'Build the link from the saved address as it is, with its trailing slash.',
+  ),
+  dashboard(
+    'refusal',
+    'dashboard',
+    'if (!result.ok) return { ok: false, error: refusal(result.error) };',
+    "if (!result.ok) return { ok: false, error: localError('internal') };",
+    "Hide the room's reason for a refusal.",
+  ),
+  dashboard(
+    'old-server',
+    'dashboard',
+    "if (code !== 'notFound' ||",
+    'if (true ||',
+    'Tell someone on a 1.1 or 1.2 room that the server does not offer this, not that it is too old.',
+  ),
+  dashboard(
+    'notice',
+    'dashboard',
+    'notice: DASHBOARD_NOTICE } };',
+    "notice: '' } };",
+    'Print the link without saying it works once, ends and must not be shared.',
+  ),
+  dashboard(
+    'json',
+    'cli',
+    'io.stdout(json ? ',
+    'io.stdout(false ? ',
+    'Print text where --json asks for JSON.',
+  ),
+  dashboard(
+    'unredacted',
+    'cli',
+    'const { signIn } = outcome;',
+    'const signIn = JSON.parse(redact(JSON.stringify(outcome.signIn)));',
+    'Hide the code in the one link that must hold it.',
+  ),
+  dashboard(
+    'redact',
+    'cli',
+    "\n    .replace(DASHBOARD_CODE, 'dash_[redacted]');",
+    ';',
+    'Show a dashboard code that a refusal echoes.',
+  ),
+  dashboard(
+    'redact-names',
+    'cli',
+    'dash_[\\w-]{32,}/g;',
+    'dash_[\\w-]*/g;',
+    'Hide every name that contains dash_, such as src/dash_board.',
+  ),
+  dashboard(
+    'proxy',
+    'dashboard',
+    'timeoutMs: context.timeoutMs ?? 10_000,',
+    'timeoutMs: context.timeoutMs ?? 10_000, fetch: globalThis.fetch,',
+    'Ask for the link with fetch, which can follow a proxy (issue #85).',
+    'proxy',
+  ),
 ];
 
 /** KC-264: `koala revoke`. */

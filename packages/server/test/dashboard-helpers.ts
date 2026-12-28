@@ -1,15 +1,25 @@
 /**
- * KC-130. Shared by the dashboard's tests: a browser without JavaScript, which keeps the cookie and sends
+ * KC-130. KC-137. Shared by the dashboard's tests: a browser without JavaScript, which keeps the cookie and sends
  * forms, and a strict reader of HTML. Every answer is checked for what D-124 asks of all of them.
  */
 import assert from 'node:assert/strict';
 import { type IncomingMessage, request } from 'node:http';
 import { request as requestSecure } from 'node:https';
+import type { TestContext } from 'node:test';
 
 import { describeFailure, type Failure, HTTP_STATUS, type Id, type Member } from '@koalacode/core';
 
+import { newTeam } from './decide-helpers.ts';
 import { at, dump } from './helpers.ts';
-import { call, ok, type Person, type Room, type Running } from './http-helpers.ts';
+import {
+  type Answer,
+  call,
+  joined,
+  ok,
+  type Person,
+  type Room,
+  type Running,
+} from './http-helpers.ts';
 
 /** D-124, 9. */
 export const PAGE_HEADERS = {
@@ -24,6 +34,9 @@ export const HOME = '/dashboard';
 export const SIGN_IN = '/dashboard/sign-in';
 export const SIGN_OUT = '/dashboard/sign-out';
 export const APPROVALS = '/dashboard/approvals';
+export const TASKS = '/dashboard/tasks';
+export const HANDOFFS = '/dashboard/handoffs';
+export const ACTIVITY = '/dashboard/activity';
 export const STYLE = '/dashboard/style.css';
 
 // Reading HTML.
@@ -93,6 +106,15 @@ const inner = (node: Element | string): string =>
   typeof node === 'string' ? node : node.children.map(inner).join('');
 export const textOf = (node: Element): string => plain(inner(node));
 
+/** The same with a space between elements, as someone reads it, and without the elements to leave out. */
+export function wordsOf(node: Element, ...without: string[]): string {
+  const words = (each: Element | string): string => {
+    if (typeof each === 'string') return each;
+    return without.includes(each.tag) ? ' ' : each.children.map(words).join(' ');
+  };
+  return plain(words(node));
+}
+
 /** The accessible name of a button, link or landmark. */
 export function nameOf(root: Element, node: Element): string {
   const { 'aria-label': label, 'aria-labelledby': by } = node.attrs;
@@ -117,6 +139,16 @@ export function table({ root }: Page): { heads: string[]; rows: Element[][] } {
   if (found === undefined) return { heads: [], rows: [] };
   const [head = [], ...rows] = all(found, 'tr').map((row) => all(row, 'th', 'td'));
   return { heads: head.map(textOf), rows };
+}
+
+/** Each task, handoff or event of a list: a row, a list item or an article, outside the navigation. */
+export function items({ root }: Page): Element[] {
+  const inside = (node: Element): Element[] =>
+    node.children.flatMap((child) => {
+      if (typeof child === 'string' || ['nav', 'thead'].includes(child.tag)) return [];
+      return ['tr', 'li', 'article'].includes(child.tag) ? [child] : inside(child);
+    });
+  return inside(all(root, 'main')[0] ?? assert.fail('no main'));
 }
 
 // The browser.
@@ -297,7 +329,25 @@ export async function signedIn(room: Room, person: Person): Promise<Browser> {
   return web;
 }
 
+/** A page that has to be there. */
+export async function page(web: Browser, path: string): Promise<Page> {
+  const answer = await web.get(path);
+  assert.equal(answer.status, 200, `${path}: ${answer.text}`);
+  return answer;
+}
+
+/** The team and the operator oli, one of each role by its name. */
+export async function everyRole(t: TestContext) {
+  const room = await newTeam(t);
+  const oli = await joined(room, 'oli', 'operator');
+  const people = { owner: room.owner, operator: oli, contributor: room.ben, viewer: room.kim };
+  return { room, people };
+}
+
 // What tests expect.
+
+export const failureIn = ({ body }: Answer): Failure =>
+  'error' in body ? body.error : assert.fail('the API allows it');
 
 export function redirected({ status, headers, text }: Page, path: string): void {
   assert.equal(status, 303, text);
