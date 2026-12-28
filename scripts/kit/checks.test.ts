@@ -1,11 +1,13 @@
 /**
- * KC-001, KC-004. The policy checks read a real repository, links included, and the check runner
- * reports what really happened. I/O in a temporary directory, no network.
+ * KC-001, KC-004, issue #122. The policy checks read a real repository, links included, and the
+ * check runner reports what really happened, prints only what failed and keeps the rest in a log.
+ * I/O in a temporary directory, no network.
  */
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import {
   cpSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -71,6 +73,7 @@ function sampleRepo(
   git('commit', '-qm', 'first');
   return {
     root,
+    git,
     kc: (...args: string[]) => {
       const run = spawnSync(join(root, 'scripts/kc'), args, {
         cwd: root,
@@ -133,6 +136,223 @@ test('no record is written from a tree with uncommitted changes', (t) => {
   const result = kc('record', 'KC-001', '--stdout');
   assert.equal(result.status, 1);
   assert.match(result.output, /not clean/);
+});
+
+const TAP_FAILURE = `console.log(\`TAP version 13
+ok 1 - works
+  ---
+  duration_ms: 1
+  ...
+not ok 2 - breaks
+  ---
+  duration_ms: 1
+  failureType: 'testCodeFailure'
+  error: 'boom'
+  ...
+1..2\`);
+process.exit(1);
+`;
+
+test('a passing command prints none of its output, and --verbose prints all of it', (t) => {
+  const { kc } = sampleRepo(t, { lint: 'echo lint-noise' });
+  const quiet = kc('verify', '--only', 'lint');
+  assert.equal(quiet.status, 0, quiet.output);
+  assert.match(quiet.output, row('lint', 'passed'));
+  assert.doesNotMatch(quiet.output, /lint-noise/);
+  assert.match(quiet.output, /^ {3}passed in \d+ s$/m);
+  const verbose = kc('verify', '--only', 'lint', '--verbose');
+  assert.equal(verbose.status, 0, verbose.output);
+  assert.match(verbose.output, /^lint-noise$/m);
+  assert.match(verbose.output, row('lint', 'passed'));
+});
+
+test('a failing command prints the end of its output and names the log that holds all of it', (t) => {
+  const noise =
+    'for n in 1 2 3 4 5 6 7 8 9; do for m in 0 1 2 3 4 5 6 7 8 9; do echo "noise $n$m"; done; done';
+  const { kc } = sampleRepo(t, { typecheck: `${noise}; echo type-error-here; exit 3` });
+  const result = kc('verify', '--only', 'typecheck');
+  assert.equal(result.status, 1, result.output);
+  assert.match(result.output, row('typecheck', 'failed'));
+  assert.match(result.output, /^type-error-here$/m);
+  assert.match(result.output, /^\(11 earlier lines\)$/m);
+  assert.doesNotMatch(result.output, /^noise 20$/m);
+  assert.match(result.output, /^noise 21$/m);
+  const log = /^Full output: (.+)$/m.exec(result.output)?.[1] ?? '';
+  assert.match(
+    readFileSync(log, 'utf8'),
+    /^noise 10\n[\s\S]*^noise 20\n[\s\S]*^type-error-here\n$/m,
+  );
+});
+
+test('a failing test is named with its error, and a passing one is not', (t) => {
+  const { root, kc } = sampleRepo(t, { test: 'node fake-tests.mjs' });
+  writeFileSync(join(root, 'fake-tests.mjs'), TAP_FAILURE);
+  const result = kc('verify', '--only', 'unit');
+  assert.equal(result.status, 1, result.output);
+  assert.match(result.output, row('unit', 'failed'));
+  assert.match(
+    result.output,
+    /^not ok 2 - breaks\n {2}failureType: 'testCodeFailure'\n {2}error: 'boom'$/m,
+  );
+  assert.doesNotMatch(result.output, /ok 1 - works/);
+  assert.doesNotMatch(result.output, /duration_ms/);
+});
+
+test('--fast leaves out mutants, says so, and is refused with --only', (t) => {
+  const { kc } = sampleRepo(t, { lint: 'exit 0', typecheck: 'exit 0', test: 'exit 0' });
+  const fast = kc('verify', '--fast');
+  // Mutants fail in this repository, which has no catalogue, so a pass shows they did not run.
+  assert.equal(fast.status, 0, fast.output);
+  assert.match(fast.output, row('unit', 'passed'));
+  assert.match(
+    fast.output,
+    /\| mutants +\| not_run +\| `scripts\/kc verify --only mutants` +\| left out by --fast/,
+  );
+  assert.doesNotMatch(fast.output, /^== mutants$/m);
+  assert.equal(kc('verify').status, 1);
+  const both = kc('verify', '--fast', '--only', 'lint');
+  assert.equal(both.status, 1, both.output);
+  assert.match(both.output, /without --only/);
+  assert.doesNotMatch(both.output, /\| lint/);
+});
+
+test('a record reuses a full verify of the same commit and nothing less', (t) => {
+  const { root, git, kc } = sampleRepo(t, {
+    lint: 'echo run >> .git/lint-runs',
+    typecheck: 'exit 0',
+    test: 'exit 0',
+  });
+  const runs = () => readFileSync(join(root, '.git/lint-runs'), 'utf8').trim().split('\n').length;
+  const record = (...args: string[]) => kc('record', 'issue-12', '--stdout', ...args);
+
+  kc('verify');
+  assert.equal(runs(), 1);
+  const reused = record();
+  assert.equal(runs(), 1, reused.output);
+  assert.match(reused.output, /Using the full verify of this commit from \d{4}-/);
+  assert.match(reused.output, /^# Verification record: issue-12$/m);
+  assert.match(reused.output, row('lint', 'passed'));
+  assert.match(reused.output, row('mutants', 'failed'));
+  assert.equal(reused.status, 1, 'a failed check still fails the record');
+
+  const fresh = record('--fresh');
+  assert.equal(runs(), 2, fresh.output);
+  assert.doesNotMatch(fresh.output, /Using the full verify/);
+
+  kc('verify', '--fast');
+  assert.equal(runs(), 3);
+  const afterFast = record();
+  assert.equal(runs(), 4, afterFast.output);
+  assert.match(afterFast.output, row('mutants', 'failed'));
+
+  git('commit', '-q', '--allow-empty', '-m', 'second');
+  record();
+  assert.equal(runs(), 5, 'a result for another commit is not reused');
+
+  writeFileSync(join(root, 'new.txt'), 'x');
+  kc('verify');
+  rmSync(join(root, 'new.txt'));
+  assert.equal(runs(), 6);
+  record();
+  assert.equal(runs(), 7, 'a result from a tree with uncommitted changes is not reused');
+});
+
+test('a record needs a task id of a known form', (t) => {
+  const { kc } = sampleRepo(t, {});
+  for (const id of ['issue-', 'KC-1', 'KC-0011', 'x-KC-001', 'issue-12b']) {
+    const result = kc('record', id, '--stdout');
+    assert.equal(result.status, 1, id);
+    assert.match(result.output, /needs a task id such as KC-001 or issue-12/);
+  }
+});
+
+test('kc test runs the files it is given and prints the totals and what failed', (t) => {
+  const { root, kc } = sampleRepo(t, {});
+  const header = "import assert from 'node:assert/strict';\nimport { test } from 'node:test';\n";
+  mkdirSync(join(root, 'area'));
+  writeFileSync(join(root, 'area/good.test.ts'), `${header}test('works', () => {});\n`);
+  writeFileSync(
+    join(root, 'bad.test.ts'),
+    `${header}test('works', () => {});\ntest('breaks', () => assert.equal(1, 2));\n`,
+  );
+
+  const good = kc('test', 'area/good.test.ts');
+  assert.equal(good.status, 0, good.output);
+  assert.match(good.output, /^passed: 1 tests, 1 passed, 0 failed, 0 skipped \(node --import /m);
+  assert.doesNotMatch(good.output, /ok 1 - works/);
+
+  const folder = kc('test', 'area');
+  assert.equal(folder.status, 0, folder.output);
+  assert.match(folder.output, /^passed: 1 tests, .*area\/\*\*\/\*\.test\.ts\)$/m);
+
+  const bad = kc('test', 'bad.test.ts', 'area/good.test.ts');
+  assert.equal(bad.status, 1, bad.output);
+  assert.match(bad.output, /^not ok \d+ - breaks$/m);
+  assert.match(bad.output, /1 !== 2/);
+  assert.match(bad.output, /^failed: 3 tests, 2 passed, 1 failed, 0 skipped /m);
+  assert.match(bad.output, /^Full output: .+test\.log$/m);
+
+  const missing = kc('test', 'none.test.ts');
+  assert.equal(missing.status, 1);
+  assert.match(missing.output, /no such test file or folder: none\.test\.ts/);
+  const outside = kc('test', '..');
+  assert.equal(outside.status, 1);
+  assert.match(outside.output, /outside this repository/);
+  const empty = kc('test', 'area/*.none.ts');
+  assert.equal(empty.status, 1, empty.output);
+  assert.match(empty.output, /no tests ran/);
+});
+
+test('kc test blocks the network as the unit suite does', (t) => {
+  const { root } = sampleRepo(t, {});
+  writeFileSync(
+    join(root, 'net.test.ts'),
+    "import dns from 'node:dns';\nimport { test } from 'node:test';\ntest('looks a name up', async () => {\n  await dns.promises.lookup('example.invalid');\n});\n",
+  );
+  // This suite's own guard reaches child processes through NODE_OPTIONS. Without it, as when an
+  // agent runs the command, the guard has to come from `kc test` itself.
+  const { NODE_OPTIONS: _, ...env } = cleanEnv;
+  const run = spawnSync(join(root, 'scripts/kc'), ['test', 'net.test.ts'], {
+    cwd: root,
+    env,
+    encoding: 'utf8',
+  });
+  const result = { status: run.status, output: run.stdout + run.stderr };
+  assert.equal(result.status, 1, result.output);
+  assert.match(result.output, /^not ok 1 - looks a name up$/m);
+  assert.match(result.output, /Tests may not use the network \(tried example\.invalid\)/);
+});
+
+test('kc next follows a branch from its first commit to the push', (t) => {
+  const { root, git, kc } = sampleRepo(t, { lint: 'exit 0', typecheck: 'exit 0', test: 'exit 0' });
+  const step = () => /^step {4}(.+)$/m.exec(kc('next').output)?.[1];
+  assert.equal(step(), 'fetch');
+  git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+  assert.equal(step(), 'build');
+  writeFileSync(join(root, 'new.txt'), 'x');
+  assert.equal(step(), 'commit');
+  git('add', '.');
+  git('commit', '-qm', 'second');
+  assert.equal(step(), 'verify');
+  assert.equal(kc('verify', '--only', 'lint').status, 0);
+  assert.equal(step(), 'verify', 'one check is not a verify of the commit');
+  assert.equal(kc('verify', '--fast').status, 0);
+  const pushing = kc('next').output;
+  assert.match(pushing, /^task {4}KC-001$/m);
+  assert.match(pushing, /^main {4}1 commit ahead of origin\/main, 0 behind/m);
+  assert.match(pushing, /^verify {2}the fast checks passed for this commit$/m);
+  assert.match(pushing, /^pushed {2}no upstream branch$/m);
+  assert.match(pushing, /^step {4}push$/m);
+  git('remote', 'add', 'origin', root);
+  git('update-ref', 'refs/remotes/origin/room/KC-001-x', 'HEAD');
+  git('config', 'branch.room/KC-001-x.remote', 'origin');
+  git('config', 'branch.room/KC-001-x.merge', 'refs/heads/room/KC-001-x');
+  assert.equal(step(), 'wait');
+  writeFileSync(join(root, 'lint-breaks'), 'x');
+  git('add', '.');
+  git('commit', '-qm', 'third');
+  assert.equal(step(), 'verify');
+  assert.ok(existsSync(join(root, '.git/kc-logs/lint.log')));
 });
 
 test('CI runs every check that can run', () => {

@@ -1,0 +1,148 @@
+/**
+ * Issue #122. A failed command shows the tests that failed, or the end of its output, and nothing
+ * else. Pure, synthetic output only.
+ */
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { failureExcerpt, testSummary } from './excerpt.ts';
+
+const TAP = `TAP version 13
+# Subtest: adds
+ok 1 - adds
+  ---
+  duration_ms: 1.3
+  type: 'test'
+  ...
+# Subtest: subtracts
+not ok 2 - subtracts
+  ---
+  duration_ms: 1.1
+  type: 'test'
+  location: '/work/sample.test.ts:4:1'
+  failureType: 'testCodeFailure'
+  error: |-
+    Expected values to be strictly equal:
+
+    1 !== 2
+
+  code: 'ERR_ASSERTION'
+  stack: |-
+    TestContext.<anonymous> (file:///work/sample.test.ts:4:34)
+    Test.runInAsyncScope (node:async_hooks:214:14)
+    Test.run (node:internal/test_runner/test:1047:25)
+    new Promise (<anonymous>)
+  ...
+# Subtest: group
+    # Subtest: inner
+    not ok 1 - inner
+      ---
+      duration_ms: 2.5
+      type: 'test'
+      location: '/work/sample.test.ts:6:3'
+      failureType: 'testCodeFailure'
+      error: 'boom'
+      ...
+    1..1
+not ok 3 - group
+  ---
+  duration_ms: 2.8
+  type: 'suite'
+  location: '/work/sample.test.ts:5:1'
+  failureType: 'subtestsFailed'
+  error: '1 subtest failed'
+  ...
+# Subtest: later
+ok 4 - later # SKIP
+# Subtest: unfinished
+not ok 5 - unfinished # TODO
+  ---
+  error: 'not written yet'
+  ...
+1..5
+# tests 6
+# suites 1
+# pass 2
+# fail 2
+# cancelled 0
+# skipped 1
+# todo 1
+# duration_ms 204.3
+`;
+
+test('failing tests are shown with their error and location, and nothing that passed', () => {
+  assert.equal(
+    failureExcerpt(TAP, { maxLines: 80 }),
+    `not ok 2 - subtracts
+  location: '/work/sample.test.ts:4:1'
+  failureType: 'testCodeFailure'
+  error: |-
+    Expected values to be strictly equal:
+
+    1 !== 2
+
+  code: 'ERR_ASSERTION'
+  stack: |-
+    TestContext.<anonymous> (file:///work/sample.test.ts:4:34)
+not ok 1 - inner
+  location: '/work/sample.test.ts:6:3'
+  failureType: 'testCodeFailure'
+  error: 'boom'`,
+  );
+});
+
+test('every failing test is named before any detail is cut', () => {
+  const many = Array.from(
+    { length: 6 },
+    (_, n) => `not ok ${n + 1} - case ${n + 1}\n  ---\n  error: 'a'\n  code: 'b'\n  ...`,
+  ).join('\n');
+  const lines = failureExcerpt(many, { maxLines: 8 }).split('\n');
+  assert.deepEqual(lines, [
+    'not ok 1 - case 1',
+    "  error: 'a'",
+    "  code: 'b'",
+    'not ok 2 - case 2',
+    'not ok 3 - case 3',
+    'not ok 4 - case 4',
+    'not ok 5 - case 5',
+    'not ok 6 - case 6',
+  ]);
+  assert.deepEqual(failureExcerpt(many, { maxLines: 2 }).split('\n'), [
+    'not ok 1 - case 1',
+    'not ok 2 - case 2',
+    '(4 more failing tests)',
+  ]);
+});
+
+test('a long error is cut and says how much is missing', () => {
+  const error = Array.from({ length: 40 }, (_, n) => `    line ${n + 1}`).join('\n');
+  const lines = failureExcerpt(`not ok 1 - long\n  ---\n  error: |-\n${error}\n  ...`, {
+    maxLines: 80,
+  }).split('\n');
+  assert.equal(lines.length, 32);
+  assert.equal(lines.at(-2), '    line 29');
+  assert.equal(lines.at(-1), '  (11 more lines)');
+});
+
+test('output that names no failing test is cut to its end, without colour codes', () => {
+  const esc = String.fromCharCode(27);
+  const output = `${Array.from({ length: 10 }, (_, n) => `line ${n + 1}`).join('\n')}\n${esc}[31merror${esc}[0m at the end\n\n`;
+  assert.equal(
+    failureExcerpt(output, { maxLines: 3 }),
+    '(8 earlier lines)\nline 9\nline 10\nerror at the end',
+  );
+  assert.equal(failureExcerpt('one\ntwo\n', { maxLines: 3 }), 'one\ntwo');
+});
+
+test('dropped lines are left out of the end of the output', () => {
+  const output = 'killed a\nkilled b\nsurvived c\nkilled d\nkilled=3 survived=1\n';
+  assert.equal(
+    failureExcerpt(output, { maxLines: 80, drop: /^killed / }),
+    'survived c\nkilled=3 survived=1',
+  );
+});
+
+test('the totals are read from the end of a test run, and a missing total is no summary', () => {
+  assert.deepEqual(testSummary(TAP), { tests: 6, pass: 2, fail: 2, skipped: 1 });
+  assert.equal(testSummary('# tests 6\n# pass 6\n# fail 0\n'), undefined);
+  assert.equal(testSummary('    # tests 6\n# pass 6\n# fail 0\n# skipped 0\n'), undefined);
+});
