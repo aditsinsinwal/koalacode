@@ -3,10 +3,11 @@
  *
  * Reads and writes: the store, through the transaction it is given.
  */
-import { LIMITS, type ResponseOf, type RoomEvent, resolveActor } from '@koalacode/core';
+import { LIMITS, type ResponseOf, type RoomEvent } from '@koalacode/core';
 
 import { findVisible, isVisible, record } from '../record.ts';
-import { need, refuseInput, refuseItem } from '../refusal.ts';
+import { refuseInput, refuseItem } from '../refusal.ts';
+import { actorOf } from '../rules.ts';
 import type { ReadTx, WriteTx } from '../store/store.ts';
 import type { Call } from './route.ts';
 
@@ -17,17 +18,16 @@ export function reportEvents(
 ): ResponseOf<'POST /v1/events'> {
   const { memberId, sessionId } = actor;
   if (sessionId === null) return refuseInput('Koala-Session', 'missing');
-  const known = { sessions: tx.sessions(), subagents: tx.subagents() };
-  const client = known.sessions.get(sessionId)?.client ?? context.client;
+  const client = tx.session(sessionId)?.client ?? context.client;
 
   const recorded = body.events.map((event, index) => {
     const { clientEventId, kind, data, subagentId, correlationId, causationId, model } = event;
     const claim = { memberId, sessionId, subagentId };
-    const reporter = need(resolveActor(claim, known, { allowEnded: true }));
+    const reporter = actorOf(tx, claim, { allowEnded: true });
     if (kind === 'subagent.ended') {
       const field = `events[${index}].data`;
       if (data.sessionId !== sessionId) refuseInput(`${field}.sessionId`, 'not-allowed');
-      if (known.subagents.get(data.subagentId)?.sessionId !== sessionId) {
+      if (tx.subagentChain(data.subagentId)[0]?.sessionId !== sessionId) {
         refuseInput(`${field}.subagentId`, 'not-allowed');
       }
     }

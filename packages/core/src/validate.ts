@@ -94,7 +94,8 @@ const isFolderName = (value: string) =>
 const line = (limit: number) => text(limit, (value) => isOneLine(value) && !isBlank(value));
 const longText = (limit: number) => text(limit, isLongText);
 const filledText = (limit: number) => text(limit, (value) => isLongText(value) && !isBlank(value));
-const id = text(64, (value) => /^[\w-]+$/.test(value));
+/** Members see ids, and a redacted one would no longer name the same thing (D-114, 12). */
+const id = text(64, (value) => /^[\w-]+$/.test(value) && redact(value) === value);
 const code = text(LIMITS.opaque, (value) => /^[\w.~-]+$/.test(value));
 const memberName = text(LIMITS.memberName, (value) => /^[a-z0-9-]+$/.test(value));
 const commit = text(LIMITS.commit.max, (value) => /^[0-9a-f]{7,}$/.test(value));

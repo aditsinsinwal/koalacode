@@ -45,6 +45,8 @@ export type Route<E extends Endpoint> =
       stored?: () => void;
       /** Whether a session that has ended may still send this. */
       allowEnded?: boolean;
+      /** Whether `Koala-Session` and `Koala-Subagent` are not looked at. The person is acting. */
+      ignoreSession?: boolean;
       /** Answers a request whose actor can't be resolved. Without it, that is an error. */
       unresolved?: (failure: Failure<'principalUnresolved'>) => ResponseOf<E>;
     };

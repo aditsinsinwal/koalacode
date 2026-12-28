@@ -1,11 +1,10 @@
 /**
- * KC-110. KC-111. KC-112. KC-113. What can be read and written inside a transaction.
+ * KC-110. KC-111. KC-112. KC-113. KC-114. KC-119. KC-125. What can be read and written inside a transaction.
  *
  * Reads and writes: the store's file, through a `Connection`. The rules are in the database, so there
  * are few checks here (`migrations.ts`).
  */
 import {
-  type AgentClient,
   type Approval,
   type ApprovalRecord,
   type Channel,
@@ -20,12 +19,17 @@ import {
   type RoomEvent,
   type RoomSettings,
   type SaltedHash,
+  SUBAGENT_HOP_LIMIT,
   sealEvent,
   type Timestamp,
   type UnsealedEvent,
 } from '@koalacode/core';
 
 import { type Connection, StoreError } from './connection.ts';
+import { MemoryReads, MemoryWrites } from './memory.ts';
+
+/** How long a lease that ended is kept: 7 days (D-116, 4). */
+export const ENDED_LEASES_KEPT_MS = 7 * 86_400_000;
 
 /** What the store knows about a token. It has only the hash. */
 export interface KnownToken {
@@ -56,18 +60,29 @@ export interface CountedCall {
 export interface ReadTx {
   /** The clock's time, or that of the last event if it is later. The same for the whole transaction. */
   readonly now: Timestamp;
+  /** The goal, decisions, tasks, handoffs and nudges, with the private ones. */
+  readonly memory: MemoryReads;
   room(): { id: Id; settings: RoomSettings } | null;
   member(id: Id): Member | null;
   /** In the order they were added. */
   members(): Member[];
   sessions(): ReadonlyMap<Id, KnownSession>;
   subagents(): ReadonlyMap<Id, KnownSubagent>;
+  session(id: Id): KnownSession | null;
+  /** Those of one member that have not ended, by id. */
+  openSessions(memberId: Id): KnownSession[];
+  /** This sub-agent and those above it, as far up as core looks. Empty when it is unknown. */
+  subagentChain(id: Id): KnownSubagent[];
   /** An unknown session counts as private. */
   channelOf(sessionId: Id): Channel;
   event(id: Id): RoomEvent | null;
   /** Oldest first. `null` when there is no event `after`. The limit is at least 1. */
   events(page: { after: Id | null; limit: number }): RoomEvent[] | null;
+  /** Newest first. `null` when there is no event `before`. The limit is at least 1. */
+  eventsBefore(page: { before: Id | null; limit: number }): RoomEvent[] | null;
   lastHash(): string | null;
+  /** As they were. Oldest first, for at least 7 days. */
+  endedLeases(): Lease[];
   /** For core's arbiter. Includes expired leases. */
   leaseTable(): LeaseTable;
   /** All of them, in the order they were asked for, then by id. */
@@ -85,9 +100,12 @@ export interface ReadTx {
   token(hash: string): KnownToken | null;
   /** How many of a member's tokens can still be used. */
   usableTokens(memberId: Id): number;
+  /** A secret. `null` before the room is made. */
+  key(name: 'hash_salt'): string | null;
 }
 
 export interface WriteTx extends ReadTx {
+  readonly memory: MemoryWrites;
   /** Works once. */
   createRoom(room: { id: Id; settings: RoomSettings }): void;
   saveSettings(settings: RoomSettings): void;
@@ -97,6 +115,8 @@ export interface WriteTx extends ReadTx {
   /** The channel is `shared` unless it says otherwise. */
   addSession(session: KnownSession, channel?: Channel): void;
   endSession(id: Id): void;
+  /** Opens it again. Its channel stays when `channel` is `null`. */
+  resumeSession(id: Id, channel: Channel | null): void;
   addSubagent(subagent: KnownSubagent): void;
   /** Sets `ts` to `now`, redacts, seals and stores the event. Returns what was stored. */
   append(event: Omit<UnsealedEvent, 'ts'>): RoomEvent;
@@ -125,6 +145,29 @@ export interface WriteTx extends ReadTx {
   /** Works once for each name. */
   addKey(name: 'hash_salt', value: string): void;
 }
+
+interface SessionRow extends Omit<KnownSession, 'ended'> {
+  ended: 0 | 1;
+}
+const SESSIONS = 'select id as sessionId, client, member_id as memberId, ended from sessions';
+
+const sessionFrom = ({ sessionId, client, memberId, ended }: SessionRow): KnownSession => ({
+  sessionId,
+  client,
+  memberId,
+  ended: ended === 1,
+});
+
+interface SubagentRow {
+  id: Id;
+  sessionId: Id;
+  parentId: Id | null;
+}
+const subagentFrom = ({ id, sessionId, parentId }: SubagentRow): KnownSubagent => ({
+  subagentId: id,
+  sessionId,
+  parentSubagentId: parentId,
+});
 
 interface MemberRow extends Omit<Member, 'caps'> {
   toolCallsPerDay: number | null;
@@ -199,11 +242,13 @@ const dayOf = (time: Timestamp): string => time.slice(0, 10);
 
 export class Reads implements ReadTx {
   readonly now: Timestamp;
+  readonly memory: MemoryReads;
   protected readonly db: Connection;
 
   constructor(db: Connection, now: Timestamp) {
     this.db = db;
     this.now = now;
+    this.memory = new MemoryReads(db);
   }
 
   room() {
@@ -222,27 +267,43 @@ export class Reads implements ReadTx {
   }
 
   sessions(): ReadonlyMap<Id, KnownSession> {
-    const rows = this.db.all<{ id: Id; client: AgentClient; memberId: Id; ended: 0 | 1 }>(
-      'select id, client, member_id as memberId, ended from sessions',
-    );
-    return new Map(
-      rows.map(({ id, client, memberId, ended }) => [
-        id,
-        { sessionId: id, client, memberId, ended: ended === 1 },
-      ]),
-    );
+    const sessions = this.db.all<SessionRow>(SESSIONS).map(sessionFrom);
+    return new Map(sessions.map((session) => [session.sessionId, session]));
   }
 
   subagents(): ReadonlyMap<Id, KnownSubagent> {
-    const rows = this.db.all<{ id: Id; sessionId: Id; parentId: Id | null }>(
-      'select id, session_id as sessionId, parent_id as parentId from subagents',
-    );
-    return new Map(
-      rows.map(({ id, sessionId, parentId }) => [
+    const subagents = this.db
+      .all<SubagentRow>('select id, session_id as sessionId, parent_id as parentId from subagents')
+      .map(subagentFrom);
+    return new Map(subagents.map((subagent) => [subagent.subagentId, subagent]));
+  }
+
+  session(id: Id): KnownSession | null {
+    const row = this.db.get<SessionRow>(`${SESSIONS} where id = ?`, id);
+    return row === undefined ? null : sessionFrom(row);
+  }
+
+  openSessions(memberId: Id): KnownSession[] {
+    return this.db
+      .all<SessionRow>(`${SESSIONS} where member_id = ? and ended = 0 order by id`, memberId)
+      .map(sessionFrom);
+  }
+
+  subagentChain(id: Id): KnownSubagent[] {
+    return this.db
+      .all<SubagentRow>(
+        `with recursive chain (id, sessionId, parentId) as (
+           select id, session_id, parent_id from subagents where id = ?
+           union
+           select above.id, above.session_id, above.parent_id
+           from chain join subagents as above on above.id = chain.parentId
+           limit ?
+         )
+         select id, sessionId, parentId from chain`,
         id,
-        { subagentId: id, sessionId, parentSubagentId: parentId },
-      ]),
-    );
+        SUBAGENT_HOP_LIMIT,
+      )
+      .map(subagentFrom);
   }
 
   channelOf(sessionId: Id): Channel {
@@ -259,26 +320,34 @@ export class Reads implements ReadTx {
   }
 
   events({ after, limit }: { after: Id | null; limit: number }): RoomEvent[] | null {
-    // SQLite takes a negative limit as none at all.
-    if (!Number.isSafeInteger(limit) || limit < 1) this.db.fail(new StoreError('invariant'));
-    let seq = 0;
-    if (after !== null) {
-      const row = this.db.get<{ seq: number }>('select seq from events where event_id = ?', after);
-      if (row === undefined) return null;
-      seq = row.seq;
-    }
-    return this.db
-      .all<{ body: string }>(
-        'select body from events where seq > ? order by seq limit ?',
-        seq,
-        limit,
-      )
-      .map(({ body }) => JSON.parse(body) as RoomEvent);
+    const seq = after === null ? 0 : this.#seqOf(after);
+    if (seq === null) return null;
+    return this.#eventPage(
+      'select body from events where seq > ? order by seq limit ?',
+      seq,
+      limit,
+    );
+  }
+
+  eventsBefore({ before, limit }: { before: Id | null; limit: number }): RoomEvent[] | null {
+    const seq = before === null ? Number.MAX_SAFE_INTEGER : this.#seqOf(before);
+    if (seq === null) return null;
+    return this.#eventPage(
+      'select body from events where seq < ? order by seq desc limit ?',
+      seq,
+      limit,
+    );
   }
 
   lastHash(): string | null {
     const row = this.db.get<{ hash: string | null }>('select last_hash as hash from head');
     return row?.hash ?? null;
+  }
+
+  endedLeases(): Lease[] {
+    return this.db
+      .all<{ lease: string }>('select lease from ended_leases order by ended_at, id')
+      .map(({ lease }) => JSON.parse(lease) as Lease);
   }
 
   leaseTable(): LeaseTable {
@@ -355,12 +424,37 @@ export class Reads implements ReadTx {
     return row?.count ?? 0;
   }
 
+  key(name: string): string | null {
+    const row = this.db.get<{ value: string }>('select value from keys where name = ?', name);
+    return row?.value ?? null;
+  }
+
+  #seqOf(id: Id): number | null {
+    const row = this.db.get<{ seq: number }>('select seq from events where event_id = ?', id);
+    return row?.seq ?? null;
+  }
+
+  #eventPage(sql: string, seq: number, limit: number): RoomEvent[] {
+    // SQLite takes a negative limit as none at all.
+    if (!Number.isSafeInteger(limit) || limit < 1) this.db.fail(new StoreError('invariant'));
+    return this.db
+      .all<{ body: string }>(sql, seq, limit)
+      .map(({ body }) => JSON.parse(body) as RoomEvent);
+  }
+
   protected lastFence(): number {
     return this.db.get<{ fence: number }>('select last_fence as fence from head')?.fence ?? 0;
   }
 }
 
 export class Writes extends Reads implements WriteTx {
+  override readonly memory: MemoryWrites;
+
+  constructor(db: Connection, now: Timestamp) {
+    super(db, now);
+    this.memory = new MemoryWrites(db);
+  }
+
   createRoom({ id, settings }: { id: Id; settings: RoomSettings }): void {
     this.db.runOne(
       'insert into room (only_row, id, settings) values (1, ?, ?)',
@@ -405,6 +499,14 @@ export class Writes extends Reads implements WriteTx {
     this.db.runOne('update sessions set ended = 1 where id = ?', id);
   }
 
+  resumeSession(id: Id, channel: Channel | null): void {
+    this.db.runOne(
+      'update sessions set ended = 0, channel = ifnull(?, channel) where id = ?',
+      channel,
+      id,
+    );
+  }
+
   addSubagent({ subagentId, sessionId, parentSubagentId }: KnownSubagent): void {
     this.db.runOne(
       'insert into subagents (id, session_id, parent_id) values (?, ?, ?)',
@@ -427,6 +529,7 @@ export class Writes extends Reads implements WriteTx {
     const ids = [...ended, ...changed.map(({ id }) => id)];
     // The globs of a lease that is listed twice would be mixed up.
     if (new Set(ids).size !== ids.length) this.db.fail(new StoreError('invariant'));
+    if (ended.length > 0) this.#keepEnded(new Set(ended));
     // A glob may move between these leases, so none of them keeps its globs while they are written.
     for (const id of ids) this.db.run('delete from lease_globs where lease_id = ?', id);
     for (const id of ended) this.db.runOne('delete from leases where id = ?', id);
@@ -514,6 +617,18 @@ export class Writes extends Reads implements WriteTx {
 
   addKey(name: string, value: string): void {
     this.db.runOne('insert into keys (name, value) values (?, ?)', name, value);
+  }
+
+  /** Before the leases change. Deletes those that were kept long enough. */
+  #keepEnded(ids: ReadonlySet<Id>): void {
+    const oldest = new Date(Date.parse(this.now) - ENDED_LEASES_KEPT_MS).toISOString();
+    this.db.run('delete from ended_leases where ended_at < ?', oldest);
+    for (const lease of this.leaseTable().leases.filter(({ id }) => ids.has(id))) {
+      this.db.runOne(
+        'insert into ended_leases (lease, ended_at) values (?, ?)',
+        ...[JSON.stringify(lease), this.now],
+      );
+    }
   }
 
   #saveLease(lease: Lease): void {

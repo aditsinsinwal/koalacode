@@ -26,7 +26,7 @@ per token, and loopback by default. This record fills in the rest.
    Requests without a valid token are limited per address: 20 at once, then one every 3 seconds.
    The counts are kept in memory, for at most 5,000 addresses. `GET /v1/health` is not counted.
 8. **The server listens on loopback.** Any other address needs a flag that says the network is private and
-   encrypted (brief §9). The server has no HTTPS of its own.
+   encrypted (brief §9), or a certificate for HTTPS (D-118).
 9. **Web pages from elsewhere can't use the API.** The server allows only its own origin, and refuses a request whose `Host` is a name
    it doesn't expect. Otherwise a page could reach a loopback server through DNS.
 10. **A revoked member stays a member** without tokens, and can get a new invite. The contract has no other state for
@@ -38,11 +38,9 @@ per token, and loopback by default. This record fills in the rest.
 
 - A request refused before its token is checked, for its `Host` or its body, isn't counted against its address.
 - An endpoint that isn't built yet answers `roomUnreachable`.
-- A proxy on the same machine makes calls from elsewhere look local, so the setup code would work through it.
-  Make the room before starting one.
+- A proxy on the same machine makes calls from elsewhere look local, so the setup code would work through it. Such a
+  proxy isn't supported (D-118).
 - The key for `callHash` is in the store in clear, because each session needs it.
-- Revoking a member doesn't end their agent sessions yet. They can't be used without a token, but a new invite
-  would bring them back. KC-114 ends them.
 
 ## Considered
 

@@ -308,6 +308,7 @@ export async function raw(
  */
 export function atOnce(
   requests: {
+    method?: string;
     room: Pick<Running, 'port' | 'answers'>;
     path: string;
     token?: string;
@@ -509,9 +510,9 @@ export const revoke = (room: Room, id: Id, token = room.owner.token) =>
 export const probe = (room: Running, token: string, headers: HeaderValues = {}) =>
   call(room, 'GET /v1/goal', { token, headers });
 
-/** The token works, as far as an endpoint of a later task can show it. */
+/** The token works. */
 export const works = async (room: Running, token: string) =>
-  refused(await probe(room, token), notYet, 'the token works');
+  assert.equal((await probe(room, token)).status, 200, 'the token works');
 
 /** The whole log, which has to be an unbroken chain. */
 export function events(room: Running): RoomEvent[] {

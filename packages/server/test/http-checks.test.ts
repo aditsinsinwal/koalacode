@@ -1,7 +1,7 @@
-/** KC-111. Every endpoint of the contract behind the same checks, and the order of those checks. */
+/** KC-111. KC-114. Every endpoint of the contract behind the same checks, and the order of those checks. */
 import assert from 'node:assert/strict';
 import { StatementSync } from 'node:sqlite';
-import { test } from 'node:test';
+import { type TestContext, test } from 'node:test';
 
 import {
   API_VERSION,
@@ -16,7 +16,7 @@ import {
 } from '@koalacode/core';
 
 import { EXAMPLES } from '../../core/test/api-examples.ts';
-import { denied } from './decide-helpers.ts';
+import { accept, denied, did, handOff, markRead, newTeam, nudge } from './decide-helpers.ts';
 import { dump } from './helpers.ts';
 import {
   type Answer,
@@ -30,6 +30,7 @@ import {
   newRoom,
   noEndpoint,
   notYet,
+  ok,
   type Person,
   probe,
   type RawOptions,
@@ -43,6 +44,11 @@ import {
 const OPEN: Endpoint[] = ['GET /v1/health', 'POST /v1/room', 'POST /v1/join'];
 /** The endpoints with a token that have an answer. The others are for later tasks. */
 const ANSWERED: Endpoint[] = [
+  'GET /v1/brief',
+  'GET /v1/status',
+  'POST /v1/sessions',
+  'POST /v1/sessions/{id}/subagents',
+  'POST /v1/sessions/{id}/end',
   'POST /v1/decide',
   'POST /v1/events',
   'GET /v1/events',
@@ -54,6 +60,19 @@ const ANSWERED: Endpoint[] = [
   'GET /v1/approvals/{id}',
   'POST /v1/approvals',
   'POST /v1/approvals/{id}/decision',
+  'GET /v1/goal',
+  'PUT /v1/goal',
+  'GET /v1/decisions',
+  'POST /v1/decisions',
+  'GET /v1/tasks',
+  'POST /v1/tasks',
+  'PATCH /v1/tasks/{id}',
+  'GET /v1/handoffs',
+  'POST /v1/handoffs',
+  'POST /v1/handoffs/{id}/accept',
+  'GET /v1/nudges',
+  'POST /v1/nudges',
+  'POST /v1/nudges/read',
   'POST /v1/members',
   'POST /v1/members/{id}/invites',
   'POST /v1/members/{id}/revoke',
@@ -61,11 +80,17 @@ const ANSWERED: Endpoint[] = [
 const GUARDED = (Object.keys(ENDPOINTS) as Endpoint[]).filter((name) => !OPEN.includes(name));
 
 /** Calls an endpoint with the contract's own example as the body. */
-const example = (room: Room, endpoint: Endpoint, token?: string, session?: string) =>
+const example = (
+  room: Room,
+  endpoint: Endpoint,
+  token?: string,
+  session?: string,
+  subagent?: string,
+) =>
   call(room, endpoint, {
     body: EXAMPLES[endpoint].request as never,
     ...(token === undefined ? {} : { token }),
-    headers: { 'Koala-Session': session },
+    headers: { 'Koala-Session': session, 'Koala-Subagent': subagent },
   });
 
 function addSession(room: Room, sessionId: string, { id }: Person, ended = false): void {
@@ -94,34 +119,47 @@ test('every endpoint needs a token, except the open ones', async (t) => {
 });
 
 /** What core says about this role, and otherwise that the endpoint is for a later task. */
-async function checksRole(room: Room, person: Person, role: Role, session?: string) {
-  const principal: Principal = session ? `agent:codex:${session}` : `human:${person.id}`;
+async function checksRole(
+  room: Room,
+  person: Person,
+  role: Role,
+  session?: string,
+  subagent?: string,
+) {
+  const agent: Principal = `agent:codex:${session}`;
+  const inside: Principal = subagent ? `subagent:codex:${subagent}` : agent;
+  const principal = session ? inside : (`human:${person.id}` as const);
   for (const endpoint of GUARDED) {
     const gate = checkEndpoint(endpoint, role, principal);
     if (gate.ok && ANSWERED.includes(endpoint)) continue;
-    const answer = await example(room, endpoint, person.token, session);
+    const answer = await example(room, endpoint, person.token, session, subagent);
     refused(answer, gate.ok ? notYet : failureOf(gate), `${endpoint} as ${role}`);
   }
 }
 
 for (const role of ROLES) {
-  test(`every endpoint as a person and as an agent: ${role}`, async (t) => {
+  test(`every endpoint as a person, an agent and a sub-agent: ${role}`, async (t) => {
     const room = await newRoom(t);
     const person = await joined(room, 'ana', role);
     addSession(room, 's_ana', person);
+    const subagent = { subagentId: 'a_ana', sessionId: 's_ana', parentSubagentId: null };
+    room.store().write((tx) => tx.addSubagent(subagent));
     await changesNothing(room, async () => {
       await checksRole(room, person, role);
       await checksRole(room, person, role, 's_ana');
+      await checksRole(room, person, role, 's_ana', 'a_ana');
     });
   });
 }
 
+/** Its body names the session (D-114). */
+const START: Endpoint = 'POST /v1/sessions';
 /** These answer a session that has ended. */
-const LATE: Endpoint[] = ['POST /v1/events'];
+const LATE: Endpoint[] = ['POST /v1/events', 'POST /v1/sessions/{id}/end'];
 
 for (const [reason, session, exceptions] of [
-  ['unknown-session', 's_nobody', []],
-  ['session-ended', 's_ended', LATE],
+  ['unknown-session', 's_nobody', [START]],
+  ['session-ended', 's_ended', [START, ...LATE]],
 ] as const) {
   test(`every endpoint refuses a session: ${reason}`, async (t) => {
     const room = await newRoom(t);
@@ -169,7 +207,7 @@ test('an actor that cannot be resolved is never taken for the person', async (t)
     refused(await call(room, 'POST /v1/members', { token, body, headers }), failure, hint);
   }
   const deepest = { 'Koala-Session': 's_mine', 'Koala-Subagent': 'a_8' };
-  refused(await probe(room, token, deepest), notYet);
+  ok(await probe(room, token, deepest));
   refused(await call(room, 'POST /v1/members', { token, body, headers: deepest }), {
     code: 'roleDenied',
     params: { reason: 'person-only' },
@@ -241,7 +279,7 @@ test('the version is checked everywhere but for health', async (t) => {
     assert.equal((await call(room, 'GET /v1/health', { headers })).status, 200);
   }
   for (const version of ['1.0', API_VERSION]) {
-    refused(await probe(room, token, { 'Koala-Version': version }), notYet);
+    ok(await probe(room, token, { 'Koala-Version': version }));
   }
 });
 
@@ -273,9 +311,8 @@ test('the other headers are checked as core says', async (t) => {
   }
 });
 
-test('the checks and the answer share one transaction', async (t) => {
-  const room = await newRoom(t);
-  const viewer = await joined(room, 'ana', 'viewer');
+/** Returns the transactions that began since it was last asked. */
+function watchBegins(t: TestContext): () => string[] {
   const begins: string[] = [];
   const run = StatementSync.prototype.run;
   t.mock.method(
@@ -286,16 +323,37 @@ test('the checks and the answer share one transaction', async (t) => {
       return run.apply(this, values);
     },
   );
-  const body = { name: 'kim', role: 'viewer' } as const;
-  const { token } = room.owner;
-  assert.equal((await call(room, 'POST /v1/members', { token, body })).status, 200);
-  assert.deepEqual(begins.splice(0), ['begin immediate']);
-  // A check that refuses is in the same one.
-  const role = failureOf(checkEndpoint('POST /v1/members', 'viewer', `human:${viewer.id}`));
-  refused(await call(room, 'POST /v1/members', { token: viewer.token, body }), role);
-  assert.deepEqual(begins.splice(0), ['begin immediate']);
-  assert.equal((await call(room, 'GET /v1/health')).status, 200);
-  assert.deepEqual(begins, ['begin']);
+  return () => begins.splice(0);
+}
+/** A write takes the lock before it checks, so nothing can change between its checks and its answer. */
+const oneFor = (endpoint: Endpoint) => [endpoint.startsWith('GET ') ? 'begin' : 'begin immediate'];
+
+test('the checks and the answer of every endpoint share one transaction', async (t) => {
+  const room = await newRoom(t);
+  const viewer = await joined(room, 'ana', 'viewer');
+  const begun = watchBegins(t);
+  // Some succeed. A check refuses others, or the handler does, because no item has this id.
+  for (const endpoint of [...OPEN, ...ANSWERED]) {
+    for (const token of [room.owner.token, viewer.token]) {
+      await example(room, endpoint, token);
+      assert.deepEqual(begun(), oneFor(endpoint), endpoint);
+    }
+  }
+});
+
+test('a write to an item that exists is one transaction too', async (t) => {
+  const room = await newTeam(t);
+  const { ana, owner } = room;
+  const task = await did(room, owner, 'POST /v1/tasks', { body: { title: 'A task' } });
+  const handoff = ok(await handOff(room, owner, ana));
+  const note = ok(await nudge(room, owner, ana));
+  const begun = watchBegins(t);
+  await did(room, ana, 'PATCH /v1/tasks/{id}', { id: task.id, body: { state: 'done' } });
+  assert.deepEqual(begun(), ['begin immediate']);
+  ok(await accept(room, ana, handoff.id));
+  assert.deepEqual(begun(), ['begin immediate']);
+  await markRead(room, ana, [note.id]);
+  assert.deepEqual(begun(), ['begin immediate']);
 });
 
 // The order. Each request is wrong in two ways, and the first check answers.

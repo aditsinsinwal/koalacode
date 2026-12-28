@@ -18,11 +18,15 @@ test('the server uses only node:http, node:crypto and core', () => {
   assert.ok(modules.some(({ file }) => file === 'server.ts'));
   assert.ok(modules.some(({ file }) => file === 'index.ts'));
   const allowed = /^(?:node:http|node:crypto|@koalacode\/core|\.{1,2}\/.+)$/;
+  const also: Record<string, string[]> = {
+    'server.ts': ['node:https'],
+    'start.ts': ['node:fs', 'node:net', 'node:path', 'node:util'],
+  };
   for (const { file, text } of modules) {
     // Types leave nothing behind when the code runs.
     const code = text.replace(/^(?:import|export) type [\s\S]*?;$/gm, '');
     for (const [, name = ''] of code.matchAll(/(?:\bfrom|\bimport)\s*\(?\s*['"]([^'"]+)['"]/g)) {
-      assert.match(name, allowed, file);
+      if (!also[file]?.includes(name)) assert.match(name, allowed, file);
     }
   }
   const text = readFileSync(join(src, '..', 'package.json'), 'utf8');
@@ -34,7 +38,8 @@ test('it never prints, and never calls anyone', () => {
   assert.ok(modules.length > 0);
   for (const { file, text } of modules) {
     const code = text.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, '');
-    assert.doesNotMatch(code, /\bconsole\b|\bprocess\.(?:stdout|stderr)\b/, file);
+    if (file !== 'main.ts')
+      assert.doesNotMatch(code, /\bconsole\b|\bprocess\.(?:stdout|stderr)\b/, file);
     assert.doesNotMatch(
       code,
       /\bfetch\(|\bhttp\.(?:request|get)\(|\{[^}]*\brequest\b[^}]*\} from/,
