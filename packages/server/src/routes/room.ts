@@ -5,7 +5,7 @@
  */
 import type { Member, ResponseOf } from '@koalacode/core';
 
-import { issueToken, newId, newSalt, type SetupCode } from '../access.ts';
+import { issueToken, newId, type SetupCode } from '../access.ts';
 import { person, record } from '../record.ts';
 import { refuseInput, refuseToken } from '../refusal.ts';
 import { storedRoomName } from '../rules.ts';
@@ -31,7 +31,6 @@ export const createRoom =
       joinedAt: tx.now,
     };
     tx.createRoom(room);
-    tx.addKey('hash_salt', newSalt());
     tx.addMember(owner);
     const token = issueToken(tx, owner.id);
     const by = { actor: person(owner.id), context };

@@ -1,5 +1,5 @@
 /**
- * KC-130. KC-137. Pure. What the dashboard's pages are made of: their addresses, the frame around each, and the
+ * KC-130. KC-137. KC-139. Pure. What the dashboard's pages are made of: their addresses, the frame around each, and the
  * parts that they share (D-124, 11).
  *
  * Reads: only its arguments.
@@ -24,6 +24,7 @@ export const APPROVALS = '/dashboard/approvals';
 export const TASKS = '/dashboard/tasks';
 export const HANDOFFS = '/dashboard/handoffs';
 export const ACTIVITY = '/dashboard/activity';
+export const SETTINGS = '/dashboard/settings';
 export const STYLE = '/dashboard/style.css';
 
 const NAVIGATION = [
@@ -32,6 +33,7 @@ const NAVIGATION = [
   [TASKS, 'Tasks'],
   [HANDOFFS, 'Handoffs'],
   [ACTIVITY, 'Activity'],
+  [SETTINGS, 'Settings'],
 ] as const;
 
 /** What a page for a member is made from. `form` is the session's form token. */
