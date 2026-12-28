@@ -29,6 +29,7 @@ import { revokeCommand } from './revoke.ts';
 import { detectSession, type Session } from './session.ts';
 import { taskCommand } from './task.ts';
 import { transferCommands } from './transfer.ts';
+import { watchCommands } from './watch.ts';
 
 export interface Io {
   env: NodeJS.ProcessEnv;
@@ -62,6 +63,9 @@ export interface Context {
   session: Session | null;
   /** The terminal's width, when the output reaches one. */
   columns?: number | undefined;
+  /** For a command that writes while it runs, such as `koala watch`. Tokens are hidden. */
+  stdout?: ((text: string) => void) | undefined;
+  stderr?: ((text: string) => void) | undefined;
   /** How long to wait for the room, when not the command's own default. */
   timeoutMs?: number | undefined;
 }
@@ -184,6 +188,7 @@ export const COMMANDS: readonly Command[] = [
   ...memoryCommands,
   ...transferCommands,
   taskCommand,
+  ...watchCommands,
 ];
 
 async function dispatch(argv: string[], io: Io, commands: Command[]): Promise<Outcome> {
@@ -260,6 +265,8 @@ async function dispatch(argv: string[], io: Io, commands: Command[]): Promise<Ou
     session,
     prompt: createPrompt(given, given['json'] ? null : io.ask),
     columns: io.columns,
+    stdout: (text) => io.stdout(redact(text)),
+    stderr: (text) => io.stderr(redact(text)),
     timeoutMs: io.timeoutMs,
   });
 }
