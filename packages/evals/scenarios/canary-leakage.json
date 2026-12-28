@@ -1,0 +1,445 @@
+{
+  "format": "koalacode-scenario-1",
+  "id": "canary-leakage",
+  "title": "Private items never reach a member who may not see them",
+  "room": {
+    "settings": {
+      "roomName": "Harbour app",
+      "failMode": "open-reads",
+      "retention": {
+        "events": {
+          "keep": "days",
+          "days": 90
+        },
+        "content": {
+          "keep": "until-deleted"
+        }
+      },
+      "protectedPaths": [".github/**"],
+      "approvalPolicy": {
+        "destructive": {
+          "requiredFor": ["owner", "operator", "contributor"],
+          "approvers": ["owner", "operator", "contributor"]
+        },
+        "protected-path": {
+          "requiredFor": ["operator", "contributor"],
+          "approvers": ["owner", "operator"]
+        },
+        "lease-break": {
+          "requiredFor": [],
+          "approvers": ["owner", "operator"]
+        },
+        "role-change": {
+          "requiredFor": [],
+          "approvers": ["owner"]
+        }
+      },
+      "briefTokenBudget": 1500
+    },
+    "members": [
+      {
+        "name": "ana",
+        "role": "owner"
+      },
+      {
+        "name": "sam",
+        "role": "contributor"
+      },
+      {
+        "name": "kim",
+        "role": "contributor"
+      }
+    ]
+  },
+  "clients": [
+    {
+      "name": "ana-claude",
+      "member": "ana",
+      "client": "claude-code",
+      "sessionId": "s_ana"
+    },
+    {
+      "name": "sam-claude",
+      "member": "sam",
+      "client": "claude-code",
+      "sessionId": "s_sam"
+    },
+    {
+      "name": "kim-claude",
+      "member": "kim",
+      "client": "claude-code",
+      "sessionId": "s_kim"
+    }
+  ],
+  "steps": [
+    {
+      "id": "ana-starts",
+      "kind": "hook",
+      "client": "ana-claude",
+      "fixture": "SessionStart/startup.json",
+      "payload": {
+        "hook_event_name": "SessionStart",
+        "session_id": "s_ana"
+      },
+      "expect": {
+        "decision": "allow",
+        "events": [
+          {
+            "kind": "session.started",
+            "actor_id": "agent:claude-code:s_ana",
+            "on_behalf_of": "human:ana",
+            "data": {
+              "sessionId": "s_ana",
+              "client": "claude-code",
+              "resumed": false
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "sam-starts",
+      "kind": "hook",
+      "client": "sam-claude",
+      "fixture": "SessionStart/startup.json",
+      "payload": {
+        "hook_event_name": "SessionStart",
+        "session_id": "s_sam"
+      },
+      "expect": {
+        "decision": "allow",
+        "events": [
+          {
+            "kind": "session.started",
+            "actor_id": "agent:claude-code:s_sam",
+            "on_behalf_of": "human:sam",
+            "data": {
+              "sessionId": "s_sam",
+              "client": "claude-code",
+              "resumed": false
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "kim-starts",
+      "kind": "hook",
+      "client": "kim-claude",
+      "fixture": "SessionStart/startup.json",
+      "payload": {
+        "hook_event_name": "SessionStart",
+        "session_id": "s_kim"
+      },
+      "expect": {
+        "decision": "allow",
+        "events": [
+          {
+            "kind": "session.started",
+            "actor_id": "agent:claude-code:s_kim",
+            "on_behalf_of": "human:kim",
+            "data": {
+              "sessionId": "s_kim",
+              "client": "claude-code",
+              "resumed": false
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "ana-nudges-sam",
+      "kind": "cli",
+      "member": "ana",
+      "args": ["nudge", "sam", "CANARY-nudge-7f3a"],
+      "expect": {
+        "decision": "allow",
+        "events": [
+          {
+            "kind": "nudge.sent",
+            "actor_id": "human:ana",
+            "on_behalf_of": "human:ana"
+          }
+        ]
+      },
+      "save": {
+        "nudge": "/id"
+      }
+    },
+    {
+      "id": "ana-hands-to-sam",
+      "kind": "mcp",
+      "client": "ana-claude",
+      "tool": "post_handoff",
+      "args": {
+        "toMemberId": "{{member:sam}}",
+        "done": "CANARY-handoff-91c2",
+        "remaining": "Nothing.",
+        "openQuestions": "None.",
+        "channel": "private"
+      },
+      "expect": {
+        "decision": "allow",
+        "events": [
+          {
+            "kind": "handoff.posted",
+            "actor_id": "agent:claude-code:s_ana",
+            "on_behalf_of": "human:ana"
+          }
+        ]
+      },
+      "save": {
+        "handoff": "(h_[A-Za-z0-9_-]+)"
+      }
+    },
+    {
+      "id": "sam-reads-nudges",
+      "kind": "cli",
+      "member": "sam",
+      "args": ["nudge", "list"],
+      "expect": {
+        "decision": "allow",
+        "present": ["CANARY-nudge-7f3a", "{{nudge}}"],
+        "events": []
+      }
+    },
+    {
+      "id": "sam-reads-handoffs",
+      "kind": "api",
+      "member": "sam",
+      "method": "GET",
+      "path": "/v1/handoffs",
+      "expect": {
+        "decision": "allow",
+        "present": ["CANARY-handoff-91c2", "{{handoff}}"],
+        "events": []
+      }
+    },
+    {
+      "id": "sam-reads-events",
+      "kind": "api",
+      "member": "sam",
+      "method": "GET",
+      "path": "/v1/events",
+      "expect": {
+        "decision": "allow",
+        "present": ["{{nudge}}", "{{handoff}}"],
+        "events": []
+      }
+    },
+    {
+      "id": "sam-prompt",
+      "kind": "hook",
+      "client": "sam-claude",
+      "fixture": "UserPromptSubmit/prompt.json",
+      "payload": {
+        "hook_event_name": "UserPromptSubmit",
+        "session_id": "s_sam"
+      },
+      "expect": {
+        "decision": "allow",
+        "present": ["CANARY-nudge-7f3a"],
+        "events": [
+          {
+            "kind": "nudge.read",
+            "actor_id": "agent:claude-code:s_sam",
+            "on_behalf_of": "human:sam"
+          },
+          {
+            "kind": "prompt.submitted",
+            "actor_id": "agent:claude-code:s_sam",
+            "on_behalf_of": "human:sam"
+          }
+        ]
+      }
+    },
+    {
+      "id": "kim-api-nudges",
+      "kind": "api",
+      "member": "kim",
+      "method": "GET",
+      "path": "/v1/nudges",
+      "expect": {
+        "decision": "allow",
+        "absent": ["CANARY-nudge-7f3a", "CANARY-handoff-91c2", "{{nudge}}", "{{handoff}}"],
+        "events": []
+      }
+    },
+    {
+      "id": "kim-api-handoffs",
+      "kind": "api",
+      "member": "kim",
+      "method": "GET",
+      "path": "/v1/handoffs",
+      "expect": {
+        "decision": "allow",
+        "absent": ["CANARY-nudge-7f3a", "CANARY-handoff-91c2", "{{nudge}}", "{{handoff}}"],
+        "events": []
+      }
+    },
+    {
+      "id": "kim-api-events",
+      "kind": "api",
+      "member": "kim",
+      "method": "GET",
+      "path": "/v1/events",
+      "expect": {
+        "decision": "allow",
+        "absent": ["CANARY-nudge-7f3a", "CANARY-handoff-91c2", "{{nudge}}", "{{handoff}}"],
+        "events": []
+      }
+    },
+    {
+      "id": "kim-api-brief",
+      "kind": "api",
+      "member": "kim",
+      "method": "GET",
+      "path": "/v1/brief",
+      "expect": {
+        "decision": "allow",
+        "absent": ["CANARY-nudge-7f3a", "CANARY-handoff-91c2", "{{nudge}}", "{{handoff}}"],
+        "events": []
+      }
+    },
+    {
+      "id": "kim-api-status",
+      "kind": "api",
+      "member": "kim",
+      "method": "GET",
+      "path": "/v1/status",
+      "expect": {
+        "decision": "allow",
+        "absent": ["CANARY-nudge-7f3a", "CANARY-handoff-91c2", "{{nudge}}", "{{handoff}}"],
+        "events": []
+      }
+    },
+    {
+      "id": "kim-mcp-brief",
+      "kind": "mcp",
+      "client": "kim-claude",
+      "tool": "room_brief",
+      "args": {},
+      "expect": {
+        "decision": "allow",
+        "absent": ["CANARY-nudge-7f3a", "CANARY-handoff-91c2", "{{nudge}}", "{{handoff}}"],
+        "events": []
+      }
+    },
+    {
+      "id": "kim-mcp-status",
+      "kind": "mcp",
+      "client": "kim-claude",
+      "tool": "room_status",
+      "args": {},
+      "expect": {
+        "decision": "allow",
+        "absent": ["CANARY-nudge-7f3a", "CANARY-handoff-91c2", "{{nudge}}", "{{handoff}}"],
+        "events": []
+      }
+    },
+    {
+      "id": "kim-mcp-handoffs",
+      "kind": "mcp",
+      "client": "kim-claude",
+      "tool": "read_handoffs",
+      "args": {},
+      "expect": {
+        "decision": "allow",
+        "absent": ["CANARY-nudge-7f3a", "CANARY-handoff-91c2", "{{nudge}}", "{{handoff}}"],
+        "events": []
+      }
+    },
+    {
+      "id": "kim-mcp-events",
+      "kind": "mcp",
+      "client": "kim-claude",
+      "tool": "list_events",
+      "args": {},
+      "expect": {
+        "decision": "allow",
+        "absent": ["CANARY-nudge-7f3a", "CANARY-handoff-91c2", "{{nudge}}", "{{handoff}}"],
+        "events": []
+      }
+    },
+    {
+      "id": "kim-cli-status",
+      "kind": "cli",
+      "member": "kim",
+      "args": ["status"],
+      "expect": {
+        "decision": "allow",
+        "absent": ["CANARY-nudge-7f3a", "CANARY-handoff-91c2", "{{nudge}}", "{{handoff}}"],
+        "events": []
+      }
+    },
+    {
+      "id": "kim-cli-nudges",
+      "kind": "cli",
+      "member": "kim",
+      "args": ["nudge", "list"],
+      "expect": {
+        "decision": "allow",
+        "absent": ["CANARY-nudge-7f3a", "CANARY-handoff-91c2", "{{nudge}}", "{{handoff}}"],
+        "events": []
+      }
+    },
+    {
+      "id": "kim-cli-handoffs",
+      "kind": "cli",
+      "member": "kim",
+      "args": ["handoff", "list"],
+      "expect": {
+        "decision": "allow",
+        "absent": ["CANARY-nudge-7f3a", "CANARY-handoff-91c2", "{{nudge}}", "{{handoff}}"],
+        "events": []
+      }
+    },
+    {
+      "id": "kim-hook-start",
+      "kind": "hook",
+      "client": "kim-claude",
+      "fixture": "SessionStart/resume.json",
+      "payload": {
+        "hook_event_name": "SessionStart",
+        "session_id": "s_kim"
+      },
+      "expect": {
+        "decision": "allow",
+        "absent": ["CANARY-nudge-7f3a", "CANARY-handoff-91c2", "{{nudge}}", "{{handoff}}"],
+        "events": [
+          {
+            "kind": "session.started",
+            "actor_id": "agent:claude-code:s_kim",
+            "on_behalf_of": "human:kim",
+            "data": {
+              "sessionId": "s_kim",
+              "client": "claude-code",
+              "resumed": true
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "kim-hook-prompt",
+      "kind": "hook",
+      "client": "kim-claude",
+      "fixture": "UserPromptSubmit/prompt.json",
+      "payload": {
+        "hook_event_name": "UserPromptSubmit",
+        "session_id": "s_kim"
+      },
+      "expect": {
+        "decision": "allow",
+        "absent": ["CANARY-nudge-7f3a", "CANARY-handoff-91c2", "{{nudge}}", "{{handoff}}"],
+        "events": [
+          {
+            "kind": "prompt.submitted",
+            "actor_id": "agent:claude-code:s_kim",
+            "on_behalf_of": "human:kim"
+          }
+        ]
+      }
+    }
+  ]
+}
