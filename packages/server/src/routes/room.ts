@@ -1,5 +1,5 @@
 /**
- * KC-111. POST /v1/room.
+ * KC-111. KC-126. POST /v1/room.
  *
  * Reads and writes: the store, through the transaction it is given.
  */
@@ -8,6 +8,7 @@ import type { Member, ResponseOf } from '@koalacode/core';
 import { issueToken, newId, newSalt, type SetupCode } from '../access.ts';
 import { person, record } from '../record.ts';
 import { refuseInput, refuseToken } from '../refusal.ts';
+import { storedRoomName } from '../rules.ts';
 import type { WriteTx } from '../store/store.ts';
 import type { Call } from './route.ts';
 
@@ -18,7 +19,8 @@ export const createRoom =
     if (tx.room() !== null) refuseInput(null, 'room-exists');
     if (!setup.matches(body.setupCode)) refuseToken('setup-invalid');
 
-    const { ownerName: name, settings } = body;
+    const { ownerName: name } = body;
+    const settings = { ...body.settings, roomName: storedRoomName(body.settings.roomName) };
     const room = { id: newId('r'), settings };
     const owner: Member = {
       id: newId('m'),
