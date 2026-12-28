@@ -47,3 +47,24 @@ test('an edit may have 64 path parts but no more', async (t) => {
     [[path]],
   );
 });
+
+for (const field of ['session_id', 'agent_id']) {
+  for (const tool of ['read', 'edit']) {
+    test(`block a ${tool} with a redacted ${field} before asking the room`, async (t) => {
+      const s = await setup(t);
+      const unsafe = ['k', 'c', '_', 'x'.repeat(43)].join('');
+      const result = await s.run(`PreToolUse/${tool}`, { [field]: unsafe });
+      assert.equal(result.exitCode, 2);
+      assert.equal(s.stub.seen.length, 0);
+      assert.ok(!result.stdout.includes(unsafe));
+      assert.ok(!result.stderr.includes(unsafe));
+    });
+  }
+}
+
+test('replace a tool id that core would redact before asking the room', async (t) => {
+  const s = await setup(t);
+  const unsafe = ['k', 'c', '_', 'x'.repeat(43)].join('');
+  await s.run('PreToolUse/edit', { tool_use_id: unsafe }, { randomId: () => 'replacement' });
+  assert.equal(s.bodies('POST /v1/decide')[0]?.callId, 'replacement');
+});
