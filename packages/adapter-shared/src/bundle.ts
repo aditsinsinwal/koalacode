@@ -133,6 +133,205 @@ function strip(file: string, source: string): string {
   return text;
 }
 
+/** Words after which a `/` starts a regular expression, not a division. */
+const BEFORE_REGEX = new Set([
+  'return',
+  'typeof',
+  'instanceof',
+  'case',
+  'do',
+  'else',
+  'in',
+  'of',
+  'new',
+  'delete',
+  'void',
+  'throw',
+  'yield',
+  'await',
+]);
+
+/**
+ * The text with comments, strings, template text and regular expressions blanked, keeping every
+ * index and line break. What is left is code, so a statement can be told from text that only looks
+ * like one. The braces of a template's `${…}` stay, so brackets still balance.
+ */
+function codeOnly(file: string, text: string): string {
+  const out = text.split('');
+  const n = text.length;
+  const blank = (at: number) => {
+    if (out[at] !== '\n') out[at] = ' ';
+  };
+  /** For each open `${`, the brace depth that its `}` closes. */
+  const substitutions: number[] = [];
+  let braces = 0;
+  let previous = '';
+  let i = 0;
+  const unterminated = (what: string): never => {
+    const line = text.slice(0, i).split('\n').length;
+    throw new BundleError(`${file}:${line}: cannot read ${what}`);
+  };
+  /** From inside a template's text to its end, or to the next `${`. */
+  const template = () => {
+    while (i < n) {
+      const c = text[i];
+      if (c === '\\') {
+        blank(i);
+        blank(i + 1);
+        i += 2;
+      } else if (c === '`') {
+        blank(i);
+        i += 1;
+        previous = ')';
+        return;
+      } else if (c === '$' && text[i + 1] === '{') {
+        blank(i);
+        i += 2;
+        substitutions.push(braces);
+        braces += 1;
+        previous = '{';
+        return;
+      } else {
+        blank(i);
+        i += 1;
+      }
+    }
+    unterminated('a template literal');
+  };
+  while (i < n) {
+    const c = text[i] ?? '';
+    const next = text[i + 1];
+    if (c === '/' && next === '/') {
+      while (i < n && text[i] !== '\n') blank(i++);
+    } else if (c === '/' && next === '*') {
+      const end = text.indexOf('*/', i + 2);
+      if (end < 0) unterminated('a comment');
+      while (i < end + 2) blank(i++);
+    } else if (c === "'" || c === '"') {
+      blank(i++);
+      while (i < n && text[i] !== c) {
+        if (text[i] === '\n') unterminated('a string');
+        if (text[i] === '\\') blank(i++);
+        blank(i++);
+      }
+      if (i >= n) unterminated('a string');
+      blank(i++);
+      previous = ')';
+    } else if (c === '`') {
+      blank(i++);
+      template();
+    } else if (
+      c === '/' &&
+      (previous === '' || /[(,=:[!&|?{};+\-*%<>~^]/.test(previous) || BEFORE_REGEX.has(previous))
+    ) {
+      blank(i++);
+      let inClass = false;
+      while (i < n && (text[i] !== '/' || inClass)) {
+        if (text[i] === '\n') unterminated('a regular expression');
+        if (text[i] === '\\') blank(i++);
+        else if (text[i] === '[') inClass = true;
+        else if (text[i] === ']') inClass = false;
+        blank(i++);
+      }
+      if (i >= n) unterminated('a regular expression');
+      blank(i++);
+      previous = ')';
+    } else if (/[\w$]/.test(c)) {
+      const word = /[\w$]+/y;
+      word.lastIndex = i;
+      previous = word.exec(text)?.[0] ?? c;
+      i += previous.length;
+    } else {
+      if (c === '{') braces += 1;
+      if (c === '}') {
+        braces -= 1;
+        if (substitutions.at(-1) === braces) {
+          substitutions.pop();
+          i += 1;
+          template();
+          continue;
+        }
+      }
+      if (!/\s/.test(c)) previous = c;
+      i += 1;
+    }
+  }
+  if (substitutions.length > 0) unterminated('a template literal');
+  return out.join('');
+}
+
+/** The bracket depth before each index of code-only text. */
+function depths(code: string): Int32Array {
+  const depth = new Int32Array(code.length + 1);
+  let level = 0;
+  for (let i = 0; i < code.length; i += 1) {
+    depth[i] = level;
+    const c = code[i];
+    if (c === '{' || c === '(' || c === '[') level += 1;
+    if (c === '}' || c === ')' || c === ']') level -= 1;
+  }
+  depth[code.length] = level;
+  return depth;
+}
+
+const escapeName = (name: string) => name.replaceAll('$', '\\$');
+
+/**
+ * The bundle copies each export once, after the module has run. That is the same as ESM only for
+ * a binding that never changes, so every exported name must be an import, a `const`, or a
+ * function or class that nothing assigns to. Anything else is refused, never guessed.
+ */
+function checkExported(file: string, code: string, parts: (string | Statement)[]) {
+  const depth = depths(code);
+  const imported = new Set<string>();
+  const exported = new Set<string>();
+  for (const part of parts) {
+    if (typeof part === 'string') continue;
+    if (part.kind === 'import') for (const n of part.names) imported.add(n.local);
+    if (part.kind === 'importAll') imported.add(part.local);
+    if (part.kind === 'exportDecl') exported.add(part.name);
+    if (part.kind === 'exportList') for (const n of part.names) exported.add(n.imported);
+  }
+  for (const name of exported) {
+    if (imported.has(name)) continue;
+    const kinds = [
+      ...code.matchAll(
+        new RegExp(
+          `(?<![\\w$.])(const|let|var|class|function)\\s*\\*?\\s*${escapeName(name)}(?![\\w$])`,
+          'g',
+        ),
+      ),
+    ]
+      .filter((m) => depth[m.index] === 0)
+      .map((m) => m[1]);
+    if (kinds.length !== 1)
+      throw new BundleError(`${file}: cannot find the one declaration of exported ${name}`);
+    if (kinds[0] === 'const') continue;
+    if (kinds[0] !== 'function' && kinds[0] !== 'class')
+      throw new BundleError(`${file}: exported ${name} is not const, so it could change`);
+    const assigned = new RegExp(
+      `(?<![\\w$.])(?<!\\b(?:const|let|var)\\s+)${escapeName(name)}\\s*(?:=(?![=>])|(?:[-+*/%&|^]|\\*\\*|<<|>>>?|&&|\\|\\||\\?\\?)=|\\+\\+|--)|(?:\\+\\+|--)\\s*${escapeName(name)}(?![\\w$])`,
+    );
+    if (assigned.test(code))
+      throw new BundleError(`${file}: exported ${name} is assigned to, so it could change`);
+  }
+}
+
+/** `export const a = 1, b = 2` would lose `b`. Its statement must end before any top-level comma. */
+function checkOneDeclarator(file: string, code: string, at: number) {
+  let level = 0;
+  for (let i = at; i < code.length; i += 1) {
+    const c = code[i];
+    if (c === '{' || c === '(' || c === '[') level += 1;
+    if (c === '}' || c === ')' || c === ']') level -= 1;
+    if (level === 0 && c === ';') return;
+    if (level === 0 && c === ',')
+      throw new BundleError(`${file}: an exported const declares more than one name`);
+    if (level < 0) break;
+  }
+  throw new BundleError(`${file}: an exported const does not end with ;`);
+}
+
 function names(file: string, list: string): Specifier[] {
   return list
     .split(',')
@@ -171,30 +370,39 @@ const FORMS: [RegExp, Reader][] = [
   ],
 ];
 
-/** Splits the text into code and the import and export statements that start a line. */
-function scan(file: string, text: string): (string | Statement)[] {
+/**
+ * Splits the text into code and the import and export statements that start a line. Only code
+ * counts: an `import` in a comment or a string is text. An `import` or `export` anywhere else in
+ * the code is refused.
+ */
+function scan(file: string, text: string, code: string): (string | Statement)[] {
   const parts: (string | Statement)[] = [];
   let done = 0;
-  for (const start of text.matchAll(/^(?:import|export)\b/gm)) {
+  for (const start of code.matchAll(/(?<![\w$.])(?:import|export)(?![\w$])/g)) {
     const at = start.index;
-    if (at < done || /^import\s*[.(]/.test(text.slice(at, at + 20))) continue;
-    const form = FORMS.find(([pattern]) => {
-      pattern.lastIndex = at;
-      return pattern.test(text);
-    });
-    if (!form) {
-      const line = text.slice(0, at).split('\n').length;
-      throw new BundleError(`${file}:${line}: unsupported import or export`);
-    }
+    if (at < done || /^import\s*[(]/.test(code.slice(at, at + 20))) continue;
+    const line = text.slice(0, at).split('\n').length;
+    const form =
+      (at === 0 || text[at - 1] === '\n') &&
+      FORMS.find(([pattern]) => {
+        pattern.lastIndex = at;
+        return pattern.test(text);
+      });
+    if (!form) throw new BundleError(`${file}:${line}: unsupported import or export`);
     const [pattern, read] = form;
     pattern.lastIndex = at;
     const match = pattern.exec(text);
     if (!match) throw new BundleError(`${file}: could not read a statement`);
-    parts.push(text.slice(done, at), read(match, file));
+    const statement = read(match, file);
+    if (statement.kind === 'exportDecl' && /^export\s+const\b/.test(match.input.slice(at, at + 20)))
+      checkOneDeclarator(file, code, at);
+    parts.push(text.slice(done, at), statement);
     done = pattern.lastIndex;
   }
   parts.push(text.slice(done));
-  return parts.filter((part) => part !== '');
+  const result = parts.filter((part) => part !== '');
+  checkExported(file, code, result);
+  return result;
 }
 
 function load(file: string, root: string, packages: ReturnType<typeof workspace>): Module {
@@ -205,7 +413,7 @@ function load(file: string, root: string, packages: ReturnType<typeof workspace>
     if (!/^'node:[\w/]+'$/.test(spec?.trim() ?? ''))
       throw new BundleError(`${file}: dynamic import of ${spec} is not a node: module`);
   }
-  const parts = scan(file, text).map((part) =>
+  const parts = scan(file, text, codeOnly(file, text)).map((part) =>
     typeof part === 'string' || !('spec' in part)
       ? part
       : { ...part, spec: resolveSpec(part.spec, file, packages) },

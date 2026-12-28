@@ -104,53 +104,147 @@ test('inlined modules keep names, renames, stars and evaluation order', async (t
 });
 
 test('the build refuses what it cannot inline faithfully', (t) => {
-  const refused: [string, Record<string, string>][] = [
+  const lib = 'packages/x/src/lib.ts';
+  const b = 'packages/x/src/b.ts';
+  const refused: [string, Record<string, string>, RegExp][] = [
     [
       'an import cycle',
       {
-        'packages/x/src/b.ts': "import { a } from './lib.ts';\nexport const b = a;\n",
-        'packages/x/src/lib.ts':
-          "import { b } from './b.ts';\nexport const a = 1;\nexport const c = b;\n",
+        [b]: "import { a } from './lib.ts';\nexport const b = a;\n",
+        [lib]: "import { b } from './b.ts';\nexport const a = 1;\nexport const c = b;\n",
       },
+      /import cycle/,
     ],
-    ['a changing export', { 'packages/x/src/lib.ts': 'export let a = 1;\n' }],
-    ['a default export', { 'packages/x/src/lib.ts': 'export default 1;\n' }],
+    ['export let', { [lib]: 'export let a = 1;\n' }, /unsupported import or export/],
+    [
+      'a let in an export list',
+      { [lib]: 'let n = 0;\nexport function bump() {\n  n += 1;\n}\nexport { n };\n' },
+      /exported n is not const/,
+    ],
+    [
+      'a var in an export list',
+      { [lib]: 'var v = 0;\nexport { v as w };\n' },
+      /exported v is not const/,
+    ],
+    [
+      'a reassigned function',
+      { [lib]: 'export function f() {\n  return 1;\n}\nf = () => 2;\n' },
+      /exported f is assigned to/,
+    ],
+    [
+      'a reassigned class in an export list',
+      { [lib]: 'class C {}\nexport { C };\nC = class {};\n' },
+      /exported C is assigned to/,
+    ],
+    [
+      'an exported const with two names',
+      { [lib]: 'export const a = 1,\n  b = 2;\n' },
+      /declares more than one name/,
+    ],
+    ['a default export', { [lib]: 'export default 1;\n' }, /unsupported import or export/],
+    [
+      'an indented import',
+      {
+        [b]: 'export const b = 1;\n',
+        [lib]: "  import { b } from './b.ts';\nexport const a = b;\n",
+      },
+      /unsupported import or export/,
+    ],
     [
       'a package from outside',
-      { 'packages/x/src/lib.ts': "import { a } from 'left-pad';\nexport const b = a;\n" },
+      { [lib]: "import { a } from 'left-pad';\nexport const b = a;\n" },
+      /not a koalacode or node: module/,
     ],
-    ['import.meta', { 'packages/x/src/lib.ts': 'export const here = import.meta.url;\n' }],
+    ['import.meta', { [lib]: 'export const here = import.meta.url;\n' }, /import\.meta/],
     [
       'a dynamic import',
-      { 'packages/x/src/lib.ts': "export const later = () => import('./b.ts');\n" },
+      { [lib]: "export const later = () => import('./b.ts');\n" },
+      /dynamic import/,
     ],
     [
-      'a missing export',
+      'a missing import',
       {
-        'packages/x/src/b.ts': 'export const b = 1;\n',
-        'packages/x/src/lib.ts': "import { nope } from './b.ts';\nexport const a = nope;\n",
+        [b]: 'export const b = 1;\n',
+        [lib]: "import { nope } from './b.ts';\nexport const a = nope;\n",
       },
+      /has no export nope/,
     ],
-    ['a reserved name', { 'packages/x/src/lib.ts': 'export const __kc_m0 = 1;\n' }],
+    [
+      'a missing name in export from',
+      { [b]: 'export const b = 1;\n', [lib]: "export { nope } from './b.ts';\n" },
+      /has no export nope/,
+    ],
+    [
+      'a duplicate export',
+      { [lib]: 'export const a = 1;\nconst c = 2;\nexport { c as a };\n' },
+      /exports a twice/,
+    ],
+    ['a reserved name', { [lib]: 'export const __kc_m0 = 1;\n' }, /reserved/],
   ];
-  for (const [what, files] of refused) {
+  for (const [what, files, reason] of refused) {
     const root = workspace(t, files);
-    assert.throws(() => buildLibrary('packages/x/src/lib.ts', root), BundleError, what);
+    assert.throws(
+      () => buildLibrary(lib, root),
+      (error) => error instanceof BundleError && reason.test(error.message),
+      what,
+    );
   }
-  const root = workspace(t, { 'packages/x/src/lib.ts': 'export const a = 1;\n' });
-  assert.throws(() => buildHook('packages/x/src/lib.ts', root), BundleError, 'a hook that exports');
+  const root = workspace(t, { [lib]: 'export const a = 1;\n' });
+  assert.throws(() => buildHook(lib, root), /a hook entry exports nothing/);
 });
 
-test('a template literal keeps its spaces and lines, and one that looks like an export is refused', async (t) => {
-  const kept = 'a  \n\n\n  export b  ';
-  const root = workspace(t, {
-    'packages/x/src/lib.ts': `export const text: string = \`${kept}\`;\n`,
-  });
-  const lib = await import(
-    `data:text/javascript,${encodeURIComponent(buildLibrary('packages/x/src/lib.ts', root))}`
+test('a build that would name a local path is refused', (t) => {
+  const root = workspace(t, { 'packages/x/src/lib.ts': '' });
+  writeFileSync(
+    join(root, 'packages/x/src/lib.ts'),
+    `export const where = ${JSON.stringify(root)};\n`,
   );
+  assert.throws(() => buildLibrary('packages/x/src/lib.ts', root), /names a local path/);
+});
+
+test('comments, strings and templates are text, even when they look like statements', async (t) => {
+  const kept = 'a  \n\n\nexport const b = 1;\nimport { c } from "./side.ts";\n  ';
+  const root = workspace(t, {
+    'packages/x/src/side.ts': "export const side = 'ran';\n",
+    'packages/x/src/lib.ts': [
+      '/*',
+      "import { side } from './side.ts';",
+      'export const hidden = 1;',
+      '*/',
+      "// import './side.ts';",
+      `export const text: string = \`${kept}\`;`,
+      'export const quoted = \'import x from "./side.ts";\';',
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: source text for the build
+      'export const nested = `${`${{ a: [1, 2] }.a.length}`}`;',
+      'export const pattern = /export \\/ import/;',
+      'export function local() {',
+      '  const local2 = 1;',
+      '  let shadow = local2;',
+      '  shadow = 2;',
+      '  return shadow;',
+      '}',
+      'export const pair = [1, 2];',
+      'export const call = Math.max(1, 2);',
+      '',
+    ].join('\n'),
+  });
+  const text = buildLibrary('packages/x/src/lib.ts', root);
+  assert.ok(
+    !text.includes('// packages/x/src/side.ts'),
+    'a module named only in comments is not inlined',
+  );
+  const lib = await import(`data:text/javascript,${encodeURIComponent(text)}`);
+  assert.deepEqual(Object.keys(lib).sort(), [
+    'call',
+    'local',
+    'nested',
+    'pair',
+    'pattern',
+    'quoted',
+    'text',
+  ]);
   assert.equal(lib.text, kept);
-  // The build reads statements by line, so a line in a string that starts like one is refused.
-  const looks = workspace(t, { 'packages/x/src/lib.ts': 'export const text = `a\nexport b`;\n' });
-  assert.throws(() => buildLibrary('packages/x/src/lib.ts', looks), BundleError);
+  assert.equal(lib.nested, '2');
+  assert.equal(lib.local(), 2);
+  assert.deepEqual([lib.pair, lib.call], [[1, 2], 2]);
 });
