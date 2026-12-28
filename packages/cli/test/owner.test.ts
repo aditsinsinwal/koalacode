@@ -17,11 +17,20 @@ test('export saves all room data privately and prints only a receipt', async (t)
   const { execute, repo, client, secondName } = await room(t);
   const expected = await client.call('GET /v1/export');
   assert.ok(expected.ok);
-  for (const [file, args] of [
-    ['koala-export.json', []],
-    ['private.json', ['--out', 'private.json', '--json']],
-  ] as const) {
+  symlinkSync(repo, join(repo, '../alias'));
+  for (const args of [[], ['--out', 'inside.json'], ['--out', '../alias/inside.json']]) {
     const result = await execute('export', ...args);
+    assert.notEqual(result.exit, 0);
+    assert.match(result.stderr, /private items and nudges/);
+    assert.match(result.stderr, /--out.*outside the repository/);
+    assert.ok(!existsSync(join(repo, 'koala-export.json')));
+    assert.ok(!existsSync(join(repo, 'inside.json')));
+  }
+  for (const [file, args] of [
+    ['../koala-export.json', []],
+    ['../private.json', ['--json']],
+  ] as const) {
+    const result = await execute('export', '--out', file, ...args);
     assert.equal(result.exit, 0);
     assert.equal(result.stderr, '');
     assert.ok(!result.stdout.includes(secondName));
@@ -33,8 +42,8 @@ test('export saves all room data privately and prints only a receipt', async (t)
     assert.ok(actual.exportedAt);
     assert.deepEqual(actual, { ...expected.value, exportedAt: actual.exportedAt });
   }
-  symlinkSync('private.json', join(repo, 'link'));
-  for (const file of ['private.json', 'link', '']) {
+  symlinkSync('private.json', join(repo, '../link'));
+  for (const file of ['../private.json', '../link', '']) {
     const result = await execute('export', '--out', file);
     assert.notEqual(result.exit, 0);
     if (!file) assert.match(result.stderr, /file name/);
@@ -44,7 +53,10 @@ test('export saves all room data privately and prints only a receipt', async (t)
 
 test('only a person with owner access can export or forget', async (t) => {
   const { secondExecute, execute, secondName, env, repo } = await room(t);
-  for (const args of [['export'], ['forget', secondName, '--yes']]) {
+  for (const args of [
+    ['export', '--out', '../denied.json'],
+    ['forget', secondName, '--yes'],
+  ]) {
     const denied = await secondExecute(...args, '--json');
     assert.equal(JSON.parse(denied.stdout).code, 'roleDenied');
     for (const key of ['CLAUDE_CODE_SESSION_ID', 'CODEX_THREAD_ID']) {
@@ -54,7 +66,7 @@ test('only a person with owner access can export or forget', async (t) => {
       assert.equal(JSON.parse(agent.stdout).params?.reason, 'person-only');
     }
   }
-  assert.ok(!existsSync(join(repo, 'koala-export.json')));
+  assert.ok(!existsSync(join(repo, '../denied.json')));
 });
 
 test('forget requires explicit confirmation before deleting by name or id', async (t) => {
@@ -102,7 +114,7 @@ test('terminal confirmation forgets the member and the last owner is protected',
   assert.equal(members.value.items.find((m) => m.id === secondMemberId)?.state, 'forgotten');
 });
 
-test('unknown exports and ambiguous or unsafe member replies are refused', async (t) => {
+async function ownerStub(t: import('node:test').TestContext) {
   const box = sandbox();
   t.after(box.remove);
   const stub = await startStub();
@@ -128,8 +140,25 @@ test('unknown exports and ambiguous or unsafe member replies are refused', async
       stdout: () => {},
       stderr: () => {},
     });
+  return { box, stub, invoke };
+}
+
+test('export accepts more than 4 MiB over loopback with a two-minute timeout', async (t) => {
+  const { box, stub, invoke } = await ownerStub(t);
+  const body = { format: 'koalacode-export-1', events: Array(8192).fill('x'.repeat(512)) };
+  stub.replies.set('GET /v1/export', { body });
+  const timeout = t.mock.method(AbortSignal, 'timeout');
+  const file = join(box.root, 'large.json');
+  assert.equal(await invoke('export', '--out', file), 0);
+  assert.ok(timeout.mock.calls.some(({ arguments: args }) => args[0] === 120_000));
+  assert.ok(statSync(file).size > 4 * 1024 * 1024);
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), body);
+});
+
+test('unknown exports and ambiguous or unsafe member replies are refused', async (t) => {
+  const { stub, invoke } = await ownerStub(t);
   stub.replies.set('GET /v1/export', { body: { format: 'unknown' } });
-  assert.notEqual(await invoke('export'), 0);
+  assert.notEqual(await invoke('export', '--out', '../unknown.json'), 0);
   const member = { id: 'm_target', name: 'target', state: 'active' };
   for (const items of [
     [member, { ...member, id: 'm_other' }],

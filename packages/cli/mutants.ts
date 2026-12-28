@@ -1653,6 +1653,21 @@ export const ownerCommandMutants = [
     'peopleOnly: false',
     'Let an agent export the room.',
   ),
+  ownerCommand(
+    'export',
+    'size',
+    'createSend(128 * 1024 * 1024)',
+    'createSend()',
+    'Keep the ordinary 4 MiB reply limit.',
+  ),
+  ownerCommand('export', 'timeout', '120_000', '10_000', 'Keep the ordinary request timeout.'),
+  ownerCommand(
+    'export',
+    'repository',
+    'inRepository(dirname(path)) || inRepository(realpathSync(dirname(path)))',
+    'false',
+    'Allow private exports in the working tree.',
+  ),
   ownerCommand('export', 'mode', 'mode: 0o600', 'mode: 0o400', 'Make the export read-only.'),
   ownerCommand(
     'export',
