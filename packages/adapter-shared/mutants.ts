@@ -1,4 +1,4 @@
-/** Issue #51. Issue #81. Pure data. Reads only the literal path checks below. */
+/** Issue #51. Issue #81. Issue #132. Pure data. Reads only the literal path checks below. */
 import type { Mutant } from '../../scripts/kit/mutants.ts';
 
 export const depthMutants: Mutant[] = [
@@ -186,3 +186,34 @@ export const rootWriteMutants: Mutant[] = (['claude-code', 'codex'] as const).ma
   description:
     'Check a write on the repository folder only after registering, so an outage in an open room lets it through.',
 }));
+
+/** Issue #132. What an approval for a destructive command fits, and the mark on room text. */
+export const approvalHashMutants: Mutant[] = [
+  {
+    id: 'shared.hash-worktree',
+    gate: 'destructive approval per worktree',
+    file: 'packages/adapter-shared/src/hook.ts',
+    test: 'packages/adapter-claude-code/test/hooks.test.ts',
+    search: 'const worktree = what.destructive === null ? null : run.root;',
+    replacement: 'const worktree = null;',
+    description: 'Let an approval for a destructive command fit it in another worktree.',
+  },
+  {
+    id: 'shared.hash-portable',
+    gate: 'destructive approval per worktree',
+    file: 'packages/adapter-shared/src/hook.ts',
+    test: 'packages/adapter-claude-code/test/hooks.test.ts',
+    search: 'const worktree = what.destructive === null ? null : run.root;',
+    replacement: 'const worktree = run.root;',
+    description: 'Tie every call hash to where the clone is on disk.',
+  },
+  {
+    id: 'shared.member-text',
+    gate: 'member text marked',
+    file: 'packages/adapter-shared/src/hook.ts',
+    test: 'packages/adapter-claude-code/test/hooks.test.ts',
+    search: '` ${MEMBER_TEXT}${note}`',
+    replacement: '` ${note}`',
+    description: 'Deny with room text that is not marked as information from members.',
+  },
+];

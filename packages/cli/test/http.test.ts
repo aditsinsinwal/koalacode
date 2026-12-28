@@ -327,5 +327,16 @@ describe('createSend', () => {
       assert.equal(otherRequests, 0);
       assert.deepEqual(await inChild(urls, { NODE_EXTRA_CA_CERTS: '' }), ['failed', 'failed']);
     });
+
+    test('checks certificates even with NODE_TLS_REJECT_UNAUTHORIZED=0', async () => {
+      const urls = [`${url}/v1/status`, `${otherUrl}/v1/status`];
+      const off = { NODE_TLS_REJECT_UNAUTHORIZED: '0', NODE_EXTRA_CA_CERTS: '' };
+      assert.deepEqual(await inChild(urls, off), ['failed', 'failed']);
+      assert.deepEqual(await inChild(urls, { ...off, NODE_EXTRA_CA_CERTS: bundle }), [
+        `200 ${JSON.stringify(STATUS)}`,
+        'failed',
+      ]);
+      assert.equal(otherRequests, 0);
+    });
   });
 });

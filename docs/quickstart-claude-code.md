@@ -69,8 +69,11 @@ Skip this if someone sent you an invite link.
 In your project's repository, in your own terminal (not one opened inside Claude Code), run:
 
 ```sh
-koala join '<invite-link>'
+koala join
 ```
+
+Paste the invite link when it asks. It isn't shown, and it stays out of your shell history.
+`koala join '<invite-link>'` also works.
 
 It shows what it will change and asks first:
 

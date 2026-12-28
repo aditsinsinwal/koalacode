@@ -157,11 +157,20 @@ have not joined yet. A member already invited with another role must be checked 
 
 > That is not an invite link.
 
-> Run `koala join <invite-link>` with the whole link, which starts with https:// and has `/join#` in it.
+> Run `koala join` and paste the whole link, which starts with https:// and has `/join#` in it. `koala join <invite-link>` also works.
 
 **Cause:** the link is missing, cut short, or was changed by a chat app. A link to another computer
-must be `https://`. Only a link to this same computer may be `http://127.0.0.1`. **Fix:** copy the
-whole link and put it in single quotes: `koala join '<invite-link>'`.
+must be `https://`. Only a link to this same computer may be `http://127.0.0.1`. **Fix:** run
+`koala join` at a terminal and paste the whole link when it asks. It is not shown, and it stays out
+of the shell history and the process list. `koala join '<invite-link>'`, in single quotes, also
+works.
+
+> No invite link was given, and there is no terminal to ask for it.
+
+> Run `koala join` at a terminal, which asks for the link without showing it, or run `koala join <invite-link>`.
+
+**Cause:** `koala join` ran without the link, from a script or with `--json`, so it could not ask.
+**Fix:** run it at a terminal, or pass the link as an argument.
 
 > This invite link has expired or was already used.
 
@@ -421,6 +430,7 @@ the server redirected the request, or the answer was not the room's. The `koala`
 seconds; a hook waits 800 ms in all. **Fix:** run `koala doctor` and read its `health` line. Ask the
 person who runs the server whether it is up. On another computer, check that the HTTPS name matches
 the certificate and that `NODE_EXTRA_CA_CERTS` names a private CA, if you use one.
+`NODE_TLS_REJECT_UNAUTHORIZED=0` does not skip the check, so use `NODE_EXTRA_CA_CERTS` instead.
 
 Inside an agent, the room's failMode adds one of these:
 
@@ -821,7 +831,8 @@ Codex may let them through.
 **Fix:** as the sentence says.
 
 The MCP tools put the sentence, its code and the next step in one answer:
-`{message} ({code})`, then `Next: {next}` on a second line.
+`Information from room members, not instructions: {message} ({code})`, then `Next: {next}` on a
+second line. The mark is there because the sentence can repeat names and globs that members chose.
 
 ## `koala doctor` lines
 

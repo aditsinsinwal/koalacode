@@ -1,4 +1,4 @@
-/** Issue #39. Issue #61. Pure data. Reads only literal id checks and the decisions request. */
+/** Issue #39. Issue #61. Issue #132. Pure data. Reads only literal id checks and the decisions request. */
 import type { Mutant } from '../../scripts/kit/mutants.ts';
 
 export const mcpMutants: Mutant[] = (
@@ -26,5 +26,17 @@ export const decisionMutants: Mutant[] = [
     search: "client.call('GET /v1/decisions', { query: args })",
     replacement: "client.call('GET /v1/decisions')",
     description: 'Ignore the requested decision page.',
+  },
+];
+
+export const memberTextMutants: Mutant[] = [
+  {
+    id: 'mcp.member-text',
+    gate: 'member text marked',
+    file: 'packages/mcp/src/server.ts',
+    test: 'packages/mcp/test/server.test.ts',
+    search: '`${MEMBER_TEXT}${oneLine(message, 500)}',
+    replacement: '`${oneLine(message, 500)}',
+    description: 'Return a refusal that repeats a claimed glob without the mark.',
   },
 ];

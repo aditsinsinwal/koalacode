@@ -29,7 +29,7 @@ import {
   clientFailure,
   createClient,
 } from 'koalacode/client';
-import { block, oneLine } from './render.ts';
+import { block, MEMBER_TEXT, oneLine } from './render.ts';
 import {
   type Args,
   checked,
@@ -213,7 +213,8 @@ export async function runServer({ connect, env, input, output }: ServerOptions):
     }
     if (outcome.ok) return { content: [{ type: 'text', text: outcome.value }] };
     const { code, message, next } = outcome.error;
-    const text = `${oneLine(message, 500)} (${oneLine(code, 40)})\nNext: ${oneLine(next, 500)}`;
+    // The message can repeat names and globs that members chose, such as a claimed glob.
+    const text = `${MEMBER_TEXT}${oneLine(message, 500)} (${oneLine(code, 40)})\nNext: ${oneLine(next, 500)}`;
     return { content: [{ type: 'text', text }], isError: true };
   }
 

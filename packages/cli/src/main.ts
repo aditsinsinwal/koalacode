@@ -9,16 +9,48 @@ import { createInterface } from 'node:readline';
 import { run } from './cli.ts';
 import type { Ask } from './prompt.ts';
 
-const ask: Ask = (question) =>
-  new Promise((resolve) => {
-    // Questions go to stderr, so stdout holds only the result.
-    const terminal = createInterface({ input: process.stdin, output: process.stderr });
-    terminal.once('close', () => resolve(null));
-    terminal.question(question, (answer) => {
+/**
+ * Reads one line with the terminal's echo off, so a secret is not left on the screen. Enter ends it,
+ * Ctrl-C and Ctrl-D give no answer, and Backspace removes the last character.
+ */
+const askHidden = (question: string) =>
+  new Promise<string | null>((resolve) => {
+    const input = process.stdin;
+    process.stderr.write(question);
+    let typed = '';
+    const done = (answer: string | null) => {
+      input.off('data', onData);
+      input.setRawMode(false);
+      input.pause();
+      process.stderr.write('\n');
       resolve(answer);
-      terminal.close();
-    });
+    };
+    const onData = (chunk: Buffer) => {
+      for (const character of chunk.toString('utf8')) {
+        if (character === '\r' || character === '\n') return done(typed);
+        if (character === '\u0003' || character === '\u0004') return done(null);
+        if (character === '\u007f' || character === '\b')
+          typed = Array.from(typed).slice(0, -1).join('');
+        else typed += character;
+      }
+    };
+    input.setRawMode(true);
+    input.on('data', onData);
+    input.resume();
   });
+
+const ask: Ask = (question, hidden) =>
+  hidden
+    ? askHidden(question)
+    : new Promise((resolve) => {
+        // Questions go to stderr, so stdout holds only the result.
+        const terminal = createInterface({ input: process.stdin, output: process.stderr });
+        terminal.once('close', () => resolve(null));
+        terminal.question(question, (answer) => {
+          resolve(answer);
+          terminal.close();
+        });
+      });
 
 process.exitCode = await run(process.argv.slice(2), {
   env: process.env,
