@@ -16,7 +16,7 @@ function change(
     search,
     replacement,
     description,
-    file: 'packages/adapter-claude-code/src/hook.ts',
+    file: 'packages/adapter-shared/src/hook.ts',
     test: 'packages/adapter-claude-code/test/gates.test.ts',
   };
 }
