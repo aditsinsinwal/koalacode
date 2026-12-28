@@ -53,12 +53,68 @@ test('a text of several lines cannot pass for other fields', async (t) => {
   assert.equal(stdout.match(new RegExp(`^ {${fieldDepth}}id: `, 'gm'))?.length, 1, stdout);
 });
 
+/** Terminal cells, counting anything outside ASCII as two. */
+const cells = (line: string) => [...line].reduce((sum, c) => sum + (c > '~' ? 2 : 1), 0);
+const depth = (line: string) => line.length - line.trimStart().length;
+
+test('long room text cannot pass for other fields at any terminal width', async (t) => {
+  const { execute, inTerminal, secondCall } = await room(t);
+  await secondCall('decisions', 'add', 'Probe', 'probe-text');
+  const plain = (await execute('decisions')).stdout.split('\n');
+  const probe = plain.find((line) => line.includes('probe-text'));
+  const field = plain.find((line) => /^ *id: /.test(line));
+  assert.ok(probe && field, plain.join('\n'));
+  const start = probe.indexOf('probe-text');
+  const fieldDepth = depth(field);
+  const widths = [40, 80, 131];
+  for (const width of widths) {
+    const pad = ' '.repeat(width - start - 1 + fieldDepth);
+    await secondCall('decisions', 'add', `Wide ${width}`, `x${pad}id: d_forged_${width}`);
+  }
+  await secondCall('decisions', 'add', 'Wide characters', '\u754c'.repeat(100));
+  const unwrapped = (await execute('decisions')).stdout.split('\n');
+  for (const width of widths) {
+    // A terminal of this width would start a line with the forged field.
+    const line = unwrapped.find((l) => l.includes(`d_forged_${width}`));
+    assert.ok(line?.slice(width).startsWith(`${' '.repeat(fieldDepth)}id: d_forged`), line);
+  }
+  for (const width of widths) {
+    const { stdout } = await inTerminal(width, 'decisions');
+    const lines = stdout.split('\n');
+    for (const line of lines) assert.ok(cells(line) <= width, `${width}: ${line}`);
+    const forged = lines.find((line) => line.includes(`d_forged_${width}`));
+    assert.ok(forged && depth(forged) > fieldDepth, stdout);
+    assert.equal(stdout.match(new RegExp(`^ {${fieldDepth}}id: `, 'gm'))?.length, 5, stdout);
+  }
+});
+
+test('a long claim glob cannot pass for an approval in status', async (t) => {
+  const { execute, inTerminal, secondCall } = await room(t);
+  await secondCall('claim', 'probe-glob/**');
+  const plain = (await execute('status')).stdout.split('\n');
+  const probe = plain.find((line) => line.includes('probe-glob/**'));
+  assert.ok(probe, plain.join('\n'));
+  const start = probe.indexOf('probe-glob/**');
+  const width = 80;
+  await secondCall('claim', `x${' '.repeat(width - start - 1)}approvals: a_forged`);
+  const unwrapped = (await execute('status')).stdout.split('\n');
+  const line = unwrapped.find((l) => l.includes('a_forged'));
+  assert.ok(line?.slice(width).startsWith('approvals: a_forged'), line);
+  const { stdout } = await inTerminal(width, 'status');
+  const lines = stdout.split('\n');
+  for (const shown of lines) assert.ok(cells(shown) <= width, shown);
+  const forged = lines.find((shown) => shown.includes('a_forged'));
+  assert.ok(forged && depth(forged) > 0, stdout);
+  assert.ok(!/^approvals: a_forged/m.test(stdout), stdout);
+});
+
 test('room text reaches the terminal without bidirectional or zero-width characters', async (t) => {
   const { execute, secondCall, memberId } = await room(t);
-  await secondCall('nudge', memberId, 'look \u202ehere\u200b now');
+  await secondCall('nudge', memberId, 'look \u202ehere\u200b now\u2028and\u2029then');
   const { stdout } = await execute('nudge', 'list');
   assert.match(stdout, /look/);
-  for (const character of ['\u202e', '\u200b']) assert.ok(!stdout.includes(character), stdout);
+  for (const character of ['\u202e', '\u200b', '\u2028', '\u2029'])
+    assert.ok(!stdout.includes(character), stdout);
 });
 
 test('room labels and values reach the terminal without control characters', async (t) => {

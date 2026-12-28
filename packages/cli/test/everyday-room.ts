@@ -12,13 +12,15 @@ import { loadConnection } from '../src/config/index.ts';
 import { type Sandbox, sandbox } from './sandbox.ts';
 
 function commands(box: Sandbox) {
-  async function execute(...args: string[]) {
+  /** `columns` is the width of a terminal the output reaches. */
+  async function inTerminal(columns: number | undefined, ...args: string[]) {
     let stdout = '';
     let stderr = '';
     const exit = await run(args, {
       cwd: box.repo,
       env: box.env,
       ask: null,
+      columns,
       stdout: (line) => {
         stdout += line;
       },
@@ -28,6 +30,7 @@ function commands(box: Sandbox) {
     });
     return { exit, stdout, stderr };
   }
+  const execute = (...args: string[]) => inTerminal(undefined, ...args);
   function check(success: boolean) {
     return async <T = Record<string, unknown>>(...args: string[]): Promise<T> => {
       const result = await execute(...args, '--json');
@@ -35,7 +38,7 @@ function commands(box: Sandbox) {
       return JSON.parse(result.stdout) as T;
     };
   }
-  return { execute, call: check(true), fail: check(false) };
+  return { execute, inTerminal, call: check(true), fail: check(false) };
 }
 
 export async function room(t: TestContext) {

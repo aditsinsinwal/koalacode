@@ -67,7 +67,7 @@ test('handoff needs confirmation before sharing and the recipient accepts it', a
 });
 
 test('an agent cannot send a handoff, with or without --confirm', async (t) => {
-  const { execute, client, env, secondMemberId, secondCall, fail, call } = await room(t);
+  const { execute, client, env, memberId, secondMemberId, secondCall, fail, call } = await room(t);
   const sessionId = 'agent-session-01';
   const registered = await client.call('POST /v1/sessions', {
     body: { sessionId, client: 'claude-code', model: 'unknown', worktree: null, branch: null },
@@ -94,4 +94,23 @@ test('an agent cannot send a handoff, with or without --confirm', async (t) => {
   assert.deepEqual(listed.items, []);
   assert.deepEqual((await call<ResponseOf<'GET /v1/handoffs'>>('handoff', 'list')).items, []);
   assert.equal((await execute('handoff', 'list')).exit, 0);
+  // A person's handoff to this member can still be accepted in the agent session.
+  const sent = await secondCall<Handoff>(
+    'handoff',
+    'send',
+    memberId,
+    '--done',
+    'Added tests.',
+    '--remaining',
+    'Review them.',
+    '--questions',
+    'Which inputs?',
+    '--confirm',
+  );
+  const accepted = await call<ResponseOf<'POST /v1/handoffs/{id}/accept'>>(
+    'handoff',
+    'accept',
+    sent.id,
+  );
+  assert.equal(accepted.handoff.state, 'accepted');
 });

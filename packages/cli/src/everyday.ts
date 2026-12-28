@@ -38,6 +38,33 @@ function display(value: unknown, indent = ''): string {
   );
 }
 
+/**
+ * Breaks long lines deeper than their field, because a terminal would break them at its edge
+ * and member text would then start a line where a field could be.
+ */
+function wrap(text: string, columns: number): string {
+  return text
+    .split('\n')
+    .map((line) => {
+      // Two cells stay free, so a wide character after the indent still fits.
+      const indent = ' '.repeat(Math.max(0, Math.min(line.search(/\S|$/) + 4, columns - 2)));
+      let used = 0;
+      let wrapped = '';
+      for (const character of line) {
+        // Anything outside ASCII may take two cells.
+        const cells = character > '~' ? 2 : 1;
+        if (used > indent.length && used + cells > columns) {
+          wrapped += `\n${indent}`;
+          used = indent.length;
+        }
+        wrapped += character;
+        used += cells;
+      }
+      return wrapped;
+    })
+    .join('\n');
+}
+
 export function everyday(
   name: string,
   summary: string,
@@ -73,7 +100,12 @@ export function everyday(
           error: usageError(`Check the arguments for koala ${name}.`, summary),
         };
       if (!result.ok) return { ok: false, error: roomError(result.error) };
-      return { ok: true, value: result.value, text: display(result.value) };
+      const text = display(result.value);
+      return {
+        ok: true,
+        value: result.value,
+        text: context.columns ? wrap(text, context.columns) : text,
+      };
     },
   };
 }

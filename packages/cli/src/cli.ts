@@ -33,6 +33,8 @@ export interface Io {
   stderr: (text: string) => void;
   /** `null` when there is no terminal to ask at. */
   ask: Ask | null;
+  /** The terminal's width, when the output reaches one. */
+  columns?: number | undefined;
 }
 
 export interface Flag {
@@ -48,6 +50,8 @@ export interface Context {
   prompt: Prompt;
   /** Set for commands that talk to the room. */
   session: Session | null;
+  /** The terminal's width, when the output reaches one. */
+  columns?: number | undefined;
 }
 
 export type Outcome =
@@ -223,6 +227,7 @@ async function dispatch(argv: string[], io: Io, commands: Command[]): Promise<Ou
     args,
     session,
     prompt: createPrompt(given, given['json'] ? null : io.ask),
+    columns: io.columns,
   });
 }
 

@@ -116,4 +116,25 @@ export const commandMutants = [
     'label',
     'Print room labels as they came.',
   ),
+  change(
+    'everyday',
+    'wrap',
+    'text: context.columns ? wrap(text, context.columns) : text,',
+    'text,',
+    'long lines reach the terminal unbroken, so it breaks them at column 0',
+  ),
+  change(
+    'everyday',
+    'wrap-indent',
+    "const indent = ' '.repeat(",
+    "const indent = ''.repeat(",
+    'broken lines continue at column 0',
+  ),
+  change(
+    'everyday',
+    'wrap-cells',
+    "const cells = character > '~' ? 2 : 1;",
+    'const cells = 1;',
+    'wide characters count as one cell, so lines pass the edge',
+  ),
 ];
