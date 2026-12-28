@@ -1,5 +1,5 @@
 /**
- * KC-111. Tokens, invite codes and the setup code: making, storing and checking them (D-111).
+ * KC-111. KC-130. Tokens, invite codes, the setup code and the dashboard's secrets: making, storing and checking them (D-111).
  *
  * Reads and writes: random bytes, and the store through the transaction it is given.
  */
@@ -17,10 +17,11 @@ import {
 import { refuseToken } from './refusal.ts';
 import type { ReadTx, WriteTx } from './store/store.ts';
 
-const random = (bytes: number): string => randomBytes(bytes).toString('base64url');
-const newSecret = (prefix: 'kc' | 'inv' | 'setup'): string => `${prefix}_${random(32)}`;
+export const random = (bytes: number): string => randomBytes(bytes).toString('base64url');
+export const newSecret = (prefix: 'kc' | 'inv' | 'setup' | 'dash'): string =>
+  `${prefix}_${random(32)}`;
 const digest = (secret: string): Buffer => createHash('sha256').update(secret).digest();
-const hashOf = (secret: string): string => digest(secret).toString('hex');
+export const hashOf = (secret: string): string => digest(secret).toString('hex');
 
 export const newId = (prefix: 'r' | 'm' | 'e' | 'l' | 'a' | 'd' | 't' | 'h' | 'n'): Id =>
   `${prefix}_${random(16)}`;
@@ -70,20 +71,22 @@ export function redeemInvite(tx: WriteTx, code: string): Member {
   return member === null || member.state === 'forgotten' ? refuseToken('invite-invalid') : member;
 }
 
-/** Who sent the request, and the hash that their requests are counted by. */
-export function identify(
-  tx: ReadTx,
-  authorization: string | undefined,
-): { member: Member; tokenHash: string } {
+/** The hash of the token in an `Authorization` header, or `null` when it has none. */
+export function bearerHash(authorization: string | undefined): string | null {
   const [scheme = '', token = '', ...rest] = (authorization ?? '').split(' ');
   if (scheme.toLowerCase() !== 'bearer' || !/^kc_[\w-]+$/.test(token) || rest.length > 0) {
-    return refuseToken('missing');
+    return null;
   }
-  const tokenHash = hashOf(token);
+  return hashOf(token);
+}
+
+/** The member whose token has this hash. Refuses one that doesn't work, or no longer. */
+export function identify(tx: ReadTx, tokenHash: string | null): Member {
+  if (tokenHash === null) return refuseToken('missing');
   const known = tx.token(tokenHash);
   const member = known === null ? null : tx.member(known.memberId);
   if (known === null || member === null) return refuseToken('unknown');
   if (known.revokedAt !== null || member.state === 'forgotten') return refuseToken('revoked');
   if (known.expiresAt !== null && known.expiresAt <= tx.now) return refuseToken('expired');
-  return { member, tokenHash };
+  return member;
 }

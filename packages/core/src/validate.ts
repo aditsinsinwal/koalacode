@@ -319,6 +319,7 @@ const REQUESTS: {
   'GET /v1/health': null,
   'POST /v1/room': object({ setupCode: code, ownerName: memberName, settings: object(SETTINGS) }),
   'POST /v1/join': object({ inviteCode: code }),
+  'POST /v1/dashboard/links': nothing,
   'GET /v1/status': null,
 
   'POST /v1/sessions': object<RequestOf<'POST /v1/sessions'>>({

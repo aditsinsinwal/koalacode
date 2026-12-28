@@ -1,11 +1,11 @@
 /**
- * KC-111. Finds the endpoint of a request, reads its body and writes its answer.
+ * KC-111. KC-130. Finds the endpoint of a request, reads its body and writes its answer.
  *
  * Reads and writes: the request and the response it is given.
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
 
-import { ENDPOINTS, type Endpoint, HTTP_STATUS, LIMITS } from '@koalacode/core';
+import { ENDPOINTS, type Endpoint, type Failure, HTTP_STATUS, LIMITS } from '@koalacode/core';
 
 import { errorBody, type Refusal, refuse, refuseInput } from './refusal.ts';
 
@@ -53,15 +53,18 @@ function parseJson(bytes: Buffer): unknown {
 }
 
 /** Stops at the limit and leaves the rest, without closing the connection. */
-async function readBytes(request: IncomingMessage): Promise<Buffer> {
-  if (Number(request.headers['content-length'] ?? 0) > LIMITS.bodyBytes) {
+export async function readBytes(
+  request: IncomingMessage,
+  limit: number = LIMITS.bodyBytes,
+): Promise<Buffer> {
+  if (Number(request.headers['content-length'] ?? 0) > limit) {
     refuseInput(null, 'too-large');
   }
   const parts: Buffer[] = [];
   let size = 0;
   for await (const part of request.iterator({ destroyOnReturn: false }) as AsyncIterable<Buffer>) {
     size += part.length;
-    if (size > LIMITS.bodyBytes) refuseInput(null, 'too-large');
+    if (size > limit) refuseInput(null, 'too-large');
     parts.push(part);
   }
   return Buffer.concat(parts);
@@ -72,10 +75,13 @@ export function sendResult(response: ServerResponse, result: object): void {
 }
 
 export function sendRefusal(response: ServerResponse, { failure }: Refusal): void {
-  if (failure.code === 'rateLimited') {
-    response.setHeader('Retry-After', failure.params.retryAfterSeconds);
-  }
+  setRetryAfter(response, failure);
   send(response, HTTP_STATUS[failure.code], { error: errorBody(failure) });
+}
+
+export function setRetryAfter(response: ServerResponse, failure: Failure): void {
+  if (failure.code !== 'rateLimited') return;
+  response.setHeader('Retry-After', failure.params.retryAfterSeconds);
 }
 
 function send(response: ServerResponse, status: number, body: object): void {
