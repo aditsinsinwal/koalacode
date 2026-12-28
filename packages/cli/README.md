@@ -36,12 +36,13 @@ Neither question has a default. The remaining flags have suggestions.
   uses a private certificate authority, set `NODE_EXTRA_CA_CERTS` to the path of its PEM
   certificate bundle before starting the CLI on each computer that connects over HTTPS.
 
-With `--json`, `invites` lists each member's `name` and `link`, `notice` explains the link limits,
+With `--json`, `tokenStore` identifies the owner token storage, `invites` lists each member's `name` and `link`, `notice` explains the link limits,
 and `remaining` lists names still to invite. If an invitation fails, the command exits nonzero
 and keeps the issued links in the result. In text mode, links go to stdout and recovery steps
 go to stderr. In JSON, follow `next` in the same result. For example,
-`koala init --resume --members pat:operator` uses the saved owner connection to add Pat or
-issue a fresh link for a pending invitation. Repeat the original `--network` for remote links.
+`koala init --resume --members pat:operator` uses the saved owner connection to add Pat.
+If the name is taken, renewal requires a server that supports listing members and issuing
+replacement invites. Only a pending invitation with the same role can be renewed. Repeat the original `--network` for remote links.
 
 If the creation reply was lost, check whether the server created the room. If it did and you
 have no owner sign-in, stop the server, preserve its store and restart with a fresh store.

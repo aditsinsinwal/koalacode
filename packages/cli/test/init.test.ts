@@ -8,11 +8,13 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { join } from 'node:path';
 import { after, afterEach, beforeEach, test } from 'node:test';
 import { SUGGESTED_SETTINGS } from '@koalacode/core';
 import { EXAMPLES } from '../../core/test/api-examples.ts';
+import { startServer } from '../../server/src/index.ts';
 import { run } from '../src/cli.ts';
-import { loadConnection, prepareConnection } from '../src/config/index.ts';
+import { loadConnection, prepareConnection, saveConnection } from '../src/config/index.ts';
 import { type Sandbox, sandbox, TOKEN } from './sandbox.ts';
 
 const setupCode = 'example-answer';
@@ -26,6 +28,8 @@ const invite = (name: string) => ({ ...example.invite, code: `sample-${name}` })
 let onCreate: (() => void) | undefined;
 let failure: 'lost' | 'echo' | 'second' | 'committed' | undefined;
 let malformed: unknown;
+let creation = { room, member: owner, token: TOKEN, expiresAt: null };
+let prior: 'active' | 'different' | 'unsupported' | undefined;
 const server = createServer(async (req, res) => {
   let text = '';
   req.setEncoding('utf8');
@@ -52,17 +56,43 @@ const server = createServer(async (req, res) => {
       );
       return;
     }
-    res.end(JSON.stringify({ room, member: owner, token: TOKEN, expiresAt: null }));
+    if (seen.length > 3) {
+      res.statusCode = 400;
+      res.end(
+        JSON.stringify({ error: { code: 'invalidInput', params: { problem: 'room-exists' } } }),
+      );
+      return;
+    }
+    res.end(JSON.stringify(creation));
     return;
   }
   if (endpoint === 'GET /v1/members') {
+    if (prior === 'unsupported') {
+      res.statusCode = 404;
+      res.end(JSON.stringify({ error: { code: 'notFound' } }));
+      return;
+    }
     const items = [member('sam', 'contributor')];
+    if (prior)
+      items.push({
+        ...member('pat', prior === 'different' ? 'viewer' : 'operator'),
+        state: prior === 'active' ? 'active' : 'invited',
+      });
     if (failure === 'committed') items.push(member('pat', 'operator'));
     res.end(JSON.stringify({ items }));
     return;
   }
   if (endpoint === 'POST /v1/members/m_pat/invites') {
     res.end(JSON.stringify(invite('pat')));
+    return;
+  }
+  if (seen.length > 3 && (failure === 'committed' || prior)) {
+    res.statusCode = 400;
+    res.end(
+      JSON.stringify({
+        error: { code: 'invalidInput', params: { field: 'name', problem: 'name-taken' } },
+      }),
+    );
     return;
   }
   if (seen.length === 3 && (failure === 'second' || failure === 'committed')) return res.destroy();
@@ -91,6 +121,8 @@ beforeEach(() => {
   box = sandbox();
   correlations.length = 0;
   failure = undefined;
+  creation = { room, member: owner, token: TOKEN, expiresAt: null };
+  prior = undefined;
   malformed = undefined;
   onCreate = undefined;
   seen.length = 0;
@@ -231,6 +263,7 @@ test('the wizard offers both choices independently, suggests open-reads and prin
   );
   for (const name of ['sam', 'pat'])
     assert.equal(result.stdout.split(`${url}/join#sample-${name}`).length, 2);
+  assert.match(result.stdout, /file only you can read/);
   assert.match(result.stdout, /once/i);
   assert.match(result.stdout, /72 hours/i);
   assert.match(result.stdout, /only on this computer/i);
@@ -269,6 +302,7 @@ test('JSON scripts can override suggestions and publish private HTTPS invite lin
     },
   });
   const output = JSON.parse(result.stdout) as Output;
+  assert.equal(JSON.parse(result.stdout).tokenStore, 'file');
   assert.match(output.notice, /once/i);
   assert.match(output.notice, /72 hours/i);
   assert.doesNotMatch(output.notice, /only on this computer/i);
@@ -298,6 +332,9 @@ test('owner sign-in uses the koalacode entry in the available fake keychain', as
   assert.equal(result.exit, 0);
   const saved = loadConnection(box.repo, system());
   assert.ok(saved.ok && saved.value.token === TOKEN && saved.value.tokenStore !== 'file');
+  assert.match(result.stdout, /keychain/);
+  assert.notEqual((await init(required)).exit, 0);
+  assert.equal(seen.length, 3);
   assert.ok(box.calls().length > 0);
   assert.ok(
     box.calls().every(({ args, stdin }) => [...args, stdin].join(' ').includes('koalacode')),
@@ -427,7 +464,9 @@ for (const json of [false, true]) {
     assert.equal(resumed.stdout.split(`${url}/join#sample-pat`).length, 2);
     assert.deepEqual(
       seen.slice(3).map(({ endpoint }) => endpoint),
-      ['GET /v1/members', json ? 'POST /v1/members/m_pat/invites' : 'POST /v1/members'],
+      json
+        ? ['POST /v1/members', 'GET /v1/members', 'POST /v1/members/m_pat/invites']
+        : ['POST /v1/members'],
     );
     assert.ok(seen.slice(3).every(({ auth }) => auth === `Bearer ${TOKEN}`));
     assert.ok(correlations[3] && correlations[3] !== correlations[0]);
@@ -453,3 +492,113 @@ for (const [reason, reply] of Object.entries({
     assert.equal(seen.length, 2);
   });
 }
+
+const resume = ['init', '--resume', '--members', 'pat:operator'];
+
+test('resume after a dropped invitation lets the member join the real room', async (t) => {
+  const server = await startServer({ file: join(box.root, 'room.db') });
+  assert.ok(server.ok);
+  const running = server.value;
+  t.after(() => running.close());
+  assert.ok(running.setupCode);
+  const send = globalThis.fetch;
+  let count = 0;
+  t.mock.method(globalThis, 'fetch', async (...args: Parameters<typeof fetch>) => {
+    if (String(args[0]).endsWith('/v1/members') && ++count === 2) throw new Error('dropped');
+    return send(...args);
+  });
+  const result = await init({
+    ...required,
+    '--server': running.url,
+    '--setup-code': running.setupCode,
+  });
+  assert.notEqual(result.exit, 0);
+  assert.match(result.stderr, /--resume/);
+  const resumed = await command([...resume, '--json']);
+  assert.equal(resumed.exit, 0, resumed.stdout);
+  const link = (JSON.parse(resumed.stdout) as Output).invites[0]?.link;
+  assert.ok(link);
+  const original = box;
+  box = sandbox();
+  try {
+    const joined = await command(['join', link, '--yes']);
+    assert.equal(joined.exit, 0, joined.stderr);
+    assert.match(joined.stdout, /pat/);
+  } finally {
+    box.remove();
+    box = original;
+  }
+});
+
+for (const scenario of ['active', 'different', 'unsupported'] as const) {
+  test(`resume refuses renewal for ${scenario} membership or listing`, async () => {
+    assert.equal((await init(required)).exit, 0);
+    prior = scenario;
+    const result = await command(resume);
+    assert.notEqual(result.exit, 0);
+    assert.deepEqual(
+      seen.slice(3).map((item) => item.endpoint),
+      ['POST /v1/members', 'GET /v1/members'],
+    );
+    if (scenario === 'unsupported') {
+      assert.match(result.stderr, /cannot renew/);
+      assert.doesNotMatch(result.stderr, /--resume/);
+    } else assert.match(result.stderr, /role and membership/);
+  });
+}
+
+test('resume rejects extra setup flags', async () => {
+  assert.equal((await init(required)).exit, 0);
+  const result = await command([...resume, '--name', 'other']);
+  assert.match(result.stderr, /only --members/);
+  assert.equal(seen.length, 3);
+});
+
+test('resume refuses a saved remote connection before making a request', async (t) => {
+  assert.ok(
+    saveConnection(
+      box.repo,
+      { room, member: owner, token: TOKEN, expiresAt: null, serverUrl: 'https://remote.example' },
+      system(),
+    ).ok,
+  );
+  const fetch = t.mock.method(globalThis, 'fetch', async () => {
+    throw new Error('unexpected request');
+  });
+  assert.match((await command(resume)).stderr, /local owner/);
+  assert.equal(fetch.mock.callCount(), 0);
+});
+
+test('network requires HTTPS even for a local invite address', async () => {
+  const result = await init({ ...required, '--network': url });
+  assert.match(result.stderr, /HTTPS/);
+  assert.equal(seen.length, 0);
+});
+
+for (const field of ['room', 'owner', 'role']) {
+  test(`creation rejects a mismatched ${field}`, async () => {
+    if (field === 'room') creation.room = { ...room, name: 'other' };
+    else
+      creation.member = {
+        ...owner,
+        ...(field === 'role' ? { role: 'viewer' } : { name: 'other' }),
+      };
+    assert.match((await init(required)).stderr, /fresh store/);
+    assert.equal(seen.length, 1);
+    assert.equal(loadConnection(box.repo, system()).ok, false);
+  });
+}
+
+test('orphaned keychain sign-in can be removed after interrupted setup', async () => {
+  box.remove();
+  box = sandbox(['security', 'secret-tool']);
+  assert.equal((await init(required)).exit, 0);
+  const store = prepareConnection(box.repo, system());
+  assert.ok(store.ok);
+  unlinkSync(store.value.recordFile);
+  assert.match((await init(required)).stderr, /fresh store/);
+  assert.equal((await command(['uninstall', '--yes'])).exit, 0);
+  assert.ok(
+    box.calls().some(({ args }) => ['clear', 'delete-generic-password'].includes(args[0] ?? '')),
+  );
+});

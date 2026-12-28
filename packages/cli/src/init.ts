@@ -9,7 +9,6 @@ import {
   FAIL_MODES,
   type Invite,
   LIMITS,
-  type Member,
   parseRequest,
   RETENTION_DAY_CHOICES,
   type RequestOf,
@@ -20,7 +19,12 @@ import {
 } from '@koalacode/core';
 import type { Command, Context, Invitations, Outcome } from './cli.ts';
 import { type Client, createClient } from './client/index.ts';
-import { loadConnection, prepareConnection, saveConnection } from './config/index.ts';
+import {
+  loadConnection,
+  prepareConnection,
+  saveConnection,
+  type TokenStore,
+} from './config/index.ts';
 import { isToken } from './config/keychain.ts';
 import { timestamp, validName, validServerUrl } from './config/record.ts';
 import { type CliError, localError, roomError, usageError } from './errors.ts';
@@ -116,15 +120,17 @@ async function issueInvites(
   client: Client,
   members: NewMember[],
   base: string,
+  tokenStore: TokenStore,
   setupCode?: string,
 ): Promise<Outcome> {
   const local = loopback.test(new URL(base).hostname);
   const invitations: Invitations = {
+    tokenStore,
     invites: [],
     remaining: [],
     notice: `Each invite link works once and expires after ${LIMITS.inviteHours} hours.${local ? ' These links work only on this computer.' : ''}`,
   };
-  function failed(error: CliError, reason: string): Outcome {
+  function failed(error: CliError, reason: string, next?: string): Outcome {
     const pending = members.slice(invitations.invites.length);
     invitations.remaining = pending.map(({ name }) => name);
     const list = pending.map(({ name, role }) => `${name}:${role}`).join(',');
@@ -135,23 +141,36 @@ async function issueInvites(
       error: {
         ...error,
         message: `The room exists. ${reason} Still to invite: ${invitations.remaining.join(', ')}.`,
-        next: `Check the server, then run \`koala init --resume --members ${list}${network}\`.`,
+        next:
+          next ?? `Check the server, then run \`koala init --resume --members ${list}${network}\`.`,
       },
     };
   }
-  let existing: Member[] = [];
-  if (setupCode === undefined) {
-    const result = await client.call('GET /v1/members');
-    if (!result.ok) return failed(roomError(result.error), 'Could not list the members.');
-    if (!Array.isArray(result.value.items))
-      return failed(localError('invalidInput'), 'Invalid member list.');
-    existing = result.value.items;
-  }
   for (const body of members) {
-    const prior = existing.find((item) => item?.name === body.name);
+    const added = await client.call('POST /v1/members', { body });
     let invite: Invite;
-    if (prior) {
-      if (prior.state !== 'invited' || prior.role !== body.role || typeof prior.id !== 'string')
+    if (added.ok) {
+      if (added.value.member?.name !== body.name || added.value.member.role !== body.role)
+        return failed(localError('invalidInput'), 'The server returned the wrong member.');
+      invite = added.value.invite;
+    } else {
+      const { code, params } = added.error;
+      if (
+        setupCode !== undefined ||
+        code !== 'invalidInput' ||
+        !('problem' in params) ||
+        params.problem !== 'name-taken'
+      )
+        return failed(roomError(added.error), `Could not invite ${body.name}.`);
+      const listed = await client.call('GET /v1/members');
+      if (!listed.ok || !Array.isArray(listed.value.items))
+        return failed(
+          listed.ok ? localError('invalidInput') : roomError(listed.error),
+          'This server cannot renew a pending invite without a member list.',
+          'Check the server version and restore member listing before renewing the invite.',
+        );
+      const prior = listed.value.items.find((item) => item?.name === body.name);
+      if (prior?.state !== 'invited' || prior.role !== body.role || typeof prior.id !== 'string')
         return failed(
           localError('invalidInput'),
           `Check the role and membership of ${body.name} before retrying.`,
@@ -160,12 +179,6 @@ async function issueInvites(
       if (!result.ok)
         return failed(roomError(result.error), `Could not renew the invite for ${body.name}.`);
       invite = result.value;
-    } else {
-      const result = await client.call('POST /v1/members', { body });
-      if (!result.ok) return failed(roomError(result.error), `Could not invite ${body.name}.`);
-      if (result.value.member?.name !== body.name || result.value.member.role !== body.role)
-        return failed(localError('invalidInput'), 'The server returned the wrong member.');
-      invite = result.value.invite;
     }
     const code = invite?.code;
     const link = `${base}/join#${code}`;
@@ -231,6 +244,7 @@ export const initCommand: Command = {
         createClient({ ...options, serverUrl, token }),
         members.value,
         base.value,
+        saved.value.tokenStore,
       );
     }
     const server = await prompt.answer('server', 'Local server URL?');
@@ -315,6 +329,15 @@ export const initCommand: Command = {
     );
     if (!created.ok) {
       const error = roomError(created.error);
+      const { code, params } = created.error;
+      if (code === 'invalidInput' && 'problem' in params && params.problem === 'room-exists')
+        return {
+          ok: false,
+          error: {
+            ...error,
+            next: `${error.next} If owner setup was interrupted and there is no sign-in, stop the server, preserve the old store, start with a fresh store, then run koala uninstall and koala init.`,
+          },
+        };
       return error.code === 'roomUnreachable' ? ownerMissing(error, true) : { ok: false, error };
     }
     const { room: identity, member, token, expiresAt } = created.value;
@@ -330,6 +353,7 @@ export const initCommand: Command = {
       createClient({ ...options, serverUrl, token }),
       members.value,
       base.value,
+      saved.value.tokenStore,
       setup.value,
     );
   },

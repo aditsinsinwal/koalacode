@@ -18,6 +18,7 @@ import {
   type System,
   saveConnection,
 } from './config/index.ts';
+import { findKeychain } from './config/keychain.ts';
 import { localError, roomError, usageError } from './errors.ts';
 import { parseInvite } from './invite.ts';
 import { bullets, describeStore, remainingSteps } from './setup.ts';
@@ -155,7 +156,12 @@ export const uninstallCommand: Command = {
     const current = loadConnection(cwd, system);
     const store = prepareConnection(cwd, system);
     if (!store.ok) return { ok: false, error: localError(store.code) };
-    if (!current.ok && current.code === 'notConnected' && !existsSync(store.value.tokenFile))
+    if (
+      !current.ok &&
+      current.code === 'notConnected' &&
+      !existsSync(store.value.tokenFile) &&
+      !findKeychain(system)?.load(store.value.account).ok
+    )
       return unchanged({ removed: false });
     const changes = describeStore(store.value);
     const agreed = await prompt.confirm(

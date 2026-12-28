@@ -45,6 +45,7 @@ export type Outcome =
   | { ok: false; error: CliError; invitations?: Invitations };
 
 export interface Invitations {
+  tokenStore: string;
   invites: { name: string; link: string }[];
   notice: string;
   remaining: string[];
@@ -228,7 +229,11 @@ export async function run(
   const invitations = 'invitations' in outcome ? outcome.invitations : undefined;
   if (invitations && !json) {
     const links = invitations.invites.map(({ name, link }) => `${name}: ${link}`);
-    io.stdout(`${[...links, invitations.notice].join('\n')}\n`);
+    const storage =
+      invitations.tokenStore === 'file'
+        ? 'The owner token is in a file only you can read.'
+        : 'The owner token is in your keychain.';
+    io.stdout(`${[...links, invitations.notice, storage].join('\n')}\n`);
   }
   if (outcome.ok) {
     if ('invitations' in outcome) {
