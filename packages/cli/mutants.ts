@@ -1,5 +1,5 @@
 /**
- * KC-224. KC-226. Pure data. Reads only the literal changes below, one per fresh copy.
+ * KC-224. KC-226. Issue #85. Pure data. Reads only the literal changes below, one per fresh copy.
  */
 import type { Mutant } from '../../scripts/kit/mutants.ts';
 
@@ -131,6 +131,20 @@ export const sendMutants = [
     '',
     'Wait forever for an answer that has no body.',
     'http',
+  ),
+  ...[
+    ['cli', 'packages/cli/test/proxy.test.ts'],
+    ['mcp', 'packages/mcp/test/main.test.ts'],
+  ].map(
+    ([user = '', test = '']): Mutant => ({
+      id: `cli.client-fetch.${user}`,
+      gate: 'no proxy',
+      file: 'packages/cli/src/client/index.ts',
+      search: 'options.fetch ?? SEND',
+      replacement: 'options.fetch ?? globalThis.fetch',
+      description: `Send the ${user} requests with fetch, which can follow a proxy (issue #85).`,
+      test,
+    }),
   ),
   ...['claude-code', 'codex'].map(
     (adapter): Mutant => ({
