@@ -505,8 +505,8 @@ export const watchMutants = [
   watching(
     'print-fallback',
     "if (result === 'shown' || signal.aborted) return;",
-    'return;',
-    'Drop a notice the system could not show.',
+    "if (result !== 'failed' || signal.aborted) return;",
+    'Drop a notice when there is no tool to show it.',
   ),
   watching(
     'flood',
