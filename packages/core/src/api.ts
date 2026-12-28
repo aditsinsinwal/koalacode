@@ -264,7 +264,7 @@ export interface Api {
       resumed: boolean;
       me: MemberSummary;
       failMode: FailMode;
-      /** The key for every `SaltedHash` in this room. Never log it. */
+      /** The key for every `SaltedHash` that this member's clients send. Never log it. */
       hashSalt: string;
       /** Open handoffs this session may accept. */
       handoffs: Handoff[];

@@ -1,5 +1,5 @@
 /**
- * KC-110. KC-111. KC-112. KC-113. KC-114. KC-119. KC-125. KC-126. KC-127. KC-128. KC-130. KC-132. KC-133. KC-136. Pure data. Reads only the literal changes below, one per fresh copy.
+ * KC-110. KC-111. KC-112. KC-113. KC-114. KC-119. KC-125. KC-126. KC-127. KC-128. KC-130. KC-132. KC-133. KC-136. KC-147. Pure data. Reads only the literal changes below, one per fresh copy.
  */
 import type { Mutant } from '../../scripts/kit/mutants.ts';
 
@@ -946,5 +946,23 @@ export const serverMutants = [
     '',
     'Let anyone try codes without a limit.',
     'dashboard-requests',
+  ),
+  change(
+    'session.room-salt',
+    'prompt hash',
+    'routes/sessions',
+    'memberSalt(roomSalt, memberId)',
+    'roomSalt',
+    "Give every member the key to check guesses about the others' prompts.",
+    'http-sessions',
+  ),
+  change(
+    'session.one-key',
+    'prompt hash',
+    'access',
+    '.update(memberId)',
+    ".update('')",
+    'Give every member the same key.',
+    'http-sessions',
   ),
 ];

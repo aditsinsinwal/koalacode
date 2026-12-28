@@ -1,5 +1,6 @@
-/** KC-114. Sessions and sub-agents over HTTP: starting, resuming and ending them (D-114). */
+/** KC-114. KC-147. Sessions and sub-agents over HTTP: starting, resuming and ending them (D-114). */
 import assert from 'node:assert/strict';
+import { createHmac } from 'node:crypto';
 import { StatementSync } from 'node:sqlite';
 import { type TestContext, test } from 'node:test';
 
@@ -94,6 +95,8 @@ const facts = ({ id: leaseId, globs, fence, expiresAt }: Lease) => ({
   ...{ fence, expiresAt },
 });
 const saltOf = (room: Room) => String(row(room.raw(), 'keys', "name = 'hash_salt'")['value']);
+const keyOf = (room: Room, { id }: Person) =>
+  createHmac('sha256', saltOf(room)).update(id).digest('base64url');
 const works = async (room: Room, { token }: Person, headers: Headers) =>
   assert.equal((await probe(room, token, headers)).status, 200, 'it can act');
 
@@ -122,7 +125,7 @@ test('every role starts a session, which can act at once', async (t) => {
         resumed: false,
         me: { id: person.id, name, role },
         failMode: 'open-reads',
-        hashSalt: saltOf(room),
+        hashSalt: keyOf(room, person),
         handoffs: [],
       });
     });
@@ -139,6 +142,23 @@ test('every role starts a session, which can act at once', async (t) => {
     ]);
     await works(room, person, as(id));
   }
+});
+
+test('each member has their own key for hashes, the same in every session, and nobody gets the salt', async (t) => {
+  const room = await newTeam(t);
+  const keyFrom = async (person: Person, id: Id) =>
+    ok(await start(room, person, id, { client: 'claude-code' }, { 'Koala-Client': 'claude-code' }))
+      .hashSalt;
+  const first = await keyFrom(room.ana, 's_key-1');
+  await room.restart();
+  assert.equal(await keyFrom(room.ana, 's_key-2'), first);
+  assert.equal(await keyFrom(room.ana, 's_key-1'), first, 'when it resumes');
+  const keys = [first, await keyFrom(room.owner, 's_key-3'), await keyFrom(room.kim, 's_key-4')];
+  assert.equal(new Set(keys).size, 3);
+  assert.equal(
+    room.answers.some(({ text }) => text.includes(saltOf(room))),
+    false,
+  );
 });
 
 test('a start does not look at the session headers, but at every other one', async (t) => {

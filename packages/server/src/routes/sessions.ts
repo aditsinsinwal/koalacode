@@ -1,10 +1,11 @@
 /**
- * KC-114. KC-119. Sessions and sub-agents: starting, resuming and ending them (D-114).
+ * KC-114. KC-119. KC-147. Sessions and sub-agents: starting, resuming and ending them (D-114).
  *
  * Reads and writes: the store, through the transaction it is given.
  */
 import { endSessionLeases, type KnownSession, type ResponseOf } from '@koalacode/core';
 
+import { memberSalt } from '../access.ts';
 import { record } from '../record.ts';
 import { need, refuseInput } from '../refusal.ts';
 import {
@@ -37,14 +38,14 @@ export function startSession(
   const by = asSession(tx, session, context, model);
   record(tx, by, 'session.started', { sessionId, client, resumed });
 
-  const hashSalt = tx.key('hash_salt');
-  if (hashSalt === null) throw new Error('the room has no salt');
+  const roomSalt = tx.key('hash_salt');
+  if (roomSalt === null) throw new Error('the room has no salt');
   return {
     principal: agentOf(session),
     resumed,
     me: { id: memberId, name, role },
     failMode: settingsOf(tx).failMode,
-    hashSalt,
+    hashSalt: memberSalt(roomSalt, memberId),
     handoffs: openHandoffs(tx, memberId).filter(({ to }) => (to.client ?? client) === client),
   };
 }
