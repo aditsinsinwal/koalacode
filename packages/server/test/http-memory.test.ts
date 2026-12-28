@@ -353,6 +353,10 @@ test('everyone can read one task by its id', async (t) => {
   }
   assert.deepEqual(ok(await one(kim, other.id)), other);
   refused(await one(ana, 't_none'), noItem);
+  const swapped = id.replace(/[a-z]/gi, (letter) =>
+    letter === letter.toLowerCase() ? letter.toUpperCase() : letter.toLowerCase(),
+  );
+  refused(await one(ana, swapped), noItem);
 });
 
 test('tasks are found by their exact branch, all of them', async (t) => {
@@ -375,6 +379,9 @@ test('tasks are found by their exact branch, all of them', async (t) => {
     ['fix', '', [b]],
     ['FIX', '', [e]],
     ['fix/', '', []],
+    ['a b+ü', '', []],
+    [' fix', '', []],
+    ['fix ', '', []],
     ['none', '', []],
     // It was stored without the secret, and the client only knows the real name.
     [secretBranch, '', [f]],

@@ -1,6 +1,6 @@
 # Server API v1
 
-Contract version: **1.1**. The exact shapes are the types in `packages/core/src/api.ts`. This page
+Contract version: **1.2**. The exact shapes are the types in `packages/core/src/api.ts`. This page
 explains how they behave. A test keeps the examples here equal to the type-checked ones.
 
 All example data is made up.
@@ -1068,7 +1068,8 @@ Response:
 **Who:** every role.
 
 Newest first. Filter with `state`, `assigneeId` and `branch`. Together they narrow the list. `branch` is
-the exact name, and several tasks can have the same one.
+the exact name, and several tasks can have the same one. Names are stored without secrets, so two that
+differ only in a secret match each other. This filter needs version 1.2.
 
 Example query: `?state=open`
 
@@ -1099,7 +1100,7 @@ Response:
 
 **Who:** every role.
 
-One task.
+One task. Needs version 1.2.
 
 Errors: `notFound`.
 
