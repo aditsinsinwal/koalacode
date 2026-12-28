@@ -180,3 +180,51 @@ against mistakes and is not a security boundary.
 
 **Owned by the Clients lane.** The other lane does not edit files here. To ask for a change, open an
 issue labelled `lane:clients`.
+
+## Working on a task in its own worktree
+
+`koala task start <task>` takes a task in its own branch and git worktree, so parallel work does
+not collide.
+
+- It reads the task from the room. A task that is done, dropped, assigned to another member, or in
+  a state this koala does not know is refused.
+- It claims the task's paths. Only when the task names none does it use `--path <glob>`, given once
+  for each path. A person's claim stays pending for them until one of their sessions claims the
+  same paths.
+- The branch is the task's own branch, or `--branch <name>` when it has none, or `koala/<task>`. It
+  is recorded on the task, and the task becomes yours and `in-progress`.
+- The worktree goes next to the repository as `<repository>-<task>`, or where `--worktree <path>`
+  says. An existing branch is reused, and a branch that is already checked out is used where it is.
+  A folder that is in the way is never written into, and a worktree whose folder was deleted, or
+  that lost its `.git`, is reported with `git worktree prune` as the fix, and
+  `git worktree unlock` first when it is locked.
+- The room renews a claim of yours with exactly the same paths instead of making a new one, and
+  moves it to this task. So, before changing anything, start refuses when such a claim is for
+  another task, is a plain `koala claim`, or was handed to you by another member without this
+  task. Paths that only overlap get a claim of their own. Only a claim your own agent made without
+  a task is left to the room.
+- It takes the task before it claims, comparing the assignee as it sets it, so of two starts at once
+  only one goes on, and a task handed to someone else since it was read is left alone.
+- When a step fails, it stops and undoes nothing, as someone else may have changed the task or
+  shared the claim meanwhile. It says what is known to be done (the task and what changed on it,
+  the claim, the worktree, its folder or branch), shows what git printed as plain text, and, when the room's answer was lost, says what
+  may have been done. Then it says to run the same command again, which carries on from there, or
+  to see `koala status`. It prints no command to undo anything: use `koala release` and git
+  yourself.
+
+`koala task finish`, run in the task's worktree, finds the task from the branch, or takes
+`koala task finish <task>`. You write the handoff: in `$VISUAL` or `$EDITOR` on a prepared draft
+when you are at a terminal, by answering questions, or with `--done`, `--remaining` and
+`--questions`. It shows the handoff and asks before storing it, and `--yes` answers. It is for
+yourself unless `--to <member>` says otherwise, and `--client` picks claude-code or codex. It names
+the branch, the commit checked out and the worktree's folder name. Then it releases your claims for
+the task, including one handed over to you, and never another member's. A claim that ended since it
+was read is counted as given up. `--release-only` releases them without a handoff. When the room's
+answer to storing the handoff is lost, it says the handoff may be stored, and keeps your claims and
+your draft. Ask the recipient whether it arrived before running the same command again. It looks
+through the newest open handoffs for one of yours with exactly the same parts and uses it, but it
+stores a second one if the first was accepted since, was changed by the room's redaction of secrets,
+or is older than the first page.
+
+Neither ever commits, pushes or merges. They change what other members see, so an agent
+session is refused. Agents claim paths and post handoffs through their MCP tools instead.

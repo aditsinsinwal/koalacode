@@ -23,6 +23,7 @@ Your agent sees both on one line. A test checks that every quote here is still i
 - [Signing in to the dashboard: `koala dashboard`](#signing-in-to-the-dashboard-koala-dashboard)
 - [How long data is kept: `koala settings retention`](#how-long-data-is-kept-koala-settings-retention)
 - [What the room refuses](#what-the-room-refuses)
+- [Starting and finishing a task: `koala task`](#starting-and-finishing-a-task-koala-task)
 - [What your agent sees from the hooks](#what-your-agent-sees-from-the-hooks)
 - [`koala doctor` lines](#koala-doctor-lines)
 - [Output that is not wrapped: `koala status 2>&1 | less`](#output-that-is-not-wrapped)
@@ -745,6 +746,71 @@ copy ids from `koala status`, `koala tasks` or `koala handoff list`.
 **Cause:** a value was empty, too long, or in the wrong form. The field is named in backticks, such
 as `globs[0]`. Paths are written from the top of the repository, such as `src/api/**`, never
 `../src` or `./src`. **Fix:** as the next step says.
+
+## Starting and finishing a task: `koala task`
+
+`koala task start` takes the task, then claims its paths, then makes the worktree. When a step
+fails, it stops there and undoes nothing, because someone else may have changed the task or shared
+the claim in the meantime. It says what is known to be done, then what may have been done:
+
+```text
+Git could not create a worktree for `koala/t_1` at `/work/repo-t_1`. Git said: "fatal: …". Done: this start gave task `t_1` to you and set it in progress, on the branch `koala/t_1`; your claim `l_1` holds src/api/**; git made no worktree.
+Run the same command again to carry on, or see `koala status`.
+```
+
+> Git could not create a worktree for {branch} at {path}.
+
+> Run the same command again to carry on, or see `koala status`.
+
+**Cause:** the step named first failed. For git, the message ends with what git, or a hook git ran,
+printed, as plain text and cut short. For the room, it starts with `Taking task {task} failed:` or
+`Claiming {paths} failed:` and then the room's own sentence, such as another member's claim.
+`Done:` lists the task, the claim and the worktree. A sentence that starts "As the room's answer
+was lost" lists what may or may not have been done: the request may have reached the room even
+though its answer did not.
+
+**Fix:** fix the cause, then run the same command again. It carries on from where it stopped: it
+uses the task, claim and worktree that are already there, and never takes back a task that was
+yours. koala prints no command to undo a start. If you want to stop, `koala status` shows your
+claims, `koala release <lease>` releases one, and git removes a worktree or branch you no longer
+need.
+
+> is not for task {task}, and starting it would move that claim to this task, so nothing was changed.
+
+**Cause:** you hold a claim on exactly the task's paths, for another task, as a plain
+`koala claim`, or handed to you by another member without this task. The room renews such a claim instead of making a new one, and it would then belong
+to this task. Paths that only overlap are not refused. **Fix:** if no one works under that claim any
+more, release it with the `koala release` the next step names. Otherwise finish the other task
+first.
+
+> Git still lists a worktree at {path}, but its folder is gone or is no longer a worktree.
+
+> Run `git worktree prune` to forget it, then run `koala task start {task}` again.
+
+> It is locked, so run `git worktree unlock {path}` and `git worktree prune` to forget it, then run `koala task start {task}` again.
+
+**Cause:** the worktree's folder, or the `.git` file in it, was deleted without
+`git worktree remove`. Git keeps a locked worktree's entry until it is unlocked. **Fix:** as the
+next step says. Your work in a deleted folder is gone, but its commits are still on the branch.
+
+> may or may not be stored. No claim was released.
+
+**Cause:** `koala task finish` sent the handoff, and the room's answer was lost. **Fix:** ask the
+recipient whether it arrived, then run the same command again. It looks through the newest open
+handoffs for one of yours with exactly the same parts and uses it. It stores a second one if the
+first was accepted since, was changed by the room's redaction of secrets, or is older than the first
+page.
+
+> The room's answer was lost for {count} of your claims for task {task}, so they may or may not be released.
+
+**Cause:** the room's answer to releasing a claim was lost. **Fix:** run
+`koala task finish --release-only <task>`, or check `koala status`.
+
+> The room refused to release {count} of your claims for task {task}, so they may still be held.
+
+**Cause:** the room refused the release for a reason other than the claim having ended, such as your
+role. A claim that ended, or was handed on, since finish read it is counted as given up and not
+reported here. **Fix:** see `koala status`, then run `koala task finish --release-only <task>`.
 
 ## What your agent sees from the hooks
 
