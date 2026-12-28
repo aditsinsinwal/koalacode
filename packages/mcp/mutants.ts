@@ -35,8 +35,8 @@ export const memberTextMutants: Mutant[] = [
     gate: 'member text marked',
     file: 'packages/mcp/src/server.ts',
     test: 'packages/mcp/test/server.test.ts',
-    search: '`${MEMBER_TEXT}${oneLine(message, 500)}',
-    replacement: '`${oneLine(message, 500)}',
+    search: 'marked(oneLine(message, 500))',
+    replacement: 'oneLine(message, 500)',
     description: 'Return a refusal that repeats a claimed glob without the mark.',
   },
 ];

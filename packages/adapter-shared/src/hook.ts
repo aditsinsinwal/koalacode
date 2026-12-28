@@ -21,7 +21,7 @@ import {
   type RequestOf,
   type ResponseOf,
 } from '@koalacode/core';
-import { block, MEMBER_TEXT, oneLine } from '@koalacode/mcp';
+import { block, marked, oneLine } from '@koalacode/mcp';
 import {
   type Client,
   type ClientError,
@@ -500,7 +500,7 @@ function refuse(
   const ask = isId(callId) ? ` To ask, call request_approval with callId ${callId}.` : '';
   // The message can hold names and globs that members chose.
   const note = oneLine(text, NOTE_CHARS);
-  const why = note ? ` ${MEMBER_TEXT}${note}` : '';
+  const why = note ? ` ${marked(note)}` : '';
   return blockCall(`The room refused this.${why}${ask}`);
 }
 

@@ -212,8 +212,8 @@ export const approvalHashMutants: Mutant[] = [
     gate: 'member text marked',
     file: 'packages/adapter-shared/src/hook.ts',
     test: 'packages/adapter-claude-code/test/hooks.test.ts',
-    search: '` ${MEMBER_TEXT}${note}`',
-    replacement: '` ${note}`',
+    search: 'marked(note)',
+    replacement: 'note',
     description: 'Deny with room text that is not marked as information from members.',
   },
 ];
