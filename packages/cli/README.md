@@ -2,7 +2,8 @@
 
 The `koala` command, also installed as `koalacode`.
 
-Commands include `koala help`, `koala --version`, `koala init`, `koala join` and `koala uninstall`.
+Commands include `koala help`, `koala --version`, `koala init`, `koala join`, `koala uninstall`
+and `koala revoke`.
 The full list of names is in [D-203](../../docs/decisions/D-203-cli-names.md).
 
 ## Creating a room
@@ -79,6 +80,25 @@ Ctrl-C to stop, or send SIGTERM. It exits with code 0.
 
 The choices are in [D-209](../../docs/decisions/D-209-koala-watch.md).
 
+## Revoking a member's token
+
+When a member's token is lost or exposed, an owner runs `koala revoke <member>` in their own
+terminal, with the member's name or id. It names the member and asks first; `--yes` answers, and is
+required with `--json` or without a terminal. It cancels every token and unused invite link of that
+member, then prints a new single-use invite link for the same member and says what was revoked,
+from the room's `tokensRevoked`. The member runs `koala uninstall`, then `koala join` with the new
+link. `--network` works as it does for `koala init`.
+
+- Agent shells are refused, as for `koala init`. Only owners may revoke, and not their own token.
+  A sole owner first adds another with `koala init --resume --members <new-name>:owner`.
+- An id is matched first, then an exact name. Two members with the same name are refused: use the
+  id. A member name that is not a valid member name is never printed, and nothing changes.
+- With `--json`, the result is the same shape as `koala init`'s, plus `revoked`: the `memberId`,
+  `name` and `tokensRevoked` (`null` when the room did not give a count).
+- If the revoke answer is lost, the error says the outcome is unknown. If the invite fails after
+  the revoke, its `params` include `revoked: true` and the `memberId`. Either way `next` gives the
+  command to run again, with the same `--network`. Running it again is safe.
+
 ## Output
 
 - Every command takes `--json`. The result, or the error, is one line of JSON on stdout.
@@ -117,8 +137,8 @@ The choices are in [D-209](../../docs/decisions/D-209-koala-watch.md).
 Inside Claude Code (`CLAUDE_CODE_SESSION_ID`) requests must carry `Koala-Session`. If the id is
 missing or unusable there, commands that talk to the room refuse. In a Codex shell
 (`CODEX_THREAD_ID` or `CODEX_SESSION_ID`, an unverified lead) they always refuse. `init`, `join`,
-`uninstall` and `watch` refuse in any agent session. This guards against mistakes and is not a
-security boundary.
+`uninstall`, `revoke` and `watch` refuse in any agent session. This guards against mistakes and is
+not a security boundary.
 
 **Owned by the Clients lane.** The other lane does not edit files here. To ask for a change, open an
 issue labelled `lane:clients`.

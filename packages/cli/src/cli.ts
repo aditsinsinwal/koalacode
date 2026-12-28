@@ -4,7 +4,7 @@
  * Purity: I/O through the `Io` it is given.
  * Reads: the arguments, the environment it is given, and this package's manifest.
  *
- * Only freshly issued invite links from init may include an invite code.
+ * Only freshly issued invite links from init and revoke may include an invite code.
  */
 import { readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
@@ -23,6 +23,7 @@ import { initCommand } from './init.ts';
 import { joinCommand, uninstallCommand } from './join.ts';
 import { memoryCommands } from './memory.ts';
 import { type Ask, createPrompt, type Prompt } from './prompt.ts';
+import { revokeCommand } from './revoke.ts';
 import { detectSession, type Session } from './session.ts';
 import { transferCommands } from './transfer.ts';
 import { watchCommands } from './watch.ts';
@@ -73,6 +74,8 @@ export interface Invitations {
   invites: { name: string; link: string }[];
   notice: string;
   remaining: string[];
+  /** Set by `koala revoke`: whose tokens were cancelled. `tokensRevoked` is `null` when unknown. */
+  revoked?: { memberId: string; name: string; tokensRevoked: number | null };
 }
 
 export interface Command {
@@ -160,6 +163,7 @@ export const COMMANDS: readonly Command[] = [
   joinCommand,
   uninstallCommand,
   doctorCommand,
+  revokeCommand,
   ...everydayCommands,
   ...memoryCommands,
   ...transferCommands,
