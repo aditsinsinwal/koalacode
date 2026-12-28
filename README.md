@@ -4,8 +4,8 @@ A multiplayer layer for Claude Code and Codex. A small team works on one project
 memory, roles, file leases, approvals and handoffs, while each person stays on their own
 subscription.
 
-> **Status: early development.** Nothing here is usable yet. The plan is in
-> [docs/brief.md](docs/brief.md).
+> **Status: early development.** You can try it from a clone. It isn't published as a package, and
+> parts of the plan in [docs/brief.md](docs/brief.md) are still missing.
 
 koalacode works with Claude Code and Codex. It is not affiliated with or endorsed by Anthropic or
 OpenAI.
@@ -31,7 +31,20 @@ for room terms.
 
 ## Quick start
 
-Not available yet.
+You need Node 22.18 or later, git, and your own Claude Code or Codex. Joining a room doesn't connect
+your agent to it yet, so the quick starts show how to do that by hand.
+
+- [Quick start for Claude Code](docs/quickstart-claude-code.md)
+- [Quick start for Codex](docs/quickstart-codex.md)
+
+Both begin with creating a room, which one person does once. If a step prints an error, look it up in
+[troubleshooting](docs/troubleshooting.md).
+
+If a member's token is lost or exposed, an owner can run `koala revoke <member>`. It cancels that
+member's tokens and prints a new invite link for them.
+
+Before you use it for real work, know that the server doesn't delete old data yet, whatever retention
+you choose.
 
 ## What it doesn't do
 

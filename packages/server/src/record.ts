@@ -1,5 +1,5 @@
 /**
- * KC-111. KC-112. KC-119. KC-125. KC-132. KC-133. Records what happened, with who did it.
+ * KC-111. KC-112. KC-119. KC-125. KC-132. KC-133. KC-137. Records what happened, with who did it.
  *
  * Reads and writes: the store, through the transaction it is given.
  */
@@ -41,16 +41,27 @@ export function findVisible(tx: ReadTx, member: Member, id: Id): RoomEvent | nul
   return event !== null && isVisible(event, member) ? event : null;
 }
 
-/** What the member can see of the log, newest first. Reads only as far back as it is asked for. */
-export function* newestVisible(tx: ReadTx, member: Member): Generator<RoomEvent, void> {
-  let before: Id | null = null;
+/**
+ * What the member can see of the log, in this order. `after` is the event to go on from. Reads only as far as
+ * it is asked for.
+ */
+export function* visibleEvents(
+  tx: ReadTx,
+  member: Member,
+  { order, after = null }: { order: 'oldest' | 'newest'; after?: Id | null },
+): Generator<RoomEvent, void> {
+  const limit = LIMITS.pageSize;
+  let last = after;
   do {
-    const batch: RoomEvent[] = tx.eventsBefore({ before, limit: LIMITS.pageSize }) ?? [];
+    const batch: RoomEvent[] =
+      (order === 'newest'
+        ? tx.eventsBefore({ before: last, limit })
+        : tx.events({ after: last, limit })) ?? [];
     for (const event of batch) {
       if (isVisible(event, member)) yield event;
     }
-    before = batch.at(-1)?.event_id ?? null;
-  } while (before !== null);
+    last = batch.at(-1)?.event_id ?? null;
+  } while (last !== null);
 }
 
 /**

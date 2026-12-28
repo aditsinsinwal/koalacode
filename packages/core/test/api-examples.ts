@@ -195,6 +195,10 @@ export const EXAMPLES: Examples = {
     request: { inviteCode: 'inv_example' },
     response: { room, member: sam, token: 'kc_example', expiresAt: null },
   },
+  'POST /v1/dashboard/links': {
+    request: {},
+    response: { code: 'dash_example', expiresAt: '2027-03-04T09:05:00.000Z' },
+  },
   'GET /v1/status': {
     request: null,
     response: {

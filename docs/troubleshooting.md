@@ -20,6 +20,7 @@ Your agent sees both on one line. A test checks that every quote here is still i
 - [Agent shells and people-only commands](#agent-shells-and-people-only-commands)
 - [Reaching the room](#reaching-the-room)
 - [Rooms reached only through a proxy](#rooms-reached-only-through-a-proxy)
+- [Signing in to the dashboard: `koala dashboard`](#signing-in-to-the-dashboard-koala-dashboard)
 - [What the room refuses](#what-the-room-refuses)
 - [Starting and finishing a task: `koala task`](#starting-and-finishing-a-task-koala-task)
 - [What your agent sees from the hooks](#what-your-agent-sees-from-the-hooks)
@@ -196,8 +197,8 @@ after it was moved, needs its own `koala join`.
 
 **Cause:** this repository has no saved room. You may be in another clone, a moved clone, or a
 different `XDG_CONFIG_HOME`. **Fix:** run the command in the repository you joined from, or join
-with a new link. A link works once, so the owner invites this clone under a new member name (see
-[A lost or exposed token](#a-lost-or-exposed-token)).
+with a new link. A link works once, so the owner runs `koala revoke <member>` for a new one (see
+[A lost or exposed token](#a-lost-or-exposed-token)). This also ends the sign-in of your other clone.
 
 > Your sign-in for this room is no longer stored on this computer.
 
@@ -246,7 +247,8 @@ step says, in the shell profile that starts your agent too.
 
 **Cause:** the token file is readable by other users or is a link. **Fix:** run
 `koala doctor --fix` to make it private again. Someone may have read the token, so tell the owner,
-and read [A lost or exposed token](#a-lost-or-exposed-token): it cannot be cancelled yet.
+and read [A lost or exposed token](#a-lost-or-exposed-token): the owner can cancel it with
+`koala revoke`.
 
 > Your keychain did not give koalacode its room token.
 
@@ -268,21 +270,65 @@ with the command (no links or tokens) and the exit code, which is 5.
 
 ### A lost or exposed token
 
-Cancelling (revoking) a member's token is not built into the `koala` command yet, and there is no
-dashboard yet. Tokens issued today do not expire. So a token that was lost, copied or committed
-**keeps working** for anyone who has it, until the room itself is replaced. Treat it as you would
-a leaked password: tell the owner, and keep the room's server on a network only your team can
-reach.
+Tell the room owner at once. The owner runs, in their own terminal:
 
-A member who has joined cannot be sent a new link under the same name. For them,
-`koala init --resume --members <name>:<role>` answers:
+```sh
+koala revoke <member>
+```
 
-> Check the role and membership of {name} before retrying.
+It names the member and asks first. `--yes` answers the question, and is needed with `--json` or
+without a terminal. Then it cancels every token and unused invite link of that member, ends their
+sessions and frees their leases. It prints a new invite link for the same member, and says what was
+revoked:
 
-What does work: the owner invites you again under a **new member name**, with
-`koala init --resume --members <new-name>:<role>`. You run `koala uninstall`, then
-`koala join '<new-invite-link>'`. The old member and its token stay in the room. Each "join again
-with a new link" on this page means this.
+> {name}'s old token no longer works: {n tokens were} revoked, and so was any unused invite link for {name}.
+
+> {name} had no token to revoke, and any unused invite link for {name} no longer works.
+
+Send the link privately. The member runs `koala uninstall`, then `koala join '<new-invite-link>'`.
+Add `--network <https-url>` for a link that works on other computers, as with `koala init`. Each
+"join again with a new link" on this page means this.
+
+Only an owner may revoke, and only in a terminal that Claude Code or Codex did not start. An owner
+cannot revoke their own token, because the command needs it to ask for the new link:
+
+> You cannot revoke your own token with it.
+
+> Ask another owner to run `koala revoke {name}` for you.
+
+> You are the only owner. On the server's computer, add another with `koala init --resume --members <new-name>:owner`, then ask them to run `koala revoke {name}` for you.
+
+> No member of the room is called {name} or has that id.
+
+> Check the name. `koala status` shows each active member’s name and id.
+
+**Cause:** the name or id matches no member, or the member was forgotten. A name must match
+exactly. **Fix:** use the exact name or id.
+
+> More than one member is called {name}.
+
+> Run `koala revoke` with the member id instead: {ids}.
+
+> The room sent a member name that koala cannot show safely. Nothing was changed.
+
+> Check that the server is a koalacode room server and is up to date.
+
+**Cause:** the server is faulty or not a koalacode server. **Fix:** as the next step says.
+
+> The room server did not answer, so koala cannot tell whether {name}'s tokens were revoked. {message}
+
+**Cause:** the connection failed or timed out during the revoke. The revoke may or may not have
+happened.
+
+> {revoked} The new invite link could not be issued. {message}
+
+> {revoked} The room server did not answer the request for a new invite link, so koala cannot tell whether one was issued. {message}
+
+**Cause:** the revoke worked, but the room gave no usable invite, or its answer was lost. The old
+token is cancelled either way. **Fix:** for all three, the next step names the command to run
+again, with the same `--network`. A rate-limited request first says how long to wait.
+
+> Check the server, then run `{command}`. It is safe to run again: it issues a new invite link, and revokes anything {name} still has.
 
 ## Typing a command
 
@@ -322,9 +368,9 @@ is missing. **Fix:** use a unique name or id from `koala status`.
 
 ## Agent shells and people-only commands
 
-`init`, `join`, `uninstall`, `approve`, `deny` and `handoff send` are for people. `koala` treats a
-shell as an agent's when Claude Code or Codex has set its variables, for example in a terminal
-opened from inside the agent.
+`init`, `join`, `uninstall`, `revoke`, `dashboard`, `approve`, `deny` and `handoff send` are for
+people. `koala` treats a shell as an agent's when Claude Code or Codex has set its variables, for
+example in a terminal opened from inside the agent.
 
 > Only a person can do this, not an agent.
 
@@ -411,6 +457,33 @@ people can reach it.
 **Fix:** make the room reachable without the proxy: a private network that routes to the server, or
 a server address on your own network. Adding the server to `NO_PROXY` does nothing, because no proxy
 is used. Don't run a forwarding proxy on your own computer to reach it: it would see the token.
+
+## Signing in to the dashboard: `koala dashboard`
+
+`koala dashboard` prints a link that signs your browser in as you. It works once and ends after 5
+minutes. Run it in your own terminal. In an agent's shell it prints "Only a person can do this, not
+an agent." (above).
+
+> The room server sent a dashboard link that koala will not print.
+
+> Run `koala dashboard` again. If it keeps happening, run `koala doctor`.
+
+**Cause:** the code in the server's answer was not a dashboard code (`dash_` followed by at least 32
+letters, digits, `_` and `-`), held something that looks like a room token, or came without a valid end
+time. koala prints nothing of it. **Fix:** run the command again. If it keeps happening, the server
+or something between you and it is changing answers: run `koala doctor` and tell the person who
+runs the server.
+
+> The room server is too old for your koalacode.
+
+> Ask the person who runs the server to update it.
+
+**Cause:** the dashboard needs a room server with API version 1.3. A server on 1.1 or 1.2 doesn't know
+the request at all, and `koala dashboard` reports that as this. `koala doctor` can still pass such a
+server, because other commands still work with it. **Fix:** as the next step says.
+
+A link that has been used or has ended still opens the sign-in page with its button. Only pressing
+the button shows that it does not work. Run `koala dashboard` again for a new one. A server restart ends every link and dashboard session.
 
 ## What the room refuses
 
@@ -531,8 +604,8 @@ In Claude Code check `/hooks` first.
 > Ask the room owner for a new invite link, then run `koala join <invite-link>`.
 
 **Cause:** the token is unknown, expired or revoked, or the server's room file was replaced.
-**Fix:** join again with a new link, under a new member name if you had joined before (see
-[A lost or exposed token](#a-lost-or-exposed-token)).
+**Fix:** join again with a new link. If you had joined before, the owner gets it with
+`koala revoke <member>` (see [A lost or exposed token](#a-lost-or-exposed-token)).
 
 > Your koalacode is too old for this room.
 
@@ -793,9 +866,8 @@ adapter and for its hooks, even when Codex is set up. This is `not_run`, not a f
 
 > Join again using a private config folder.
 
-**Fix:** `koala doctor --fix` repairs the file's permissions. Revoking and rotating are not built
-into `koala` yet, so an exposed token keeps working: see
-[A lost or exposed token](#a-lost-or-exposed-token). "Join again" means under a new member name.
+**Fix:** `koala doctor --fix` repairs the file's permissions. An exposed token keeps working until
+the owner runs `koala revoke <member>`: see [A lost or exposed token](#a-lost-or-exposed-token).
 
 > The room server did not return a valid health response within 800 ms. Check the server address and network connection.
 
@@ -823,8 +895,8 @@ is `not_run`, and the token file permission check is `not_applicable`. Neither i
 > Revoke the token and remove it from the file and git history.
 
 **Cause:** a file git tracks holds something shaped like a room token. **Fix:** remove it from the
-file and from history before you push, and tell the owner. The token cannot be revoked from `koala`
-yet and keeps working: see [A lost or exposed token](#a-lost-or-exposed-token).
+file and from history before you push, and tell the owner. The token keeps working until the owner
+runs `koala revoke <member>`: see [A lost or exposed token](#a-lost-or-exposed-token).
 
 > koala could not check all tracked files.
 

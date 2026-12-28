@@ -452,7 +452,7 @@ export function failureOf(result: { ok: true } | ({ ok: false } & Failure)): Fai
 // A room and its people, all through the API.
 
 /** 32 random-looking bytes behind a prefix. Assembled, because the repository scan exempts no file. */
-export const secret = (prefix: 'kc' | 'inv' | 'setup', fill = 'Q'): string =>
+export const secret = (prefix: 'kc' | 'inv' | 'setup' | 'dash', fill = 'Q'): string =>
   `${prefix}_${fill.repeat(42)}A`;
 
 export interface Person {
