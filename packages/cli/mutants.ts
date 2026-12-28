@@ -284,6 +284,14 @@ export const taskMutants = [
     'the claim stays when git cannot make the worktree',
   ),
   taskGate(
+    'wrong-worktree',
+    "the handoff names the task's own branch",
+    'task',
+    "if (!flags['release-only'] && task.branch !== null && here.branch !== task.branch) {",
+    'if (false) {',
+    "a handoff from another worktree names that worktree's branch and commit",
+  ),
+  taskGate(
     'release',
     'finish releases the claims',
     'task',

@@ -463,6 +463,23 @@ test('finish needs the text or a terminal, and keeps everything when the member 
   assert.match(elsewhere.stderr, /No task of yours uses the branch `main`/);
   sentenceAndNext(elsewhere.stderr);
 
+  const wrong = await r.koala([
+    'task',
+    'finish',
+    id,
+    '--done',
+    'x',
+    '--remaining',
+    '',
+    '--questions',
+    '',
+    '--yes',
+  ]);
+  assert.equal(wrong.exit, 1);
+  assert.match(wrong.stderr, /this worktree is not/);
+  sentenceAndNext(wrong.stderr);
+  assert.deepEqual(await r.handoffs(), []);
+
   const released = await r.koala(['task', 'finish', id, '--release-only']);
   assert.equal(released.exit, 0, released.stderr);
   assert.deepEqual(await r.leases(), []);

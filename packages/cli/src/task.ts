@@ -399,6 +399,14 @@ async function finish(context: Context, named: string | undefined): Promise<Outc
   const releasing = myTaskLeases(leases.value.items, me, task.id);
 
   let handoff: unknown = null;
+  // The handoff names this worktree's branch and commit, so they must be the task's.
+  if (!flags['release-only'] && task.branch !== null && here.branch !== task.branch) {
+    return failure(
+      'wrongWorktree',
+      `Task ${shown(task.id)} is on the branch ${shown(task.branch)}, and this worktree is not.`,
+      `Run \`koala task finish\` inside the task's worktree, or add \`--release-only\` to only release the claims.`,
+    );
+  }
   if (!flags['release-only']) {
     const to = await recipient(client, flags, me);
     if (!to.ok) return to.outcome;
