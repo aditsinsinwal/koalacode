@@ -1,4 +1,4 @@
-/** KC-112. KC-127. POST /v1/decide: the order of its checks, counting, approvals and what it records. */
+/** KC-112. KC-127. Issue #140. POST /v1/decide: the order of its checks, counting, approvals and what it records. */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
@@ -479,10 +479,15 @@ test('each answer is recorded with who asked, for what, and why', async (t) => {
 test('a log of 20,000 events does not slow a decision down', async (t) => {
   const room = await newTeam(t);
   const { ana } = room;
+  // The fastest of 20. A busy computer slows some of them down, but a slow query slows all of them.
   const time = async (name: string) => {
-    const start = performance.now();
-    for (let i = 0; i < 20; i += 1) allowed(await decide(room, ana, { callId: `${name}_${i}` }));
-    return performance.now() - start;
+    let fastest = Number.POSITIVE_INFINITY;
+    for (let i = 0; i < 20; i += 1) {
+      const start = performance.now();
+      allowed(await decide(room, ana, { callId: `${name}_${i}` }));
+      fastest = Math.min(fastest, performance.now() - start);
+    }
+    return fastest;
   };
   const empty = await time('a');
   // Copies of the last event. The trigger that checks each one would take most of the time.
@@ -496,7 +501,7 @@ test('a log of 20,000 events does not slow a decision down', async (t) => {
   // Under load that takes longer than an idle connection lasts. Both ends have to notice before the next request.
   await new Promise((done) => setTimeout(done, 50));
   const full = await time('b');
-  assert.ok(full < 5 * empty + 500, `${empty} ms, then ${full} ms`);
+  assert.ok(full < 5 * empty + 25, `${empty} ms, then ${full} ms`);
 });
 
 // The decisions of D-112 that came after the first tests.
