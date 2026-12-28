@@ -54,5 +54,6 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: scripts/kc verify --only ${{ matrix.check }}
       # The step above prints only what failed. This one prints everything the check wrote, when it kept a log.
-      - if: failure()
+      # A job stopped at its time limit is cancelled, not failed, and its log shows where it hung.
+      - if: failure() || cancelled()
         run: log="$(git rev-parse --git-path kc-logs)/${{ matrix.check }}.log"; [ ! -f "$log" ] || cat "$log"

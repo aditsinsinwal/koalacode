@@ -133,6 +133,66 @@ test('output that names no failing test is cut to its end, without colour codes'
   assert.equal(failureExcerpt('one\ntwo\n', { maxLines: 3 }), 'one\ntwo');
 });
 
+test('a test file that fails outside a test shows what it printed', () => {
+  const output = `TAP version 13
+# Subtest: fine
+ok 1 - fine
+  ---
+  duration_ms: 1.5
+  ...
+# node:internal/modules/esm/resolve:275
+#     throw new ERR_MODULE_NOT_FOUND(
+#           ^
+# Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/work/nope.ts' imported from /work/a.test.ts
+#     at finalizeResolution (node:internal/modules/esm/resolve:275:11)
+# Node.js v22.0.0
+# Subtest: a.test.ts
+not ok 2 - a.test.ts
+  ---
+  duration_ms: 252.6
+  type: 'test'
+  location: '/work/a.test.ts:1:1'
+  failureType: 'testCodeFailure'
+  exitCode: 1
+  signal: ~
+  error: 'test failed'
+  code: 'ERR_TEST_FAILURE'
+  ...
+# printed by a test that passed
+# Subtest: b
+not ok 3 - b
+  ---
+  error: 'boom'
+  ...
+`;
+  assert.equal(
+    failureExcerpt(output, { maxLines: 80 }),
+    `not ok 2 - a.test.ts
+  location: '/work/a.test.ts:1:1'
+  failureType: 'testCodeFailure'
+  exitCode: 1
+  signal: ~
+  error: 'test failed'
+  code: 'ERR_TEST_FAILURE'
+  printed: |-
+        throw new ERR_MODULE_NOT_FOUND(
+              ^
+    Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/work/nope.ts' imported from /work/a.test.ts
+    Node.js v22.0.0
+not ok 3 - b
+  error: 'boom'`,
+  );
+});
+
+test('link escape codes are removed, whichever way they end', () => {
+  const esc = String.fromCharCode(27);
+  const bell = String.fromCharCode(7);
+  const withBell = `${esc}]8;;https://example.test/rule${bell}lint/rule${esc}]8;;${bell} failed`;
+  const withEscape = `${esc}]8;;https://example.test/rule${esc}\\lint/rule${esc}]8;;${esc}\\ failed`;
+  assert.equal(failureExcerpt(withBell, { maxLines: 3 }), 'lint/rule failed');
+  assert.equal(failureExcerpt(withEscape, { maxLines: 3 }), 'lint/rule failed');
+});
+
 test('dropped lines are left out of the end of the output', () => {
   const output = 'killed a\nkilled b\nsurvived c\nkilled d\nkilled=3 survived=1\n';
   assert.equal(

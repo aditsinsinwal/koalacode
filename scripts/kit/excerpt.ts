@@ -5,13 +5,23 @@
  * Purity: pure. Reads: only its arguments.
  */
 
-const ANSI = new RegExp(`${String.fromCharCode(27)}\\[[0-9;?]*[ -/]*[@-~]`, 'g');
+const ESC = String.fromCharCode(27);
+const BELL = String.fromCharCode(7);
+
+/** Colour and cursor codes, and the codes a terminal reads as a link. */
+const ANSI = new RegExp(
+  `${ESC}(?:\\[[0-9;?]*[ -/]*[@-~]|\\][^${BELL}${ESC}]*(?:${BELL}|${ESC}\\\\))`,
+  'g',
+);
 
 /** Lines of a failing test's detail block that say nothing about the failure. */
 const NOISE = /^\s*(duration_ms: |type: '|.*\bnode:(internal|async_hooks)\b|.*\(<anonymous>\)$)/;
 
 /** A test that failed because a test inside it did. The inner test is the one to read. */
 const PARENT = /^\s*failureType: 'subtestsFailed'$/;
+
+/** A test file that failed as a whole: Node gives the exit code of the process that ran it. */
+const FILE = /^\s*exitCode: /;
 
 const DETAIL_LINES = 30;
 
@@ -26,6 +36,22 @@ interface Failure {
   detail: string[];
 }
 
+/**
+ * What a test file printed before it failed as a whole. Node reports an import error, a throw
+ * outside a test or an early exit as comment lines above the file's own `not ok`.
+ */
+function printedBefore(lines: readonly string[], at: number, indent: string): string[] {
+  const comment = `${indent}#`;
+  const printed: string[] = [];
+  if (!lines[at - 1]?.startsWith(`${comment} Subtest: `)) return printed;
+  for (let i = at - 2; i >= 0; i--) {
+    const line = lines[i] ?? '';
+    if (!line.startsWith(comment) || line.startsWith(`${comment} Subtest: `)) break;
+    printed.unshift(`    ${line.slice(comment.length).replace(/^ /, '')}`);
+  }
+  return printed;
+}
+
 /** Failing tests in Node's TAP output. A failure marked TODO or SKIP is not one. */
 function tapFailures(lines: readonly string[]): Failure[] {
   const failures: Failure[] = [];
@@ -34,6 +60,7 @@ function tapFailures(lines: readonly string[]): Failure[] {
     if (!match) continue;
     const [, indent = '', title = ''] = match;
     if (/ # (?:TODO|SKIP)\b/.test(title)) continue;
+    const at = i;
     const detail: string[] = [];
     if (lines[i + 1] === `${indent}  ---`) {
       for (i += 2; i < lines.length && lines[i] !== `${indent}  ...`; i++) {
@@ -41,6 +68,10 @@ function tapFailures(lines: readonly string[]): Failure[] {
       }
     }
     if (detail.some((line) => PARENT.test(line))) continue;
+    if (detail.some((line) => FILE.test(line))) {
+      const printed = printedBefore(lines, at, indent);
+      if (printed.length > 0) detail.push('  printed: |-', ...printed);
+    }
     const kept = detail.filter((line) => !NOISE.test(line));
     const more = kept.length - DETAIL_LINES;
     failures.push({
