@@ -1,6 +1,6 @@
 # Server API v1
 
-Contract version: **1.3**. The exact shapes are the types in `packages/core/src/api.ts`. This page
+Contract version: **1.4**. The exact shapes are the types in `packages/core/src/api.ts`. This page
 explains how they behave. A test keeps the examples here equal to the type-checked ones.
 
 All example data is made up.
@@ -343,7 +343,8 @@ Response:
 **Who:** every role; people only.
 
 Makes a link that signs a browser in to the dashboard as this member. The link is
-`<server-url>/dashboard/sign-in?code=<code>`. The code works once and ends after 5 minutes. Opening the
+`<server-url>/dashboard/sign-in?code=<code>`. The code is `dash_`
+and at least 32 of the characters `A-Z a-z 0-9 - _`. It works once and ends after 5 minutes. Opening the
 link doesn't use it up: the button on its page does. This needs version 1.3. The session then lasts at most 12 hours, and ends at
 once when this token no longer works.
 
@@ -376,8 +377,8 @@ Starts or resumes an agent session. Call it at `SessionStart`.
 - `sessionId` is the client's own id. Sending a known one again resumes it, even after it ended. An id
   that belongs to another member gives `principalUnresolved`.
 - The body names the session, so `Koala-Session` and `Koala-Subagent` are not looked at here.
-- `hashSalt` is the key for every `SaltedHash`. Every member's client gets it, so hashes hide text
-  from people who only have the log, not from members.
+- `hashSalt` is the key for every `SaltedHash` that this member's clients send. It is the same in all their
+  sessions, and each member has another one. So hashes hide text from the other members, but not from whoever runs the server.
 - `handoffs` lists the open handoffs addressed to this member and client. To take one over, call its
   `accept` endpoint.
 - `channel` sets the channel of the session's events. The default is `shared`.
@@ -640,6 +641,9 @@ Response:
 Events this member can see, oldest first. To follow the log, pass the last `event_id` you have as
 `after`. If that event has been pruned, or you can't see it, the answer is `notFound`: start again
 without `after`.
+
+With `order=newest`, the newest events come first, and `after` goes on to older ones. `order=oldest` is
+the default. In both, `more` says whether there are more events in that direction. `order` needs version 1.4.
 
 **The hash chain.** `hash` is `sha256:` and the hex SHA-256 of the UTF-8 text
 `koalacode-event-1`, a line feed, and the event without its `hash` field, written as canonical JSON

@@ -1,4 +1,4 @@
-/** KC-130. What the dashboard refuses: forms from elsewhere, bad bodies, paths, methods and too many requests. */
+/** KC-130. KC-137. What the dashboard refuses: forms from elsewhere, bad bodies, paths, methods and too many requests. */
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { test } from 'node:test';
@@ -6,10 +6,12 @@ import { test } from 'node:test';
 import type { Failure } from '@koalacode/core';
 
 import {
+  ACTIVITY,
   APPROVALS,
   browser,
   changesNothing,
   decisionPath,
+  HANDOFFS,
   HOME,
   link,
   redirected,
@@ -19,6 +21,7 @@ import {
   STYLE,
   signedIn,
   signedOut,
+  TASKS,
 } from './dashboard-helpers.ts';
 import { addApprovals, approval, deletion, fate, newTeam, type Team } from './decide-helpers.ts';
 import {
@@ -164,6 +167,9 @@ test('a body has exactly its fields, each once, in at most 4 KB', async (t) => {
 const METHODS: [string, string[]][] = [
   [HOME, ['GET']],
   [APPROVALS, ['GET']],
+  [TASKS, ['GET']],
+  [HANDOFFS, ['GET']],
+  [ACTIVITY, ['GET']],
   [STYLE, ['GET']],
   [SIGN_IN, ['GET', 'POST']],
   [SIGN_OUT, ['POST']],
@@ -174,6 +180,8 @@ const UNKNOWN = [
   '/nothing',
   '/approvals/',
   '/approvals/p_1/more',
+  '/tasks/t_1',
+  '/handoffs/',
   '/style.css/',
   '/__proto__',
 ];

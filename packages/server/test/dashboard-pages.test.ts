@@ -1,10 +1,18 @@
-/** KC-130. The dashboard's pages: the same as the API shows, safe with hostile names, and usable by everyone. */
+/** KC-130. KC-137. The dashboard's pages: the same as the API shows, safe with hostile names, and usable by everyone. */
 import assert from 'node:assert/strict';
 import { type TestContext, test } from 'node:test';
 
-import { type Approval, type Failure, type Id, ROLES } from '@koalacode/core';
+import {
+  type Approval,
+  type Failure,
+  type Handoff,
+  type Id,
+  ROLES,
+  type Task,
+} from '@koalacode/core';
 
 import {
+  ACTIVITY,
   APPROVALS,
   all,
   type Browser,
@@ -14,11 +22,15 @@ import {
   changesNothing,
   decisionPath,
   type Element,
+  everyRole,
+  failureIn,
   formsTo,
+  HANDOFFS,
   HOME,
   link,
   nameOf,
   type Page,
+  page,
   plain,
   redirected,
   refusedPage,
@@ -26,6 +38,7 @@ import {
   SIGN_OUT,
   STYLE,
   signedIn,
+  TASKS,
   table,
   textOf,
 } from './dashboard-helpers.ts';
@@ -34,10 +47,13 @@ import {
   added,
   addLease,
   approval,
+  as,
+  claim,
   deletion,
   did,
   edit,
   fate,
+  handOff,
   moveTo,
   newTeam,
   setRule,
@@ -45,25 +61,9 @@ import {
   type Team,
 } from './decide-helpers.ts';
 import { at } from './helpers.ts';
-import { type Answer, HOUR, invited, joined, newRoom, type Person } from './http-helpers.ts';
+import { HOUR, invited, newRoom, ok, type Person } from './http-helpers.ts';
 
 const OPEN = { state: 'pending' } as const;
-const failureIn = ({ body }: Answer): Failure =>
-  'error' in body ? body.error : assert.fail('the API allows it');
-
-/** The team and the operator oli, one of each role by its name. */
-async function everyRole(t: TestContext) {
-  const room = await newTeam(t);
-  const oli = await joined(room, 'oli', 'operator');
-  const people = { owner: room.owner, operator: oli, contributor: room.ben, viewer: room.kim };
-  return { room, people };
-}
-
-const page = async (web: Browser, path: string): Promise<Page> => {
-  const answer = await web.get(path);
-  assert.equal(answer.status, 200, answer.text);
-  return answer;
-};
 /** The text of a cell, and the exact times in it. */
 const said = (cell: Element | undefined): string => {
   const node = cell ?? assert.fail('no such cell');
@@ -285,21 +285,51 @@ async function seeded(t: TestContext, write: (text: string) => string) {
   changeMember(room, ana, { name: member });
   addLease(room, ana, 's_ana', ['l_1', 1, path]);
   addApprovals(room, approval('p_1', ana, edit(path), OPEN));
+  const written = { createdBy: `human:${ana.id}`, onBehalfOf: `human:${ana.id}` } as const;
+  const [title, branch] = [write(`t${HOSTILE}`), write(`b${HOSTILE}`)] as [string, string];
+  const text = `n\n${write(HOSTILE)}`;
+  const task: Task = {
+    ...{ ...written, id: 't_1', createdAt: at(0), updatedAt: at(0), state: 'open' },
+    ...{ title, text, branch, assigneeId: ana.id, globs: [path] },
+  };
+  const handoff: Handoff = {
+    ...{ ...written, id: 'h_1', createdAt: at(0), state: 'open', channel: 'shared' },
+    ...{ to: { memberId: ana.id, client: null }, draftedBy: 'agent', taskId: null, commit: null },
+    ...{ done: `d${text}`, remaining: `r${text}`, openQuestions: `q${text}`, branch },
+    ...{ worktree: `w${branch}`, leaseIds: [], acceptedAt: null },
+  };
+  room.store().write((tx) => {
+    tx.memory.addTask(task);
+    tx.memory.addHandoff(handoff);
+  });
+  ok(await claim(room, ana, as('s_ana2'), ['src/a\u200b.ts']));
   const web = await signedIn(room, owner);
   const bad = await web.get(`${SIGN_IN}?code=${encodeURIComponent(write(`dash_${HOSTILE}`))}`);
   const pages = [await page(web, HOME), await page(web, APPROVALS), bad];
+  for (const each of [TASKS, HANDOFFS, ACTIVITY]) pages.push(await page(web, each));
   // Someone who approves has to see that a path isn't the one it looks like.
-  const shown = path.replace('\u202e\u2066', '\\u{202e}\\u{2066}');
-  return { pages, name, member, path: shown };
+  const visible = (value: string) => value.replace('\u202e\u2066', '\\u{202e}\\u{2066}');
+  const memory = {
+    task: [member, title, text, visible(path), visible(branch)],
+    handoff: [
+      ...[member, handoff.done, handoff.remaining, handoff.openQuestions],
+      ...[visible(branch), visible(handoff.worktree ?? '')],
+    ],
+  };
+  return { pages, name, member, path: visible(path), memory };
 }
 
 test('hostile names are text, in text and in attributes', async (t) => {
-  const { pages, name, member, path } = await seeded(t, (text) => text);
-  const [home, approvals] = pages;
+  const { pages, name, member, path, memory } = await seeded(t, (text) => text);
+  const [home, approvals, , tasks, handoffs, activity] = pages;
   const holds = (at_: Page | undefined, text: string) =>
     assert.ok(textOf((at_ ?? assert.fail()).root).includes(plain(text)), text);
   for (const text of [name, member, path]) holds(home, text);
   for (const text of [member, path]) holds(approvals, text);
+  for (const text of memory.task) holds(tasks, text);
+  for (const text of memory.handoff) holds(handoffs, text);
+  holds(activity, member);
+  assert.ok(!activity?.text.includes('src/a.ts'), 'a path that isn’t this one');
   const shown = approvals ?? assert.fail();
   for (const button of formsTo(shown, decisionPath('p_1')).flatMap((form) => all(form, 'button'))) {
     const label = nameOf(shown.root, button);
@@ -342,9 +372,15 @@ function accessible({ root, text }: Page, name: string): void {
   assert.doesNotMatch(text, /tabindex="[1-9]|autofocus/, name);
 }
 
+const PAGES = [HOME, APPROVALS, TASKS, HANDOFFS, ACTIVITY];
+
 test('every page can be used with a keyboard and a screen reader', async (t) => {
   const { room, people } = await everyRole(t);
   addOneOfEach(room);
+  await did(room, room.ana, 'POST /v1/tasks', { body: { title: 'one', globs: ['src/**'] } });
+  await did(room, room.ana, 'POST /v1/tasks', { body: { title: 'two' } });
+  ok(await handOff(room, room.ana, room.ben));
+  ok(await handOff(room, room.ben, room.ana, { branch: 'fix/a' }));
   const { code } = await link(room, room.ben);
   const out = browser(room);
   accessible(await out.get(HOME), 'signed out');
@@ -354,7 +390,7 @@ test('every page can be used with a keyboard and a screen reader', async (t) => 
   for (const role of ROLES) {
     const web = await signedIn(room, people[role]);
     const titles = new Set<string>();
-    for (const path of [HOME, APPROVALS]) {
+    for (const path of PAGES) {
       const { root, ...rest } = await page(web, path);
       accessible({ root, ...rest }, `${path} as ${role}`);
       titles.add(textOf(all(root, 'title')[0] ?? assert.fail()));
@@ -364,8 +400,8 @@ test('every page can be used with a keyboard and a screen reader', async (t) => 
         current.map(({ attrs }) => [attrs['aria-current'], attrs['href']]),
         [['page', path]],
       );
-      for (const to of [HOME, APPROVALS])
-        assert.ok(links.some(({ attrs }) => attrs['href'] === to));
+      const order = links.map(({ attrs }) => attrs['href']).slice(0, PAGES.length);
+      assert.deepEqual(order, PAGES);
       assert.equal(formsTo({ root, ...rest }, SIGN_OUT).length, 1);
       const styles = all(root, 'link').filter(({ attrs }) => attrs['rel'] === 'stylesheet');
       assert.deepEqual(
@@ -373,7 +409,7 @@ test('every page can be used with a keyboard and a screen reader', async (t) => 
         [STYLE],
       );
     }
-    assert.equal(titles.size, 2, 'each page has its own title');
+    assert.equal(titles.size, PAGES.length, 'each page has its own title');
     const form = await web.token();
     accessible(await web.post(decisionPath('p_none'), { form, decision: 'denied' }), 'refused');
     accessible(await web.get(`${HOME}/nothing`), 'not found');

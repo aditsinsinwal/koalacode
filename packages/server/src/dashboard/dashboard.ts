@@ -1,22 +1,25 @@
 /**
- * KC-130. The dashboard's requests: finds the page, checks who sent a form, and asks the API (D-124).
+ * KC-130. KC-137. The dashboard's requests: finds the page, checks who sent a form, and asks the API
+ * (D-124, D-125).
  *
  * Reads and writes: the request and the response it is given, and the links and sessions. The room only
  * through the API's own checks and handlers.
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
 
-import { type Failure, HTTP_STATUS, type RequestOf } from '@koalacode/core';
+import { type Failure, HTTP_STATUS, type RequestOf, type ResponseOf } from '@koalacode/core';
 
 import type { Checks } from '../checks.ts';
 import { setRetryAfter } from '../http.ts';
 import { errorBody, type Refusal } from '../refusal.ts';
 import { cookieHeader, readCookie, readForm } from './form.ts';
+import * as lists from './lists.ts';
 import * as pages from './pages.ts';
+import * as parts from './parts.ts';
 import { formToken, isSameSecret, type Sessions } from './sessions.ts';
 import { STYLE_SHEET } from './style.ts';
 
-const { HOME, SIGN_IN, SIGN_OUT, APPROVALS, STYLE } = pages;
+const { HOME, SIGN_IN, SIGN_OUT, APPROVALS, TASKS, HANDOFFS, ACTIVITY, STYLE } = parts;
 
 /** On every answer (D-124, 9). */
 const HEADERS = {
@@ -109,6 +112,9 @@ export class Dashboard {
       on(SIGN_OUT, { POST: (visit) => this.#signOut(visit) }),
       on(APPROVALS, { GET: (visit) => this.#approvals(visit) }),
       on(`${APPROVALS}/([^/]+)`, { POST: (visit) => this.#decide(visit) }),
+      on(TASKS, { GET: (visit) => this.#tasks(visit) }),
+      on(HANDOFFS, { GET: (visit) => this.#handoffs(visit) }),
+      on(ACTIVITY, { GET: (visit) => this.#activity(visit) }),
       on(STYLE, { GET: showStyle }),
     ];
   }
@@ -169,6 +175,39 @@ export class Dashboard {
     return { status: 200, body: pages.approvalsPage({ status, form: session.form }, list) };
   }
 
+  #tasks(visit: Visit): Reply {
+    const { view, list } = this.#list(visit, 'GET /v1/tasks');
+    const older = olderPath(TASKS, visit, 'cursor', list.nextCursor);
+    const page = { items: list.items, older };
+    return { status: 200, body: lists.tasksPage(view, page, visit.query.get('state')) };
+  }
+
+  #handoffs(visit: Visit): Reply {
+    const { view, list } = this.#list(visit, 'GET /v1/handoffs');
+    const older = olderPath(HANDOFFS, visit, 'cursor', list.nextCursor);
+    return { status: 200, body: lists.handoffsPage(view, { items: list.items, older }) };
+  }
+
+  #activity(visit: Visit): Reply {
+    const { view, list } = this.#list(visit, 'GET /v1/events', { order: 'newest' });
+    const last = list.more ? (list.items.at(-1)?.event_id ?? null) : null;
+    const older = olderPath(ACTIVITY, visit, 'after', last);
+    return { status: 200, body: lists.activityPage(view, { items: list.items, older }) };
+  }
+
+  /** The API gets the query as it was sent, and refuses a field that is also one of ours. */
+  #list<E extends 'GET /v1/tasks' | 'GET /v1/handoffs' | 'GET /v1/events'>(
+    visit: Visit,
+    endpoint: E,
+    own: Record<string, string> = {},
+  ): { view: parts.View; list: ResponseOf<E> } {
+    const session = this.#session(visit);
+    const fields = [...visit.query, ...Object.entries({ ...own, limit: '50' })];
+    const list = this.#checks.ask(session, endpoint, { query: `?${new URLSearchParams(fields)}` });
+    const status = this.#checks.ask(session, 'GET /v1/status');
+    return { view: { status, form: session.form }, list };
+  }
+
   async #decide(visit: Visit): Promise<Reply> {
     const { form, decision } = await readForm(visit.request, ['form', 'decision']);
     const session = this.#session(visit);
@@ -205,6 +244,19 @@ export class Dashboard {
 /** Whether a form is from another session than the one that sends it. */
 const isForeign = ({ tokenHash, form }: Session, sent: string): boolean =>
   tokenHash !== null && !isSameSecret(sent, form);
+
+/** The same page from the item after `last`, with the same filter. `null` when there is none. */
+function olderPath(
+  path: string,
+  visit: Visit,
+  field: 'cursor' | 'after',
+  last: string | null,
+): string | null {
+  if (last === null) return null;
+  const query = new URLSearchParams(visit.query);
+  query.set(field, last);
+  return `${path}?${query}`;
+}
 
 /** Says nothing about the code: whoever looks at a link must not learn whether it works. */
 function showSignIn({ query }: Visit): Reply {
