@@ -83,7 +83,6 @@ export async function room(t: TestContext) {
     ...owner,
     repo: box.repo,
     env: box.env,
-    repo: box.repo,
     memberId: saved.member.id,
     secondCall: other.call,
     secondExecute: other.execute,
