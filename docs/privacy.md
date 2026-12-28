@@ -111,13 +111,15 @@ kept. Nothing is chosen for them.
 ([D-121](decisions/D-121-retention.md)). The owner can choose "until I delete it" instead.
 
 - **Events** count from when they happened. Finished approvals and the daily counts go with them.
-- **Content** counts from its last change: decisions, tasks, handoffs and nudges, open tasks and
-  open handoffs included. Only the current goal always stays.
+- **Content** goes by its own setting, open tasks and open handoffs included. A task counts from its
+  last change, a handoff from when it was accepted or else sent, and a decision or nudge from when
+  it was written. Only the current goal always stays.
 - **Some things go earlier, whatever was chosen.** A claim is deleted about 7 days after it ended,
   and a new goal, or a change to a task or a name, replaces the old text.
 - **Some things stay:** members with their names and roles, sessions and sub-agents without what
-  they did, tokens and invites as hashes, and a signed note of each deletion. They hold no text that
-  a member wrote to share.
+  they did, tokens and invites as hashes, and a signed checkpoint for the events that went. They hold
+  no text that a member wrote to share.
+- **How much content went** is noted only in an event, which is deleted later with the other events.
 - **Copies stay too.** The server overwrites what it deletes in its own file. It can't reach a
   backup, or what the drive itself keeps.
 - **A computer clock that jumps far ahead deletes too much**, and nothing can undo that.
