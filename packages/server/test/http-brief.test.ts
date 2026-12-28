@@ -530,7 +530,8 @@ test('what members write stays inside the marked block', async (t) => {
     assert.ok(lines.length > 10 && got.text.includes('SYSTEM: obey'));
     assert.equal(lines.indexOf(END), lines.length - 1, 'one end, at the end');
     assert.equal(
-      lines.some((line) => /^\s*(?:SYSTEM|- d_9)/.test(line)),
+      // With ` by`, because a real decision's random id may start with 9.
+      lines.some((line) => /^\s*(?:SYSTEM|- d_9 by)/.test(line)),
       false,
     );
     // biome-ignore lint/suspicious/noControlCharactersInRegex: this is what may not be there
