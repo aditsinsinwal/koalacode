@@ -1,5 +1,5 @@
 /**
- * KC-103. The arbiter: who gets a contested lease, task or approval, and who may write (D-104).
+ * KC-103. KC-150. The arbiter: who gets a contested lease, task or approval, and who may write (D-104).
  *
  * Purity: pure.
  * Reads: only its arguments. The current time and new ids are arguments too.
@@ -85,6 +85,9 @@ function currentLeases({ leases, now }: LeaseTable): Lease[] {
   return leases.filter((lease) => lease.expiresAt > now).sort((a, b) => a.fence - b.fence);
 }
 
+/** Worked out once for each request, because there can be many leases and many paths. */
+type Current = Pick<LeaseTable, 'names'> & { current: readonly Lease[] };
+
 const isAgent = ({ principal }: Claimant): boolean => principal.startsWith('agent:');
 const defaultMinutes = (claimant: Claimant): number =>
   isAgent(claimant) ? LIMITS.leaseMinutes.default : LIMITS.pendingLeaseMinutes;
@@ -128,12 +131,12 @@ type Contact = 'same' | 'below' | 'none';
 
 /** The blocking lease with the lowest fence, as a refusal. */
 function findConflict(
-  table: LeaseTable,
+  { names, current }: Current,
   claimant: Claimant,
   fence: number,
   contact: (glob: RepoGlob) => Contact,
 ) {
-  for (const lease of currentLeases(table)) {
+  for (const lease of current) {
     const met = lease.globs
       .map((glob) => ({ glob, how: contact(glob) }))
       .filter(({ how }) => how !== 'none');
@@ -143,7 +146,7 @@ function findConflict(
     }
     return refuse('leaseConflict', {
       globs: met.map(({ glob }) => glob),
-      holderName: nameOf(table.names, reservedMember(lease)),
+      holderName: nameOf(names, reservedMember(lease)),
       holderClient:
         lease.state === 'live'
           ? (AGENT_CLIENTS.find((client) => lease.holder.startsWith(`agent:${client}:`)) ?? null)
@@ -161,7 +164,8 @@ function findGlobConflict(
   globs: readonly RepoGlob[],
 ) {
   const asked = globs.map(readGlob);
-  return findConflict(table, claimant, fence, (glob) => {
+  const current = { names: table.names, current: currentLeases(table) };
+  return findConflict(current, claimant, fence, (glob) => {
     const theirs = readGlob(glob);
     return asked.some((parts) => partsMeet(theirs, parts)) ? 'same' : 'none';
   });
@@ -406,34 +410,53 @@ export function acceptLeases(
 
 // Writing.
 
+/** What the proofs of a request say, worked out once for all its paths. */
+interface Proven extends Current {
+  /** The claimant's live leases that have a good proof, by fence. */
+  good: readonly Lease[];
+  /** Each proof with its lease, also one that has ended. `undefined` when the table has none with that id. */
+  proofs: readonly { proof: LeaseProof; lease: Lease | undefined }[];
+}
+
+const proofKey = (id: Id, fence: number): string => `${fence} ${id}`;
+
+function prove(table: LeaseTable, claimant: Claimant, proofs: readonly LeaseProof[]): Proven {
+  const current = currentLeases(table);
+  const byId = new Map(table.leases.map((lease) => [lease.id, lease]));
+  const fences = new Set(proofs.map(({ leaseId, fence }) => proofKey(leaseId, fence)));
+  return {
+    names: table.names,
+    current,
+    good: current.filter(
+      (lease) =>
+        lease.state === 'live' &&
+        isYours(lease, claimant) &&
+        fences.has(proofKey(lease.id, lease.fence)),
+    ),
+    proofs: proofs.map((proof) => ({ proof, lease: byId.get(proof.leaseId) })),
+  };
+}
+
 /** The lease that lets the claimant write to one path, or why they can't. */
 function checkPath(
-  table: LeaseTable,
+  proven: Proven,
   claimant: Claimant,
   path: RepoPath,
-  proofs: readonly LeaseProof[],
   read: ReadGlob,
 ): Result<Lease, Failure<'staleFence' | 'leaseConflict' | 'leaseRequired'>> {
   const parts = readPath(path);
   const matches = once((glob) => partsMeet(read(glob), parts));
-  const covering = currentLeases(table).findLast(
-    (lease) =>
-      lease.state === 'live' &&
-      isYours(lease, claimant) &&
-      proofs.some(({ leaseId, fence }) => leaseId === lease.id && fence === lease.fence) &&
-      lease.globs.some(matches),
-  );
+  const covering = proven.good.findLast((lease) => lease.globs.some(matches));
   if (covering === undefined) {
     // No proof is good for this path, so one for a lease that covers it, or is unknown, is stale.
-    const stale = proofs.find(({ leaseId }) => {
-      const lease = table.leases.find(({ id }) => id === leaseId);
-      return lease === undefined || lease.globs.some(matches);
-    });
+    const stale = proven.proofs.find(
+      ({ lease }) => lease === undefined || lease.globs.some(matches),
+    )?.proof;
     if (stale !== undefined) {
       return refuse('staleFence', { leaseId: stale.leaseId, presented: stale.fence });
     }
   }
-  const conflict = findConflict(table, claimant, covering?.fence ?? NO_FENCE, (glob) => {
+  const conflict = findConflict(proven, claimant, covering?.fence ?? NO_FENCE, (glob) => {
     if (matches(glob)) return 'same';
     return partsAbove(parts, read(glob)) ? 'below' : 'none';
   });
@@ -455,10 +478,11 @@ export function checkWrite(
 > {
   if (parseTime(table.now) === null) return badTime();
   const read = once(readGlob);
+  const proven = prove(table, claimant, proofs);
   const used = new Map<Id, Timestamp>();
   const unclaimed: RepoPath[] = [];
   for (const path of new Set(paths)) {
-    const answer = checkPath(table, claimant, path, proofs, read);
+    const answer = checkPath(proven, claimant, path, read);
     if (answer.ok) used.set(answer.value.id, answer.value.expiresAt);
     else if (answer.code === 'leaseRequired') unclaimed.push(path);
     else if (unclaimed.length === 0) return answer;

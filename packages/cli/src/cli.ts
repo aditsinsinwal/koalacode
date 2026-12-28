@@ -1,5 +1,5 @@
 /**
- * KC-211. KC-240. KC-265. The `koala` command framework: commands, flags, output and exit codes.
+ * KC-211. KC-240. KC-265. KC-267. The `koala` command framework: commands, flags, output and exit codes.
  *
  * Purity: I/O through the `Io` it is given.
  * Reads: the arguments, the environment it is given, and this package's manifest.
@@ -27,6 +27,7 @@ import { memoryCommands } from './memory.ts';
 import { type Ask, createPrompt, type Prompt } from './prompt.ts';
 import { revokeCommand } from './revoke.ts';
 import { detectSession, type Session } from './session.ts';
+import { settingsCommand } from './settings.ts';
 import { taskCommand } from './task.ts';
 import { transferCommands } from './transfer.ts';
 import { watchCommands } from './watch.ts';
@@ -184,6 +185,7 @@ export const COMMANDS: readonly Command[] = [
   doctorCommand,
   revokeCommand,
   dashboardCommand,
+  settingsCommand,
   ...everydayCommands,
   ...memoryCommands,
   ...transferCommands,
