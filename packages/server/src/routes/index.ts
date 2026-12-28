@@ -1,10 +1,11 @@
 /**
- * KC-111. KC-112. KC-113. KC-114. KC-119. The handler of every endpoint. A new endpoint is one more line here.
+ * KC-111. KC-112. KC-113. KC-114. KC-119. KC-125. The handler of every endpoint. A new endpoint is one more line here.
  *
  * Reads and writes: nothing itself.
  */
 import type { SetupCode } from '../access.ts';
 import { decideApproval, readApproval, readApprovals, requestApproval } from './approvals.ts';
+import { readBrief } from './brief.ts';
 import { decide, deny } from './decide.ts';
 import { readEvents, reportEvents } from './events.ts';
 import {
@@ -55,6 +56,7 @@ export const routesWith = (setup: SetupCode): Routes => ({
   'GET /v1/approvals/{id}': { read: readApproval },
   'POST /v1/approvals': { write: requestApproval },
   'POST /v1/approvals/{id}/decision': { write: decideApproval },
+  'GET /v1/brief': { read: readBrief },
   'GET /v1/goal': { read: readGoal },
   'PUT /v1/goal': { write: setGoal },
   'GET /v1/decisions': { read: readDecisions },

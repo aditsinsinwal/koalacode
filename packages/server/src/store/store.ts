@@ -11,9 +11,9 @@ import type { Timestamp } from '@koalacode/core';
 
 import { Connection, SQLITE, StoreError, sqliteCode } from './connection.ts';
 import { eventFits, MIGRATIONS } from './migrations.ts';
-import { Reads, type ReadTx, Writes, type WriteTx } from './transactions.ts';
+import { ENDED_LEASES_KEPT_MS, Reads, type ReadTx, Writes, type WriteTx } from './transactions.ts';
 
-export { type ReadTx, StoreError, type WriteTx };
+export { ENDED_LEASES_KEPT_MS, type ReadTx, StoreError, type WriteTx };
 
 export interface Store {
   /** Everything `work` reads is from one moment. */

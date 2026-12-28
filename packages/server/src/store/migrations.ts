@@ -1,6 +1,6 @@
 /**
- * KC-110. KC-111. KC-112. KC-113. KC-119. The tables of the store and the rules the database itself enforces
- * (D-110 to D-113, D-115).
+ * KC-110. KC-111. KC-112. KC-113. KC-119. KC-125. The tables of the store and the rules the database itself enforces
+ * (D-110 to D-113, D-115, D-116).
  *
  * Reads and writes: nothing. `store.ts` runs the SQL and registers `eventFits` as `event_fits`.
  *
@@ -358,6 +358,15 @@ when old.read_at is not null or new.read_at is null begin
 end;
 `;
 
+/** For the deltas of the brief. Nothing else reads it, so it has the lease as one value. */
+const SIXTH = `
+create table ended_leases (
+  lease text not null check (json_valid(lease)),
+  id text not null unique generated always as (lease ->> '$.id') virtual,
+  ended_at text not null
+) strict;
+`;
+
 /** Each runs in a transaction of its own, which also sets `user_version` to its number. */
 export const MIGRATIONS: readonly { number: number; sql: string }[] = [
   { number: 1, sql: FIRST },
@@ -365,4 +374,5 @@ export const MIGRATIONS: readonly { number: number; sql: string }[] = [
   { number: 3, sql: THIRD },
   { number: 4, sql: FOURTH },
   { number: 5, sql: FIFTH },
+  { number: 6, sql: SIXTH },
 ];

@@ -44,6 +44,7 @@ import {
 const OPEN: Endpoint[] = ['GET /v1/health', 'POST /v1/room', 'POST /v1/join'];
 /** The endpoints with a token that have an answer. The others are for later tasks. */
 const ANSWERED: Endpoint[] = [
+  'GET /v1/brief',
   'GET /v1/status',
   'POST /v1/sessions',
   'POST /v1/sessions/{id}/subagents',
@@ -206,7 +207,7 @@ test('an actor that cannot be resolved is never taken for the person', async (t)
     refused(await call(room, 'POST /v1/members', { token, body, headers }), failure, hint);
   }
   const deepest = { 'Koala-Session': 's_mine', 'Koala-Subagent': 'a_8' };
-  refused(await probe(room, token, deepest), notYet);
+  ok(await probe(room, token, deepest));
   refused(await call(room, 'POST /v1/members', { token, body, headers: deepest }), {
     code: 'roleDenied',
     params: { reason: 'person-only' },
@@ -278,7 +279,7 @@ test('the version is checked everywhere but for health', async (t) => {
     assert.equal((await call(room, 'GET /v1/health', { headers })).status, 200);
   }
   for (const version of ['1.0', API_VERSION]) {
-    refused(await probe(room, token, { 'Koala-Version': version }), notYet);
+    ok(await probe(room, token, { 'Koala-Version': version }));
   }
 });
 

@@ -1,5 +1,5 @@
 /**
- * KC-110. KC-111. KC-112. KC-113. KC-114. KC-119. What can be read and written inside a transaction.
+ * KC-110. KC-111. KC-112. KC-113. KC-114. KC-119. KC-125. What can be read and written inside a transaction.
  *
  * Reads and writes: the store's file, through a `Connection`. The rules are in the database, so there
  * are few checks here (`migrations.ts`).
@@ -27,6 +27,9 @@ import {
 
 import { type Connection, StoreError } from './connection.ts';
 import { MemoryReads, MemoryWrites } from './memory.ts';
+
+/** How long a lease that ended is kept: 7 days (D-116, 4). */
+export const ENDED_LEASES_KEPT_MS = 7 * 86_400_000;
 
 /** What the store knows about a token. It has only the hash. */
 export interface KnownToken {
@@ -75,7 +78,11 @@ export interface ReadTx {
   event(id: Id): RoomEvent | null;
   /** Oldest first. `null` when there is no event `after`. The limit is at least 1. */
   events(page: { after: Id | null; limit: number }): RoomEvent[] | null;
+  /** Newest first. `null` when there is no event `before`. The limit is at least 1. */
+  eventsBefore(page: { before: Id | null; limit: number }): RoomEvent[] | null;
   lastHash(): string | null;
+  /** As they were. Oldest first, for at least 7 days. */
+  endedLeases(): Lease[];
   /** For core's arbiter. Includes expired leases. */
   leaseTable(): LeaseTable;
   /** All of them, in the order they were asked for, then by id. */
@@ -313,26 +320,34 @@ export class Reads implements ReadTx {
   }
 
   events({ after, limit }: { after: Id | null; limit: number }): RoomEvent[] | null {
-    // SQLite takes a negative limit as none at all.
-    if (!Number.isSafeInteger(limit) || limit < 1) this.db.fail(new StoreError('invariant'));
-    let seq = 0;
-    if (after !== null) {
-      const row = this.db.get<{ seq: number }>('select seq from events where event_id = ?', after);
-      if (row === undefined) return null;
-      seq = row.seq;
-    }
-    return this.db
-      .all<{ body: string }>(
-        'select body from events where seq > ? order by seq limit ?',
-        seq,
-        limit,
-      )
-      .map(({ body }) => JSON.parse(body) as RoomEvent);
+    const seq = after === null ? 0 : this.#seqOf(after);
+    if (seq === null) return null;
+    return this.#eventPage(
+      'select body from events where seq > ? order by seq limit ?',
+      seq,
+      limit,
+    );
+  }
+
+  eventsBefore({ before, limit }: { before: Id | null; limit: number }): RoomEvent[] | null {
+    const seq = before === null ? Number.MAX_SAFE_INTEGER : this.#seqOf(before);
+    if (seq === null) return null;
+    return this.#eventPage(
+      'select body from events where seq < ? order by seq desc limit ?',
+      seq,
+      limit,
+    );
   }
 
   lastHash(): string | null {
     const row = this.db.get<{ hash: string | null }>('select last_hash as hash from head');
     return row?.hash ?? null;
+  }
+
+  endedLeases(): Lease[] {
+    return this.db
+      .all<{ lease: string }>('select lease from ended_leases order by ended_at, id')
+      .map(({ lease }) => JSON.parse(lease) as Lease);
   }
 
   leaseTable(): LeaseTable {
@@ -412,6 +427,19 @@ export class Reads implements ReadTx {
   key(name: string): string | null {
     const row = this.db.get<{ value: string }>('select value from keys where name = ?', name);
     return row?.value ?? null;
+  }
+
+  #seqOf(id: Id): number | null {
+    const row = this.db.get<{ seq: number }>('select seq from events where event_id = ?', id);
+    return row?.seq ?? null;
+  }
+
+  #eventPage(sql: string, seq: number, limit: number): RoomEvent[] {
+    // SQLite takes a negative limit as none at all.
+    if (!Number.isSafeInteger(limit) || limit < 1) this.db.fail(new StoreError('invariant'));
+    return this.db
+      .all<{ body: string }>(sql, seq, limit)
+      .map(({ body }) => JSON.parse(body) as RoomEvent);
   }
 
   protected lastFence(): number {
@@ -501,6 +529,7 @@ export class Writes extends Reads implements WriteTx {
     const ids = [...ended, ...changed.map(({ id }) => id)];
     // The globs of a lease that is listed twice would be mixed up.
     if (new Set(ids).size !== ids.length) this.db.fail(new StoreError('invariant'));
+    if (ended.length > 0) this.#keepEnded(new Set(ended));
     // A glob may move between these leases, so none of them keeps its globs while they are written.
     for (const id of ids) this.db.run('delete from lease_globs where lease_id = ?', id);
     for (const id of ended) this.db.runOne('delete from leases where id = ?', id);
@@ -588,6 +617,18 @@ export class Writes extends Reads implements WriteTx {
 
   addKey(name: string, value: string): void {
     this.db.runOne('insert into keys (name, value) values (?, ?)', name, value);
+  }
+
+  /** Before the leases change. Deletes those that were kept long enough. */
+  #keepEnded(ids: ReadonlySet<Id>): void {
+    const oldest = new Date(Date.parse(this.now) - ENDED_LEASES_KEPT_MS).toISOString();
+    this.db.run('delete from ended_leases where ended_at < ?', oldest);
+    for (const lease of this.leaseTable().leases.filter(({ id }) => ids.has(id))) {
+      this.db.runOne(
+        'insert into ended_leases (lease, ended_at) values (?, ?)',
+        ...[JSON.stringify(lease), this.now],
+      );
+    }
   }
 
   #saveLease(lease: Lease): void {

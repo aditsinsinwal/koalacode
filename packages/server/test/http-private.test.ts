@@ -39,7 +39,7 @@ async function withOthers(t: TestContext) {
   return { room, dan, oli };
 }
 
-/** Every endpoint that a viewer reads without an id. The brief has no answer before KC-125. */
+/** Every endpoint that a viewer reads without an id. */
 const READS = (Object.keys(ENDPOINTS) as Endpoint[]).filter(
   (name) => /^GET [^{]+$/.test(name) && ENDPOINTS[name].roles?.includes('viewer'),
 );
@@ -53,7 +53,7 @@ async function readAll(room: Team, person: Person): Promise<string[]> {
   for (const endpoint of READS) {
     for (const query of ['', ...(QUERIES[endpoint] ?? [])]) {
       const answer = await act(room, person, endpoint, { query });
-      if (endpoint !== 'GET /v1/brief') ok(answer);
+      ok(answer);
       all.push(`${endpoint}${query} ${answer.text}`);
     }
   }
