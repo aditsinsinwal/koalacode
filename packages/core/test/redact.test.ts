@@ -586,8 +586,8 @@ test('secrets that touch become one marker, and text with nothing left to remove
   ]);
 });
 
-test('invite and setup codes are removed, and shorter words are left alone', () => {
-  for (const prefix of ['inv_', 'setup_']) {
+test('invite, setup and dashboard codes are removed, and shorter words are left alone', () => {
+  for (const prefix of ['inv_', 'setup_', 'dash_']) {
     for (const code of [`${prefix}${mixed(32)}`, `${prefix}${mixed(41)}_-`]) {
       const link = 'https://room.example.test/join#';
       assertRows([

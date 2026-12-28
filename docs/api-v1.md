@@ -1,6 +1,6 @@
 # Server API v1
 
-Contract version: **1.2**. The exact shapes are the types in `packages/core/src/api.ts`. This page
+Contract version: **1.3**. The exact shapes are the types in `packages/core/src/api.ts`. This page
 explains how they behave. A test keeps the examples here equal to the type-checked ones.
 
 All example data is made up.
@@ -333,6 +333,35 @@ Response:
       "keep": "until-deleted"
     }
   }
+}
+```
+
+## Dashboard
+
+### `POST /v1/dashboard/links`
+
+**Who:** every role; people only.
+
+Makes a link that signs a browser in to the dashboard as this member. The link is
+`<server-url>/dashboard/sign-in?code=<code>`. The code works once and ends after 5 minutes. Opening the
+link doesn't use it up: the button on its page does. This needs version 1.3. The session then lasts at most 12 hours, and ends at
+once when this token no longer works.
+
+A token has at most 5 open links. A new one ends the oldest. A restart of the server ends all links and sessions.
+The pages are not part of this contract.
+
+Request:
+
+```json
+{}
+```
+
+Response:
+
+```json
+{
+  "code": "dash_example",
+  "expiresAt": "2027-03-04T09:05:00.000Z"
 }
 ```
 
@@ -2344,11 +2373,7 @@ characters, as it was sent. If redaction makes a text longer than its limit, the
 | A daily cap                                       | 1,000,000                            |
 | Levels of sub-agents under a session              | 8                                    |
 
-## Planned additions
-
-These will be added without changing anything above:
-
-- one-time sign-in links for the dashboard (KC-130).
+## The audit
 
 `koala audit` needs no endpoint of its own. The client reads the whole log as an owner or operator, checks its
 chain with `verifyChain`, and gives it to `audit` in `packages/core` together with the git history (D-123). Where

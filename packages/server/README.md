@@ -1,12 +1,16 @@
 # @koalacode/server
 
-The room server and its dashboard (`dashboard/`). It never calls a model.
+The room server and its dashboard (`src/dashboard/`). It never calls a model.
 
 `src/store` keeps the room in one SQLite file, which checks its own rules
 ([D-110](../../docs/decisions/D-110-store.md)). Nothing else imports `node:sqlite`.
 
 `startServer` in `src/server.ts` runs the HTTP API ([D-111](../../docs/decisions/D-111-access.md)).
 `src/checks.ts` holds every check on a request, in order, and runs before any handler.
+
+`src/dashboard` serves the pages under `/dashboard` ([D-124](../../docs/decisions/D-124-dashboard.md)). They have no
+JavaScript. A page gets its data only through `Checks.ask`, which runs the API's own checks and handlers as the
+member who is signed in. `html` in `src/dashboard/html.ts` escapes every value, so build all HTML with it.
 
 ## Start it
 
