@@ -1,5 +1,5 @@
 /**
- * KC-123. KC-129. I/O in disposable synthetic repositories only. No network.
+ * KC-123. KC-129. KC-135. I/O in disposable synthetic repositories only. No network.
  */
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -186,12 +186,46 @@ test('a catalogue that is missing or no list fails', (t) => {
   }
 });
 
-test('a failed baseline stops before mutation', (t) => {
-  const { kc, write } = fixture(t);
-  write('value.ts', 'export const value = -1;');
+test('a failed baseline stops before mutation and names the tests that failed', (t) => {
+  const { kc, write, temp } = fixture(t);
+  write(
+    'value.test.ts',
+    `import {test} from 'node:test';
+    test('is fine',()=>{});
+    test('is planned',{todo:true},()=>{throw new Error('later')});
+    test('is broken',()=>{console.log('wombat');throw new Error('wombat')});
+    test('group',async(t)=>{await t.test('inner',()=>{throw new Error('wombat')})});`,
+  );
   const run = kc();
   assert.equal(run.status, 1);
-  assert.deepEqual(JSON.parse(run.stdout), { error: 'baseline failed: npm test --silent' });
+  assert.deepEqual(JSON.parse(run.stdout), {
+    error: `baseline failed: npm test --silent
+  not ok is broken
+  not ok inner
+  not ok group`,
+  });
+  assert.deepEqual(
+    readdirSync(temp).filter((name) => name.startsWith('kc-')),
+    [],
+  );
+});
+
+test('a failed baseline names at most 20 tests, and none when it has no names', (t) => {
+  const { kc, write } = fixture(t);
+  const error = () => JSON.parse(kc().stdout).error.split('\n');
+  write(
+    'value.test.ts',
+    `import {test} from 'node:test';
+    for(let i=1;i<=22;i++) test('t'+i,()=>{throw new Error('x')});`,
+  );
+  const lines = error();
+  assert.equal(lines.length, 22);
+  assert.deepEqual(
+    [lines[1], lines[20], lines[21]],
+    ['  not ok t1', '  not ok t20', '  and 2 more'],
+  );
+  write('package.json', JSON.stringify({ type: 'module', scripts: { test: 'exit 3' } }));
+  assert.deepEqual(error(), ['baseline failed: npm test --silent']);
 });
 
 test('reject repeated ids even in list mode', async (t) => {

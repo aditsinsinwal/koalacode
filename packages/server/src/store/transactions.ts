@@ -1,12 +1,11 @@
 /**
- * KC-110. KC-111. KC-112. KC-113. KC-114. KC-119. KC-120. KC-125. What can be read and written inside a transaction.
+ * KC-110. KC-111. KC-112. KC-113. KC-114. KC-119. KC-120. KC-125. KC-127. What can be read and written inside a transaction.
  *
  * Reads and writes: the store's file, through a `Connection`. The rules are in the database, so there
  * are few checks here (`migrations.ts`).
  */
 import {
   type Approval,
-  type ApprovalRecord,
   type Channel,
   type Checkpoint,
   globKey,
@@ -20,6 +19,7 @@ import {
   type RoomEvent,
   type RoomSettings,
   type SaltedHash,
+  type StoredApproval,
   SUBAGENT_HOP_LIMIT,
   sealEvent,
   type Timestamp,
@@ -45,11 +45,6 @@ export interface NewSecret {
   /** SHA-256, as hex. */
   hash: string;
   memberId: Id;
-}
-
-export interface StoredApproval extends ApprovalRecord {
-  /** The hash of the call that used it. Missing when none did, or when it is not known. */
-  usedCallHash?: SaltedHash;
 }
 
 /** One tool call of one member. The same id with another hash is another call (D-112, 5). */

@@ -1,5 +1,5 @@
 /**
- * KC-120. KC-123. Pure data. Reads only the literal changes below, one per fresh copy.
+ * KC-120. KC-123. KC-127. Pure data. Reads only the literal changes below, one per fresh copy.
  */
 import type { Mutant } from '../../scripts/kit/mutants.ts';
 
@@ -97,9 +97,17 @@ export const coreMutants = [
     'validate.write',
     'write paths',
     'validate',
-    "body.action === 'write' && body.paths === null",
-    'false',
+    'paths === null || (',
+    'paths !== null && (',
     'Allow a write with unknown paths.',
+  ),
+  change(
+    'validate.write-empty',
+    'write paths',
+    'validate',
+    ' || (paths.length === 0 && !outsideRepo)',
+    '',
+    'Allow a write in the repository that lists no paths.',
   ),
   change(
     'validate.confirm',
@@ -742,5 +750,53 @@ export const coreMutants = [
     'last?.cutHash ?? null',
     'events[0]?.prev_hash ?? null',
     'Let the events start anywhere after a prune.',
+  ),
+  change(
+    'decide.order',
+    'order of the checks',
+    'decide',
+    'if (!role.ok) return refuse(role);\n  if (!cap.ok) return refuse(cap);',
+    'if (!cap.ok) return refuse(cap);\n  if (!role.ok) return refuse(role);',
+    'Check the cap before the role.',
+  ),
+  change(
+    'decide.lease',
+    'write needs a lease',
+    'decide',
+    "call.action === 'write'",
+    "call.action === 'read'",
+    'Let every write go ahead without a lease.',
+  ),
+  change(
+    'decide.count',
+    'usage cap',
+    'decide',
+    'const counts = !usage.counted && (cap.ok || !role.ok);',
+    'const counts = false;',
+    'Never count a call.',
+  ),
+  change(
+    'decide.capped',
+    'usage cap',
+    'decide',
+    '(cap.ok || !role.ok)',
+    'true',
+    'Count a call that only the cap refuses.',
+  ),
+  change(
+    'decide.used',
+    'approval used once',
+    'decide',
+    'if (firstUse && found !== undefined) approved.approvalsToUse.push(found.approval);',
+    '',
+    'Leave an approval open after its call.',
+  ),
+  change(
+    'decide.other-call',
+    'approval used once',
+    'decide',
+    'usedBy: stored.usedCallHash === callHash ? stored.usedBy : null,',
+    'usedBy: stored.usedBy,',
+    'Let another call with the same id use an approval again.',
   ),
 ];

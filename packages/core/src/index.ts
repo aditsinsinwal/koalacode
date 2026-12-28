@@ -11,6 +11,7 @@ export * from './brief.ts';
 export * from './canonical.ts';
 export * from './caps.ts';
 export * from './checkpoint.ts';
+export * from './decide.ts';
 export * from './errors.ts';
 export * from './event-log.ts';
 export * from './events.ts';

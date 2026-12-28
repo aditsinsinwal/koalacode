@@ -496,7 +496,9 @@ More rules:
 - `paths: null` means the client can't tell what a command will touch. The server then checks the
   role, the cap and `destructive`. A `write` with `null` paths is refused with `invalidInput`. Edits
   that slip through are found later by `koala audit`.
-- `outsideRepo` changes no decision, and paths outside the repository are not listed. The fact is
+- A `write` with an empty list of paths needs `outsideRepo: true`. Otherwise it is `invalidInput` for `paths`,
+  `not-allowed`.
+- Apart from that, `outsideRepo` changes no decision, and paths outside the repository are not listed. The fact is
   recorded.
 - Asking again with the same `callId` and `callHash` is decided afresh but counted once. A client may have
   to ask twice for one call. The cap never refuses a call that was already counted.
@@ -693,7 +695,7 @@ Claims paths. The default is 60 minutes, and the most is 480.
 - Two sessions of the same member conflict with each other too.
 - When a claim changes your other leases, each has an event of its own.
 - A claim that brings all your leases over their limit together is `invalidInput` for `globs`, `too-long`. Renewing is
-  never refused for this.
+  never refused for this. A conflict is reported before this limit, and a handoff may go over it.
 - An unknown `taskId` is `notFound`.
 
 Errors: `leaseConflict`, `notFound`.
@@ -2292,8 +2294,8 @@ characters, as it was sent. If redaction makes a text longer than its limit, the
 | Parts of one path or glob: folders and file name  | 64                                   |
 | Paths in one tool call                            | 200                                  |
 | Globs in one lease or task                        | 50                                   |
-| Globs of one claim together                       | 4,096                                |
-| Globs of all leases a member holds, together      | 16,384                               |
+| Globs of one claim together                       | 2,048                                |
+| Globs of all leases a member holds, together      | 8,192                                |
 | Events in one batch                               | 100                                  |
 | Items on one page                                 | 100                                  |
 | Lease                                             | 60 minutes unless asked, at most 480 |
