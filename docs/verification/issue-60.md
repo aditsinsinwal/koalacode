@@ -121,3 +121,10 @@ As the coordinator directed, the full `scripts/kc verify` was not run locally. T
 - **Conflicts:** the one hand-resolved conflict, in `packages/adapter-codex/mutants.ts`, keeps both lists. Every other file has exactly the change from 47a00f4.
 - **Results on the merged tree:** typecheck passes, and 301 of 301 adapter, MCP and cli tests pass. All 191 mutants have a unique id and a search text that occurs once.
 - **Mutant runs on this head:** CI shows them.
+
+## Merge with main
+
+- **Merge commit:** bceb03527350a7aeaa92b18f5471051d12828380, a merge of ffe089f with main at 3a5f131 (after #71), made by the Clients lead.
+- **Checked by:** the Room lead, with `git show --remerge-diff`.
+- **Hand changes:** only in `packages/adapter-codex/test/hooks.test.ts`, which keeps both sides' tests. No line of either side is lost or added.
+- **Results on the merged tree:** typecheck and lint pass. 334 cli, adapter and MCP tests pass and 1 is skipped. All 236 mutants have unique ids and search texts that each occur once. `scripts/kc mutants --only codex.` killed 9 of 9.
