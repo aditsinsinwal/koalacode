@@ -19,14 +19,31 @@ import {
   staleHooks,
 } from '../src/bundle.ts';
 
+/** A build that throws fails the test as an assertion, which the mutants runner counts as a kill. */
+function built<T>(make: () => T): T {
+  try {
+    return make();
+  } catch (error) {
+    assert.fail(`the build failed: ${(error as Error).message}`);
+  }
+}
+
 test('each generated hook file matches a fresh build of its sources', () => {
-  assert.deepEqual(staleHooks(), [], `Run ${BUILD_COMMAND} and commit the result.`);
+  assert.deepEqual(
+    built(() => staleHooks()),
+    [],
+    `Run ${BUILD_COMMAND} and commit the result.`,
+  );
 });
 
 test('building twice gives the same bytes, with no local path in them', () => {
   for (const { entry, output } of HOOK_BUNDLES) {
-    const text = buildHook(entry);
-    assert.equal(buildHook(entry), text, entry);
+    const text = built(() => buildHook(entry));
+    assert.equal(
+      built(() => buildHook(entry)),
+      text,
+      entry,
+    );
     for (const local of [REPO_ROOT, homedir(), tmpdir()]) assert.ok(!text.includes(local), entry);
     assert.ok(!/\/Users\/|\/home\/|[A-Z]:\\\\/.test(text), entry);
     assert.match(text, /^#!\/usr\/bin\/env node\n/);
@@ -92,7 +109,7 @@ test('inlined modules keep names, renames, stars and evaluation order', async (t
     'packages/x/src/two.ts':
       "import { order } from './order.ts';\norder.push('two');\nexport interface Shape { w: number; h: number }\nexport const two = 2;\n",
   });
-  const text = buildLibrary('packages/x/src/lib.ts', root);
+  const text = built(() => buildLibrary('packages/x/src/lib.ts', root));
   const lib = await import(`data:text/javascript,${encodeURIComponent(text)}`);
   // As ESM: dependencies in import order, a name that two stars give differently is left out.
   assert.deepEqual(lib.order, ['two', 'a', 'b', 'lib']);
@@ -228,7 +245,7 @@ test('comments, strings and templates are text, even when they look like stateme
       '',
     ].join('\n'),
   });
-  const text = buildLibrary('packages/x/src/lib.ts', root);
+  const text = built(() => buildLibrary('packages/x/src/lib.ts', root));
   assert.ok(
     !text.includes('// packages/x/src/side.ts'),
     'a module named only in comments is not inlined',
