@@ -406,3 +406,118 @@ export const sentenceMutants = [
     "'Your sign-in for this room is gone from this computer.'",
   ),
 ];
+
+/** KC-243: `koala watch`. */
+function watching(id: string, search: string, replacement: string, description: string): Mutant {
+  return {
+    id: `cli.watch.${id}`,
+    gate: 'koala watch',
+    file: 'packages/cli/src/watch.ts',
+    search,
+    replacement,
+    description,
+    test: 'packages/cli/test/watch.test.ts',
+  };
+}
+export const watchMutants = [
+  watching(
+    'people',
+    '    peopleOnly: true,',
+    '    peopleOnly: false,',
+    'Watch in an agent session.',
+  ),
+  watching(
+    'own-request',
+    '.filter((a) => a.onBehalfOf !== mine || alone)',
+    '',
+    'Tell a member about requests that are not theirs to decide.',
+  ),
+  watching(
+    'alone',
+    "const alone = members.length === 1 && members[0]?.id === me.id && me.role !== 'viewer';",
+    'const alone = false;',
+    'Never tell the one active member about their own requests.',
+  ),
+  watching(
+    'handoff-recipient',
+    'if (handoff.to.memberId === me.id) found.push',
+    'found.push',
+    'Tell a member about handoffs to someone else.',
+  ),
+  watching('cursor', 'if (seen.has(key)) continue;', '', 'Show the same item on every read.'),
+  watching(
+    'retry-after',
+    'retryAfterMs(result.error) ?? interval * 2',
+    'interval',
+    'Read again at the usual interval while the room asks us to wait.',
+  ),
+  watching(
+    'backoff',
+    'wait = Math.min(interval * 2 ** Math.min(failures, 10), MAX_WAIT_MS);',
+    '',
+    'Keep reading an unreachable room at the usual interval.',
+  ),
+  watching(
+    'interval',
+    "const interval = intervalMs(flags['interval']);",
+    'const interval = intervalMs(undefined);',
+    'Ignore --interval.',
+  ),
+  watching('strip', ".replace(/\\p{C}/gu, '')", '', 'Pass control characters to the notifier.'),
+  watching(
+    'one-line',
+    ".replace(/[\\s\\p{Zl}\\p{Zp}]+/gu, ' ')",
+    '',
+    'Keep line breaks in room text.',
+  ),
+  watching(
+    'truncate',
+    'return characters.length > max ?',
+    'return false ?',
+    'Pass room text of any length to the notifier.',
+  ),
+  watching(
+    'shell',
+    'execFile(tool, args, {',
+    "execFile('/bin/sh', ['-c', [tool, ...args].join(' ')], {",
+    'Run the notifier through a shell.',
+  ),
+  watching(
+    'osascript-argv',
+    '[...OSASCRIPT, n.title, n.body]',
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: the source text the mutant writes
+    '[\'-e\', `display notification "${n.body}" with title "${n.title}"`]',
+    'Write room text into the AppleScript source.',
+  ),
+  watching('markup', 'markup(n.body)', 'n.body', 'Let room text be read as notify-send markup.'),
+  watching(
+    'print-fallback',
+    'if (!notifier || !(await notifier(notice))) print(notice);',
+    'if (!notifier) print(notice);\n    else await notifier(notice);',
+    'Drop a notice the system could not show.',
+  ),
+  watching(
+    'flood',
+    'result.notices.slice(0, MAX_NOTICES)',
+    'result.notices',
+    'Show every notice of a flood.',
+  ),
+  watching(
+    'sigint',
+    "process.once('SIGINT', stop);",
+    '',
+    'Ctrl-C kills the watch instead of ending it cleanly.',
+  ),
+  watching(
+    'dispose',
+    '    stopper.dispose();',
+    '',
+    'Keep the Ctrl-C handler after the watch ends.',
+  ),
+  watching(
+    'refusal',
+    'return { ok: false, error: roomError(result.error) };',
+    'wait = interval;',
+    'Keep reading after the room refuses the token.',
+  ),
+];

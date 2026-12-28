@@ -58,6 +58,22 @@ It does not yet install anything in Claude Code or Codex, or run `koala doctor`,
 result. `koala uninstall` removes the token and room details for the repository. The empty config
 folders stay.
 
+## Watching for approvals and handoffs
+
+`koala watch` shows a desktop notification for each approval and handoff addressed to you: an
+approval someone else asked for that you may decide, and an open handoff to you. It uses
+`osascript` on macOS and `notify-send` on Linux. With `--print`, on other systems, or when the tool
+is missing or fails, it prints each notice instead. Press Ctrl-C to stop. It exits with code 0.
+
+- It reads the room every 30 seconds. `--interval <seconds>` takes 5 to 3,600. When the room asks
+  it to slow down, it waits as long as the room says.
+- Each item is shown once while it runs. What is waiting when it starts is shown once too.
+- It only reads. It never decides, accepts or marks anything, and never starts an agent turn.
+- Room text is cut short and stripped of control characters, and never passes through a shell.
+- It refuses to run in an agent session.
+
+The choices are in [D-209](../../docs/decisions/D-209-koala-watch.md).
+
 ## Output
 
 - Every command takes `--json`. The result, or the error, is one line of JSON on stdout.
@@ -95,9 +111,9 @@ folders stay.
 
 Inside Claude Code (`CLAUDE_CODE_SESSION_ID`) requests must carry `Koala-Session`. If the id is
 missing or unusable there, commands that talk to the room refuse. In a Codex shell
-(`CODEX_THREAD_ID` or `CODEX_SESSION_ID`, an unverified lead) they always refuse. `init`, `join` and
-`uninstall` refuse in any agent session. This guards against mistakes and is not a security
-boundary.
+(`CODEX_THREAD_ID` or `CODEX_SESSION_ID`, an unverified lead) they always refuse. `init`, `join`,
+`uninstall` and `watch` refuse in any agent session. This guards against mistakes and is not a
+security boundary.
 
 **Owned by the Clients lane.** The other lane does not edit files here. To ask for a change, open an
 issue labelled `lane:clients`.
