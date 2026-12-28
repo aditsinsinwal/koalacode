@@ -121,9 +121,10 @@ link. `--network` works as it does for `koala init`.
 Only an owner can run these commands. Both refuse agent sessions.
 
 - `koala export [--out <file>] [--json]` saves the whole room, including private items and nudges,
-  as JSON. Use `--out ../room.json` from the repository root. Paths inside the repository,
-  including the default `koala-export.json` in the current directory, are refused. The file has mode `0600`. Existing files and links are refused. The terminal
-  shows only a receipt, and `--json` returns the file name. The reply limit is 128 MiB and the timeout is two minutes.
+  as JSON. Use `--out ../room.json` from the repository root. Paths inside the repository, including
+  the default `koala-export.json` in the current directory, are refused. The file has mode `0600`.
+  Existing files and links are refused. The terminal shows only a receipt, and `--json` returns the
+  file name. The reply limit is 128 MiB and the timeout is two minutes.
 - `koala forget <member> [--yes] [--json]` takes a unique name or id. It revokes access, replaces
   the name and permanently deletes the member's content. Events and earlier exports remain.
   Confirm at the prompt or pass `--yes`. With `--json` or without a terminal, `--yes` is required.
