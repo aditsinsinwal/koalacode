@@ -950,10 +950,19 @@ export const serverMutants = [
   change(
     'session.room-salt',
     'prompt hash',
-    'routes/sessions',
-    'memberSalt(roomSalt, memberId)',
-    'roomSalt',
+    'access',
+    "createHmac('sha256', salt).update(memberId).digest('base64url')",
+    'salt',
     "Give every member the key to check guesses about the others' prompts.",
+    'http-sessions',
+  ),
+  change(
+    'session.old-salt',
+    'prompt hash',
+    'access',
+    "let salt = tx.key('member_salt');",
+    "let salt = tx.key('hash_salt' as 'member_salt') ?? tx.key('member_salt');",
+    "Make the members' keys from a salt that every member of an older room has.",
     'http-sessions',
   ),
   change(

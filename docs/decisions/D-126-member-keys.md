@@ -11,12 +11,14 @@ short file contents could be checked too.
 
 ## Decision
 
-1. **The room's salt never leaves the server.** `POST /v1/sessions` answers with a key for this member: the HMAC-SHA256 of their id, keyed
+1. **The salt never leaves the server.** `POST /v1/sessions` answers with a key for this member: the HMAC-SHA256 of their id, keyed
    with the salt.
 2. **The key is the same in all sessions of the member**, with either client. An approval is only for a call of the same person with the same hash, so it
    still works in another session.
 3. **The field stays `hashSalt`**, with the same form. Clients change nothing, so the version of the contract stays too.
 4. **The hashes are still salted per room**, as the brief asks, because each key comes from the room's salt.
+5. **A room that exists already gets a new salt** at its next session. Every member there has the old one, and the ids of members
+   are in the log, so keys made from it would be known to all.
 
 ## Considered
 
@@ -27,5 +29,5 @@ short file contents could be checked too.
 ## Known limits
 
 - **Whoever has the database can still check guesses**, because it holds the salt and all hashes.
-- Hashes made before this change keep the room's salt as their key, and members who had an agent then may still have it.
+- Hashes made before this change can still be checked with the old salt, by anyone who was given it.
 - After an update, a call that waits for an approval has to ask again once its session has the new key.

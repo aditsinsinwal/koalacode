@@ -25,11 +25,18 @@ export const hashOf = (secret: string): string => digest(secret).toString('hex')
 
 export const newId = (prefix: 'r' | 'm' | 'e' | 'l' | 'a' | 'd' | 't' | 'h' | 'n'): Id =>
   `${prefix}_${random(16)}`;
-/** What the members' keys are made from. It never leaves the server. */
-export const newSalt = (): string => random(32);
-/** The key of a member's `SaltedHash`es. Nobody can work out another member's key from it (D-126). */
-export const memberSalt = (roomSalt: string, memberId: Id): string =>
-  createHmac('sha256', roomSalt).update(memberId).digest('base64url');
+/**
+ * The key of a member's `SaltedHash`es (D-126). It comes from a salt that never leaves the server, made for the
+ * room's first session. So nobody can work out another member's key.
+ */
+export function memberKey(tx: WriteTx, memberId: Id): string {
+  let salt = tx.key('member_salt');
+  if (salt === null) {
+    salt = random(32);
+    tx.addKey('member_salt', salt);
+  }
+  return createHmac('sha256', salt).update(memberId).digest('base64url');
+}
 
 /** The code that makes the room. It is only ever in memory. */
 export class SetupCode {

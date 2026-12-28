@@ -94,7 +94,7 @@ const facts = ({ id: leaseId, globs, fence, expiresAt }: Lease) => ({
   ...{ leaseId, globs },
   ...{ fence, expiresAt },
 });
-const saltOf = (room: Room) => String(row(room.raw(), 'keys', "name = 'hash_salt'")['value']);
+const saltOf = (room: Room) => String(row(room.raw(), 'keys', "name = 'member_salt'")['value']);
 const keyOf = (room: Room, { id }: Person) =>
   createHmac('sha256', saltOf(room)).update(id).digest('base64url');
 const works = async (room: Room, { token }: Person, headers: Headers) =>
@@ -159,6 +159,17 @@ test('each member has their own key for hashes, the same in every session, and n
     room.answers.some(({ text }) => text.includes(saltOf(room))),
     false,
   );
+});
+
+test('a room from before D-126 gets a new salt, and none of its keys come from the old one', async (t) => {
+  const room = await newTeam(t);
+  const old = 'a-salt-that-every-member-has';
+  room.raw().prepare("delete from keys where name = 'member_salt'").run();
+  room.raw().prepare("insert into keys (name, value) values ('hash_salt', ?)").run(old);
+  const { hashSalt } = ok(await start(room, room.ana, 's_old', { client: 'codex' }));
+  assert.equal(hashSalt, keyOf(room, room.ana));
+  assert.notEqual(saltOf(room), old);
+  assert.equal(ok(await start(room, room.ana, 's_old', { client: 'codex' })).hashSalt, hashSalt);
 });
 
 test('a start does not look at the session headers, but at every other one', async (t) => {

@@ -5,7 +5,7 @@
  */
 import { endSessionLeases, type KnownSession, type ResponseOf } from '@koalacode/core';
 
-import { memberSalt } from '../access.ts';
+import { memberKey } from '../access.ts';
 import { record } from '../record.ts';
 import { need, refuseInput } from '../refusal.ts';
 import {
@@ -38,14 +38,12 @@ export function startSession(
   const by = asSession(tx, session, context, model);
   record(tx, by, 'session.started', { sessionId, client, resumed });
 
-  const roomSalt = tx.key('hash_salt');
-  if (roomSalt === null) throw new Error('the room has no salt');
   return {
     principal: agentOf(session),
     resumed,
     me: { id: memberId, name, role },
     failMode: settingsOf(tx).failMode,
-    hashSalt: memberSalt(roomSalt, memberId),
+    hashSalt: memberKey(tx, memberId),
     handoffs: openHandoffs(tx, memberId).filter(({ to }) => (to.client ?? client) === client),
   };
 }
