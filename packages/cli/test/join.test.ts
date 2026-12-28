@@ -15,8 +15,11 @@ import { detectSession } from '../src/session.ts';
 import { sandbox, TOKEN } from './sandbox.ts';
 import { startStub } from './stub-server.ts';
 
-const stub = await startStub();
+// Nothing here may depend on how busy the machine is: no connection is reused, and every command
+// waits a minute for the stub, which answers at once. One test checks the deadline on purpose.
+const stub = await startStub({ keepAlive: false });
 after(() => stub.close());
+const PATIENT_MS = 60_000;
 
 const SECRET = 'inv_Zebra~canary.1';
 const room = { id: 'r_1', name: 'Harbour app' };
@@ -49,6 +52,7 @@ async function koala(argv: string[], more: Partial<Io> = {}) {
       stderr += text;
     },
     ask: null,
+    timeoutMs: PATIENT_MS,
     ...more,
   });
   return { exit, stdout, stderr, all: `${stdout}${stderr}${asked.join('')}` };
@@ -171,7 +175,7 @@ describe('koala join', () => {
       { CODEX_THREAD_ID: 't' },
       { CODEX_SESSION_ID: 't', CLAUDE_CODE_SESSION_ID: 's_1' },
     ]) {
-      assert.deepEqual(detectSession(env), { ok: false, code: 'sessionUnusable' });
+      assert.deepEqual(detectSession(env), { ok: false, code: 'agentShell' });
     }
   });
 
@@ -207,6 +211,17 @@ describe('koala join', () => {
     const echoed = await koala(['join', link(), '--yes', '--json']);
     assert.equal(echoed.exit, 1);
     noSecrets(echoed.all);
+  });
+
+  test('gives up when the room does not answer in time, and stores nothing', async () => {
+    // The answer comes far later than the deadline, so the order of the two never depends on load.
+    stub.replies.set('POST /v1/join', { body: joined, delayMs: 3_000 });
+    const result = await koala(['join', link(), '--yes', '--json'], { timeoutMs: 50 });
+    assert.equal(result.exit, 3);
+    const error = JSON.parse(result.stdout) as { code: string; params: { reason?: string } };
+    assert.deepEqual([error.code, error.params.reason], ['roomUnreachable', 'timeout']);
+    assert.deepEqual(connection(), { ok: false, code: 'notConnected' });
+    noSecrets(result.all);
   });
 
   test('stores nothing when the answer is not the contract’s', async () => {

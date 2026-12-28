@@ -58,6 +58,51 @@ test('an edit may have 64 path parts but no more', async (t) => {
   );
 });
 
+test('an edit or write on the repository folder itself is refused in words (#88)', async (t) => {
+  const s = await setup(t);
+  for (const tool of ['edit', 'write']) {
+    for (const file_path of [s.repo, `${s.repo}/`, '.', 'src/..']) {
+      const result = output(await s.run(`PreToolUse/${tool}`, { tool_input: { file_path } }));
+      assert.equal(result?.permissionDecision, 'deny', `${tool} ${file_path}`);
+      assert.match(
+        String(result?.permissionDecisionReason),
+        /repository folder itself.*Name the files/,
+      );
+    }
+  }
+  assert.equal(s.sent('POST /v1/decide').length, 0);
+  // A file in that folder is still asked about.
+  await s.run('PreToolUse/write', { tool_input: { file_path: 'a.ts', content: 'x' } });
+  assert.deepEqual(
+    s.bodies('POST /v1/decide').map((b) => b.paths),
+    [['a.ts']],
+  );
+});
+
+test('a write on the repository folder is refused even when an open room is unreachable (#92)', async (t) => {
+  const s = await setup(t);
+  s.stub.replies.set('POST /v1/sessions', {
+    body: { ...EXAMPLES['POST /v1/sessions'].response, failMode: 'open' },
+  });
+  await s.run('SessionStart/startup');
+  s.outage();
+  const root = { tool_input: { file_path: s.repo, content: 'x' } };
+  const file = { tool_input: { file_path: 'a.ts', content: 'x' } };
+  // A known session, a new one that must register first, and a sub-agent not yet linked.
+  for (const change of [
+    {},
+    { session_id: 'example-session-02' },
+    { agent_id: 'agent-example02' },
+  ]) {
+    const label = JSON.stringify(change);
+    const open = await s.run('PreToolUse/write', { ...change, ...file });
+    assert.deepEqual([open.exitCode, open.stdout], [0, ''], label);
+    const result = output(await s.run('PreToolUse/write', { ...change, ...root }));
+    assert.equal(result?.permissionDecision, 'deny', label);
+    assert.match(String(result?.permissionDecisionReason), /repository folder itself/, label);
+  }
+});
+
 for (const field of ['session_id', 'agent_id']) {
   for (const tool of ['read', 'edit']) {
     test(`block a ${tool} with a redacted ${field} before asking the room`, async (t) => {
