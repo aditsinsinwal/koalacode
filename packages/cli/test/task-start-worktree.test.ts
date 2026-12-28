@@ -93,11 +93,12 @@ test('start refuses a target folder git still lists for a deleted worktree', asy
   assert.equal((await r.task(id)).assigneeId, null);
 });
 
-test('start refuses a worktree git calls prunable, though its folder and .git are there', async (t) => {
+test('start refuses a worktree whose record git points elsewhere', async (t) => {
   const r = await room(t);
   const { id } = await r.newTask();
   const path = (await started(r, id)).worktree;
-  // Git keeps, for each worktree, where its .git is. Pointed elsewhere, git calls it prunable.
+  // Git keeps, for each worktree, where its .git is. Pointed elsewhere, git calls it prunable
+  // and lists it there, where there is no .git.
   const admin = r.git(['rev-parse', '--path-format=absolute', '--git-dir'], path).out;
   writeFileSync(join(admin, 'gitdir'), `${join(r.box.root, 'nowhere', '.git')}\n`);
   assert.ok(existsSync(join(path, '.git')));
