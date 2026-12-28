@@ -445,7 +445,7 @@ test('patch paths locate their own room before cwd, including a move destination
   const patch = patchCall(`*** Update File: original\n*** Move to: ${s.cwd}/new/file`);
   const result = output(await s.run(pre, { cwd: other, ...patch }, { connect }));
   assert.deepEqual(roots, [other, s.cwd]);
-  assert.equal(result.permissionDecision, 'deny');
+  assert.equal(result?.permissionDecision, 'deny');
   assert.match(result.permissionDecisionReason, /split.*per repository/i);
   assert.deepEqual(s.calls, []);
   roots.length = 0;
@@ -467,7 +467,7 @@ test('patches across two rooms are denied in either order without a request', as
   ]) {
     const patch = patchCall(`*** Add File: ${a}/a\n*** Add File: ${b}/b`);
     const result = output(await s.run(pre, patch));
-    assert.equal(result.permissionDecision, 'deny');
+    assert.equal(result?.permissionDecision, 'deny');
     assert.match(result.permissionDecisionReason, /split.*per repository/i);
     assert.deepEqual(s.calls, []);
   }
