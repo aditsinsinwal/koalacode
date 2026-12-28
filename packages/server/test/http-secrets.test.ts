@@ -1,4 +1,4 @@
-/** KC-111. Secrets stay out of the file, the log, the events and the errors, and so do our own errors. */
+/** KC-111. KC-147. Secrets stay out of the file, the log, the events and the errors, and so do our own errors. */
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
@@ -46,10 +46,24 @@ const holds = (text: string | Buffer, secrets: string[]) =>
   secrets.flatMap(forms).some((form) => Buffer.from(text).includes(form));
 
 const saltOf = (room: Running): string => {
-  const { value } = row(room.raw(), 'keys', "name = 'hash_salt'");
+  const { value } = row(room.raw(), 'keys', "name = 'member_salt'");
   assert.ok(typeof value === 'string');
   return value;
 };
+
+/** The salt is made for the first session. */
+async function begin(room: Room): Promise<void> {
+  const body = { client: 'codex', model: 'unknown', worktree: null, branch: null } as const;
+  const headers = { 'Koala-Client': 'codex' };
+  const { token } = room.owner;
+  ok(
+    await call(room, 'POST /v1/sessions', {
+      token,
+      headers,
+      body: { sessionId: 's_first', ...body },
+    }),
+  );
+}
 
 /** A room where everything happened once, with every secret that was made on the way. */
 async function busyRoom(t: Parameters<typeof newServer>[0]) {
@@ -58,6 +72,7 @@ async function busyRoom(t: Parameters<typeof newServer>[0]) {
   const { member, token } = ok(await createRoom(running));
   const room: Room = Object.assign(running, { owner: { id: member.id, token } });
   const secrets = [setupCode, token];
+  await begin(room);
   const [ana, kim] = [await invited(room, 'ana'), await invited(room, 'kim')];
   secrets.push(ana.code, kim.code, ok(await join_(room, ana.code)).token);
   secrets.push(await invite(room, ana.id));
@@ -89,7 +104,9 @@ test('each room has a salt of 32 random bytes, which nobody is shown', async (t)
   const { room } = await busyRoom(t);
   const salt = saltOf(room);
   assert.match(salt, /^[\w-]{43}$/);
-  assert.notEqual(salt, saltOf(await newRoom(t)));
+  const other = await newRoom(t);
+  await begin(other);
+  assert.notEqual(salt, saltOf(other));
   const shown = [...room.answers.map(({ text }) => text), events(room), room.log];
   assert.equal(holds(JSON.stringify(shown), [`salt_${salt}`]), false);
   await room.restart();

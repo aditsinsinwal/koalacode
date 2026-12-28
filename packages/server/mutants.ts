@@ -1,5 +1,5 @@
 /**
- * KC-110. KC-111. KC-112. KC-113. KC-114. KC-119. KC-125. KC-126. KC-127. KC-128. KC-130. KC-132. KC-133. KC-136. KC-137. Pure data. Reads only the literal changes below, one per fresh copy.
+ * KC-110. KC-111. KC-112. KC-113. KC-114. KC-119. KC-125. KC-126. KC-127. KC-128. KC-130. KC-132. KC-133. KC-136. KC-137. KC-147. Pure data. Reads only the literal changes below, one per fresh copy.
  */
 import type { Mutant } from '../../scripts/kit/mutants.ts';
 
@@ -948,6 +948,31 @@ export const serverMutants = [
     'dashboard-requests',
   ),
   change(
+    'session.room-salt',
+    'prompt hash',
+    'access',
+    "createHmac('sha256', salt).update(memberId).digest('base64url')",
+    'salt',
+    "Give every member the key to check guesses about the others' prompts.",
+    'http-sessions',
+  ),
+  change(
+    'session.old-salt',
+    'prompt hash',
+    'access',
+    "let salt = tx.key('member_salt');",
+    "let salt = tx.key('hash_salt' as 'member_salt') ?? tx.key('member_salt');",
+    "Make the members' keys from a salt that every member of an older room has.",
+    'http-sessions',
+  ),
+  change(
+    'session.one-key',
+    'prompt hash',
+    'access',
+    '.update(memberId)',
+    ".update('')",
+    'Give every member the same key.',
+    'http-sessions',
     'events.newest-hidden',
     'channel filter on each read path',
     'record',

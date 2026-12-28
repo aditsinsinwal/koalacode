@@ -17,7 +17,7 @@ export type RepoPath = string;
 /** A repository path that may use `*` (within one folder) and `**` (across folders). */
 export type RepoGlob = string;
 
-/** `hmac-sha256:` and 64 hex digits, keyed with the room's salt. Never a plain hash of the text. */
+/** `hmac-sha256:` and 64 hex digits, keyed with the member's `hashSalt`. Never a plain hash of the text. */
 export type SaltedHash = string;
 
 /** The explicit value for something nobody told us. */
