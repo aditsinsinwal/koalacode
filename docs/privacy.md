@@ -113,12 +113,12 @@ or more after they ended, and a new goal, or a change to a task or a name, repla
 
 ## How to delete it
 
-| What                                          | How                                                                                                   |
-| --------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| Everything in the room                        | stop the server and delete `room.sqlite`, the `-wal` and `-shm` files beside it, and any copies           |
-| The room's token and address on your computer | run `koala uninstall` in the repository                                                               |
+| What                                          | How                                                                                                                          |
+| --------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| Everything in the room                        | stop the server and delete `room.sqlite`, the `-wal` and `-shm` files beside it, and any copies                              |
+| The room's token and address on your computer | run `koala uninstall` in the repository                                                                                      |
 | The hooks' state on your computer             | delete it by hand, for all rooms at once: `~/.koalacode/hooks/codex` for Codex, and the plugin's data folder for Claude Code |
-| One member's content                          | not possible yet                                                                                      |
+| One member's content                          | not possible yet                                                                                                             |
 
 - **Test for `koala uninstall`:** `packages/cli/test/join.test.ts`,
   `packages/cli/test/config.test.ts`
