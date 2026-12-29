@@ -7,7 +7,7 @@
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { benchTable, isGood } from './bench-report.ts';
+import { benchTable, missedNote, succeedsOn } from './bench-report.ts';
 import { CHECKS, type CheckResult, readLog, runChecks, runCommand } from './checks.ts';
 import { testSummary, topLevelPasses } from './excerpt.ts';
 import { renderNext, TASK_ID } from './flow.ts';
@@ -248,7 +248,8 @@ async function runBench(): Promise<number> {
     const rows = await bench();
     const platform = `${process.platform} ${process.arch}`;
     process.stdout.write(`${benchTable(rows, { platform, node: process.versions.node })}\n`);
-    return isGood(rows) ? 0 : 1;
+    process.stdout.write(missedNote(process.platform, rows));
+    return succeedsOn(process.platform, rows) ? 0 : 1;
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
     process.stderr.write(`kc: the bench could not run: ${reason}\n`);
