@@ -1,4 +1,4 @@
-/** KC-001, KC-004, KC-109. Tests for the guard rules. Pure: no I/O. */
+/** KC-001, KC-004, KC-109, KC-153. Tests for the guard rules. Pure: no I/O. */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
@@ -535,6 +535,58 @@ const followUps: Array<[rule: string, expected: string, commands: string[]]> = [
       `Q='mutation { mergePullRequest(input: {}) { clientMutationId } }'; find . -name x -exec gh api graphql -f query="$Q" \\;`,
       // Part of the name is quoted, so only the word itself shows it.
       `gh api graphql -f query='mutation { merge''PullRequest(input: {}) { clientMutationId } }'`,
+    ],
+  ],
+  [
+    'gh api that changes main',
+    'pushToMain',
+    [
+      'gh api -X PATCH repos/o/r/git/refs/heads/main -f sha=abc',
+      'gh api repos/o/r/git/refs/heads/main -f sha=abc',
+      'gh api repos/o/r/git/refs/heads/main --method=patch --input body.json',
+      'gh api -X PATCH repos/o/r/git/refs/heads/main -f sha=abc -F force=true',
+      'gh api -X DELETE "https://api.github.com/repos/o/r/git/refs/heads/main?x=1"',
+      'gh api -X PATCH "$REPO/git/refs/heads/main" -f sha=abc',
+      'gh api -X POST repos/o/r/branches/main/rename -f new_name=x',
+      // Without a branch, the file is committed to the default one.
+      'gh api -X PUT repos/o/r/contents/README.md -f message=x -f content=eA==',
+      'gh api -X PUT repos/o/r/contents/README.md --input body.json',
+      'gh api -X PUT repos/o/r/contents/README.md -f message=x -f branch=main',
+      'gh api -X PUT repos/o/r/contents/docs/a.md -f branch=refs/heads/main',
+      'gh api -X DELETE repos/o/r/contents/docs/a.md -f sha=abc',
+      `gh api graphql -f query='mutation { createCommitOnBranch(input: {}) { clientMutationId } }'`,
+      `gh api graphql -f query='mutation { updateRef(input: {}) { clientMutationId } }'`,
+      `gh api graphql -f query='mutation { updateRefs(input: {}) { clientMutationId } }'`,
+      `gh api graphql -f query='mutation { deleteRef(input: {}) { clientMutationId } }'`,
+      `Q='mutation { updateRef(input: {}) { clientMutationId } }'; gh api graphql -f query="$Q"`,
+      `gh api graphql -f query='mutation { update''Ref(input: {}) { clientMutationId } }'`,
+      'echo $(gh api -X PATCH repos/o/r/git/refs/heads/main -f sha=abc)',
+    ],
+  ],
+  [
+    'gh api that changes main',
+    'forcePush',
+    [
+      'gh api -X PATCH repos/o/r/git/refs/heads/room/x -f sha=abc -F force=true',
+      'gh api -X PATCH repos/o/r/git/refs/heads/room/x --field=force=true --field sha=abc',
+    ],
+  ],
+  [
+    'gh api that changes main',
+    'ok',
+    [
+      'gh api repos/o/r/git/refs/heads/main',
+      'gh api repos/o/r/git/ref/heads/main --jq .object.sha',
+      'gh api -X GET repos/o/r/git/refs/heads/main -f x=1',
+      'gh api repos/o/r/branches/main',
+      'gh api repos/o/r/contents/README.md',
+      'gh api -X GET repos/o/r/contents/README.md -f ref=main',
+      'gh api -X PUT repos/o/r/contents/README.md -f message=x -f branch=room/x',
+      'gh api -X PATCH repos/o/r/git/refs/heads/room/x -f sha=abc',
+      'gh api -X PATCH repos/o/r/git/refs/heads/room/main -f sha=abc',
+      'gh api -X PATCH repos/o/r/git/refs/heads/main-2 -f sha=abc',
+      'gh api repos/o/r/issues/3/comments -f body="see git/refs/heads/main and updateRef"',
+      `gh api graphql -f query='{ repository(owner: "o", name: "r") { ref(qualifiedName: "refs/heads/main") { name } } }'`,
     ],
   ],
   [
