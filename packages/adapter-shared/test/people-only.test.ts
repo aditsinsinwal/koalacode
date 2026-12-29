@@ -60,6 +60,8 @@ test('a people-only command is found plain and behind every wrapper', () => {
     ['koala uninstall --yes', 'uninstall'],
     ['koala task start t_1', 'task'],
     ['koala watch --print', 'watch'],
+    ['koala connect claude-code --yes', 'connect'],
+    ['env -u CLAUDECODE -u CLAUDE_CODE_SESSION_ID koala connect claude-code --yes', 'connect'],
   ];
   for (const [command, name] of found) assert.equal(peopleOnlyIn(command, false), name, command);
   assert.equal(peopleOnlyIn('& koala approve p_1', true), 'approve');

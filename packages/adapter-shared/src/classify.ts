@@ -245,6 +245,7 @@ export function destructiveIn(command: string, powershell: boolean): Destructive
  */
 export const PEOPLE_ONLY: readonly string[] = [
   'approve',
+  'connect',
   'dashboard',
   'deny',
   'export',

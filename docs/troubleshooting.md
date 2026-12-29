@@ -1019,6 +1019,14 @@ Claude Code.
 **Fix:** run `koala connect claude-code`. If you start Claude Code with `--plugin-dir` instead, this
 line fails although the plugin loads, and you can ignore it.
 
+> The koalacode plugin ({id}) is installed in Claude Code only for a project, not for your user: {scopes}.
+
+> Run `koala connect claude-code` to install it for your user. To remove a project install, run `claude plugin uninstall {id} --scope <scope>` in that project.
+
+**Cause:** the plugin was installed at `project` or `local` scope, maybe in another project. Only a
+user-scope install, which `koala connect claude-code` makes, loads in every project. **Fix:** run
+`koala connect claude-code`. Remove the other install if you don't want it.
+
 > The koalacode plugin ({id}) is installed in Claude Code but turned off.
 
 > If it stays off, a project's settings or your organization's turn it off.

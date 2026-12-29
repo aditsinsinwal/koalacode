@@ -14,8 +14,7 @@ import { isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Command, Context, Outcome } from './cli.ts';
 import { findProgram, type Ran, runProgram } from './config/tool.ts';
-import { type CliError, EXIT, printable, roomError, usageError } from './errors.ts';
-import { detectSession } from './session.ts';
+import { type CliError, EXIT, printable, usageError } from './errors.ts';
 import { bullets } from './setup.ts';
 
 export const MARKETPLACE = 'koalacode';
@@ -106,6 +105,8 @@ export interface Installed {
   enabled: boolean;
   installPath?: string;
   readFromFolder?: string;
+  /** The project a `project` or `local` scope install belongs to. */
+  projectPath?: string;
 }
 
 /** One entry of `claude plugin marketplace list --json`. */
@@ -121,7 +122,7 @@ export function parseInstalled(stdout: string): Installed[] | undefined {
   if (!Array.isArray(value)) return undefined;
   return value.flatMap((item): Installed[] => {
     if (!isObject(item)) return [];
-    const { id, scope, enabled, installPath, readFromFolder } = item;
+    const { id, scope, enabled, installPath, readFromFolder, projectPath } = item;
     if (typeof id !== 'string' || typeof scope !== 'string' || typeof enabled !== 'boolean') {
       return [];
     }
@@ -132,6 +133,7 @@ export function parseInstalled(stdout: string): Installed[] | undefined {
         enabled,
         ...(typeof installPath === 'string' ? { installPath } : {}),
         ...(typeof readFromFolder === 'string' ? { readFromFolder } : {}),
+        ...(typeof projectPath === 'string' ? { projectPath } : {}),
       },
     ];
   });
@@ -168,6 +170,8 @@ const sameFiles = (copy: string, plugin: string) =>
 /** Where Claude Code loads `koala@koalacode` from, as `claude plugin list --json` reports it. */
 export type PluginState =
   | { kind: 'missing' }
+  /** Installed only for a project or a folder, which `koala connect` never does. */
+  | { kind: 'notForUser'; installs: readonly Installed[] }
   | { kind: 'off'; scope: string }
   | { kind: 'here'; scope: string }
   /** Loaded in place, but from another folder, such as another checkout. */
@@ -178,8 +182,10 @@ export type PluginState =
 
 export function pluginState(entries: readonly Installed[], checkout: Checkout): PluginState {
   const mine = entries.filter((entry) => entry.id === PLUGIN_ID);
-  const entry = mine.find((each) => each.scope === 'user') ?? mine[0];
-  if (!entry) return { kind: 'missing' };
+  const entry = mine.find((each) => each.scope === 'user');
+  if (!entry) {
+    return mine.length === 0 ? { kind: 'missing' } : { kind: 'notForUser', installs: mine };
+  }
   const { scope } = entry;
   if (!entry.enabled) return { kind: 'off', scope };
   const folder = entry.readFromFolder ?? entry.installPath;
@@ -270,6 +276,10 @@ export function listPlugins(claude: Client): Installed[] | undefined {
   return ran.status === 0 ? parseInstalled(ran.stdout) : undefined;
 }
 
+/** An install's scope, and the project it belongs to when Claude Code names one. */
+const scopeOf = ({ scope, projectPath }: Installed) =>
+  `${printable(scope)} scope${projectPath === undefined ? '' : ` in ${printable(projectPath)}`}`;
+
 /** Where the plugin loads from, in a sentence, and what to do when it is not this checkout. */
 export function describeState(
   state: PluginState,
@@ -287,6 +297,14 @@ export function describeState(
         message: `The koalacode plugin (${PLUGIN_ID}) is not installed in Claude Code.`,
         next: 'Run `koala connect claude-code`, or start Claude Code with `--plugin-dir` as the quick start shows.',
       };
+    case 'notForUser': {
+      const where = state.installs.map(scopeOf).join(', ');
+      return {
+        connected: false,
+        message: `The koalacode plugin (${PLUGIN_ID}) is installed in Claude Code only for a project, not for your user: ${where}.`,
+        next: `Run \`koala connect claude-code\` to install it for your user. To remove a project install, run \`claude plugin uninstall ${PLUGIN_ID} --scope <scope>\` in that project.`,
+      };
+    }
     case 'off':
       return {
         connected: false,
@@ -540,14 +558,10 @@ export const connectCommand: Command = {
   },
   maxArgs: 1,
   talksToRoom: false,
-  // Refused in an agent session below, as `peopleOnly` would. The flag also puts the name in the
-  // hooks' list, which is generated, so that waits for a rebuild of the hooks (D-210).
+  // It changes Claude Code for every project, so only a person runs it, and the hooks stop an agent
+  // that strips its session variables (D-210).
+  peopleOnly: true,
   run: async (context) => {
-    const session = detectSession(context.env);
-    if (!session.ok || session.value.kind !== 'person') {
-      const params = { reason: 'person-only' };
-      return { ok: false, error: roomError({ code: 'roleDenied', params, message: '', next: '' }) };
-    }
     const target = context.args[0];
     if (target === 'codex') {
       return {

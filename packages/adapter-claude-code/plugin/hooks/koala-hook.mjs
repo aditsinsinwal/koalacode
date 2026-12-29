@@ -6119,6 +6119,7 @@ function destructiveIn(command        , powershell         )                    
  */
 const PEOPLE_ONLY                    = [
   'approve',
+  'connect',
   'dashboard',
   'deny',
   'export',

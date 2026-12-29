@@ -282,6 +282,41 @@ describe('koala doctor: the Claude Code plugin', () => {
     );
   });
 
+  test('passes only for a user-scope install, and names a project or local one', () => {
+    const claude = fakeClaude(box, { marketplaces: [MARKET] });
+    const other = join(box.root, 'other-project');
+    const project = { ...HERE, scope: 'project', projectPath: box.repo };
+    const local = { ...HERE, scope: 'local', projectPath: box.repo };
+    for (const [plugins, where] of [
+      [[project], `project scope in ${box.repo}`],
+      [[local], `local scope in ${box.repo}`],
+      [[{ ...project, projectPath: other }], `project scope in ${other}`],
+      [[{ ...HERE, scope: 'project' }], 'project scope.'],
+    ] as const) {
+      claude.set({ plugins: [...plugins] });
+      const check = doctor()[0];
+      assert.equal(check?.result, 'failed', where);
+      assert.equal(check?.exit, EXIT.notSetUp, where);
+      assert.match(check?.message ?? '', /only for a project, not for your user/, where);
+      assert.ok(check?.message.includes(where), `${where}: ${check?.message}`);
+      assert.match(check?.next ?? '', /koala connect claude-code/, where);
+      assert.match(check?.next ?? '', /claude plugin uninstall koala@koalacode --scope <scope>/);
+    }
+    claude.set({ plugins: [project, HERE] });
+    assert.equal(doctor()[0]?.result, 'passed');
+    claude.set({ plugins: [HERE, { ...project, projectPath: other, enabled: false }] });
+    assert.equal(doctor()[0]?.result, 'passed');
+  });
+
+  test('connect installs for the user when only a project install is there', async () => {
+    const project = { ...HERE, scope: 'project', projectPath: box.repo };
+    const claude = fakeClaude(box, { marketplaces: [MARKET], plugins: [project] });
+    const result = await koala(['connect', 'claude-code', '--yes']);
+    assert.equal(result.exit, 0, result.all);
+    assert.deepEqual(claude.calls(), [VERSION, MARKETPLACES, PLUGINS, INSTALL, PLUGINS]);
+    assert.match(result.stdout, /Claude Code is connected to koalacode\./);
+  });
+
   test('flags a second plugin named koala', () => {
     fakeClaude(box, { plugins: [HERE, { ...HERE, id: 'koala@elsewhere' }] });
     const checks = doctor();

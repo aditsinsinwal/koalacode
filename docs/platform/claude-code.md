@@ -614,7 +614,8 @@ reserved (<https://code.claude.com/docs/en/plugins/marketplace-reference>).
   `${CLAUDE_PLUGIN_DATA}` (persists across updates), `${CLAUDE_PROJECT_DIR}`,
   `${user_config.KEY}`.
 - Most marketplace plugins are copied to a cache, where files outside the plugin folder are not
-  available. Some local-path ones load in place. The koalacode plugin must be self-contained.
+  available. Some local-path ones load in place. The koalacode plugin is not self-contained, so it
+  is installed only from a local folder, where it loads in place (see below).
 - Sensitive `userConfig` values go to Claude Code's credential store. **koalacode:** do not use
   `userConfig` for the room token. The CLI keeps it (brief §9).
 

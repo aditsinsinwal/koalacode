@@ -195,6 +195,28 @@ describe('koala join', () => {
     noSecrets(result.all);
   });
 
+  test('--yes answers only the join: at a terminal it still asks about Claude Code', async () => {
+    const claude = fakeClaude(box);
+    const result = await koala(['join', link(), '--yes'], { ask: answering('n') });
+    assert.equal(result.exit, 0, result.stderr);
+    assert.equal(asked.length, 1);
+    assert.match(asked[0] ?? '', /Connect Claude Code\?/);
+    const made = claude.calls().filter((args) => args.includes('add') || args.includes('install'));
+    assert.deepEqual(made, []);
+    assert.deepEqual(claude.state().marketplaces, []);
+    assert.deepEqual(claude.state().plugins, []);
+    assert.ok(connection().ok);
+  });
+
+  test('--yes without a terminal and without --connect never starts Claude Code', async () => {
+    const claude = fakeClaude(box);
+    const result = await koala(['join', link(), '--yes', '--json']);
+    assert.equal(result.exit, 0, result.stderr);
+    assert.deepEqual(claude.calls(), []);
+    const { steps } = JSON.parse(result.stdout) as { steps: { step: string; result: string }[] };
+    assert.equal(steps[0]?.result, 'not_run');
+  });
+
   test('asks before connecting Claude Code, and a no changes nothing in it', async () => {
     const claude = fakeClaude(box);
     const replies = ['y', 'n'];

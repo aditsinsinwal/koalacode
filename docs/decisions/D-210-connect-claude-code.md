@@ -42,15 +42,18 @@ path in it: that one loads in place from the folder (platform notes §6).
   --scope user` and `claude plugin marketplace remove koalacode`.
 - **`koala join`** offers the same step after joining, when it can ask, or with `--connect`. `--yes`
   still answers only the join, so a script never changes Claude Code without saying so.
-- **`koala doctor`** adds a `claude-code plugin` check from `claude plugin list --json`. It passes when
-  the plugin is on at user scope and loads from this checkout. A copy in Claude Code's cache is
+- **`koala doctor`** adds a `claude-code plugin` check from `claude plugin list --json`. It passes only
+  when `koala@koalacode` is installed at user scope, is on, and loads from this checkout. An install
+  only at `project` or `local` scope fails, naming the scope and its `projectPath`: the list may show
+  another project's install, so it is never taken for this one. A copy in Claude Code's cache is
   compared with the checkout file by file (the plugin manifest, the hooks, the hook script and
   `.mcp.json`) and reported as probably older when they differ. Those are koalacode's own files,
   the only ones it reads under Claude Code's folder. Another enabled plugin named `koala` fails a
   second check, because only one plugin of a name runs its hooks.
-- **Agent sessions are refused**, with the `person-only` error, by the command itself. It is not
-  marked `peopleOnly` yet, because the list the hooks check is in the generated hook bundle. Adding
-  it there is a follow-up that rebuilds the hooks.
+- **People only.** The command is marked `peopleOnly` and `connect` is in the hooks' `PEOPLE_ONLY`
+  list, with the hooks rebuilt. The CLI refuses it in an agent session with `person-only`, and the
+  hooks stop an agent's `koala connect` even when it strips its session variables, because it
+  changes Claude Code for every project.
 
 ## Considered
 
