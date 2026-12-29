@@ -374,7 +374,8 @@ minutes**, with no docs open. Measure this in the KC-900 two-person test.
   - `PreToolUse` takes under 150 ms at p95 on a LAN.
   - `SessionStart` takes under 1 s at p95.
 
-  Measure both in CI with a loopback server.
+  Measure both in CI with a loopback server. On macOS, CI reports a missed target and doesn't fail,
+  until the hooks are faster (D-119).
 - **Version skew.** The server returns `versionMismatch`, and `koala doctor` explains the fix.
 
 ---

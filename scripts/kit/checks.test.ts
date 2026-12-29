@@ -1,5 +1,5 @@
 /**
- * KC-001, KC-004, KC-115, issue #122. The policy checks read a real repository, links included,
+ * KC-001, KC-004, KC-115, KC-156, issue #122. The policy checks read a real repository, links included,
  * and the check runner reports what really happened, prints only what failed and keeps the rest in a
  * log. I/O in a temporary directory, no network.
  */
@@ -141,9 +141,11 @@ test('the bench decides its exit code, and the check latency follows it', (t) =>
       `import { judge } from './bench-report.ts';\nexport const bench = async () => { ${body} };\n`,
     );
   const rows = (samples: number[]) => `return [judge(${JSON.stringify({ ...times, samples })})]`;
+  // A missed target only fails where it is not just reported (D-119).
+  const missed = process.platform === 'darwin' ? 0 : 1;
   for (const [body, status, shown] of [
     [rows([149]), 0, /loopback/],
-    [rows([150]), 1, /loopback/],
+    [rows([150]), missed, missed === 0 ? /A target was missed/ : /not under 150 ms/],
     [rows([]), 1, /unknown/],
     ["throw new Error('no server')", 1, /no server/],
   ] as const) {
@@ -152,11 +154,12 @@ test('the bench decides its exit code, and the check latency follows it', (t) =>
     assert.equal(bench.status, status, bench.output);
     assert.match(bench.output, shown);
   }
-  for (const [ms, status, result] of [
-    [149, 0, 'passed'],
-    [150, 1, 'failed'],
+  for (const [samples, status, result] of [
+    [[149], 0, 'passed'],
+    [[150], missed, missed === 0 ? 'passed' : 'failed'],
+    [[], 1, 'failed'],
   ] as const) {
-    stub(rows([ms]));
+    stub(rows([...samples]));
     const check = kc('verify', '--only', 'latency');
     assert.equal(check.status, status, check.output);
     assert.match(check.output, row('latency', result));
