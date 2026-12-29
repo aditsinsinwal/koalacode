@@ -34,6 +34,10 @@ measures from the start of the hook's command to its exit. The size of the room 
    and an error or a missing sample still fails. Ubuntu keeps failing at 150 ms. CI's Macs gave a median of 92 to 130 ms and a p95 of 133 to
    193 ms on `b8b8fc3`, in two attempts, so the check stopped every merge. This ends when the hooks are fast enough there.
 9. **Every figure is labelled "loopback".** A figure for a LAN needs two computers and stays `unknown`.
+10. **The bench says what the server did during a failed run, and during the slowest run of each hook** (KC-159): when it was, how long
+    the server's process was busy, and how much processor time it used. Busy without processor time is waiting, for example for the
+    disk. Not busy means that the time went into the hook. A hook gave up after 800 ms on `49e3343` (macOS) and on `45ed8b1`
+    (Ubuntu), while nearly every other run was fast, and the figures couldn't say why. This changes no result.
 
 ## Known limits
 
