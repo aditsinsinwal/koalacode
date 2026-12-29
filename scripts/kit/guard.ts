@@ -1,5 +1,5 @@
 /**
- * KC-001, KC-004, KC-109, KC-153. Guard rules for shell commands and git pushes.
+ * KC-001, KC-004, KC-109, KC-153, KC-157. Guard rules for shell commands and git pushes.
  *
  * Purity: pure. No I/O, clock or randomness. Everything about the machine arrives in
  * GuardContext, and the functions never throw.
@@ -242,6 +242,8 @@ interface ScriptContext extends GuardContext {
   namesMerge: boolean;
   /** The same for a GraphQL mutation that moves, writes to or deletes a branch. */
   namesBranchChange: boolean;
+  /** The same for a GraphQL mutation that changes the protection of a branch. */
+  namesProtectionChange: boolean;
 }
 
 /** Decide whether a shell command may run. */
@@ -249,6 +251,7 @@ export function checkCommand(command: string, context: GuardContext): Verdict {
   const names = {
     namesMerge: MERGE_MUTATION.test(command),
     namesBranchChange: BRANCH_MUTATION.test(command),
+    namesProtectionChange: PROTECTION_MUTATION.test(command),
   };
   return checkScript(command, { ...context, ...names }, 0);
 }
@@ -490,6 +493,8 @@ const GRAPHQL = /(?:^|\/)graphql\/?$/i;
 const MERGE_MUTATION = /mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest|mergeBranch/;
 /** All of them are blocked: the branch can be an id or a variable, so it may be `main`. */
 const BRANCH_MUTATION = /\b(?:createCommitOnBranch|updateRefs?|deleteRef)\b/;
+const PROTECTION_MUTATION =
+  /\b(?:create|update|delete)(?:BranchProtectionRule|RepositoryRuleset)\b/;
 
 function checkGhApi(args: Word[], context: ScriptContext): Verdict {
   const endpoints: string[] = [];
@@ -542,6 +547,16 @@ function checkApiBranch(
         (context.namesBranchChange || args.some((a) => BRANCH_MUTATION.test(a.text)))),
   );
   if (changesMain) return mainDenied();
+  const changesProtection = endpoints.some(
+    (path) =>
+      /(?:^|\/)branches\/[^/]+\/protection(?:\/|$)/.test(path) ||
+      /(?:^|\/)rulesets(?:\/[^/]+)?\/?$/.test(path) ||
+      (GRAPHQL.test(path) &&
+        (context.namesProtectionChange || args.some((a) => PROTECTION_MUTATION.test(a.text)))),
+  );
+  if (changesProtection) {
+    return deny('guardBypass', 'Only the owner changes the protection of branches on GitHub.');
+  }
   const forces = fields.includes('force=true');
   return forces && endpoints.some((path) => /(?:^|\/)git\/refs\/heads\//.test(path))
     ? forceDenied()

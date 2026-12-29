@@ -1,4 +1,4 @@
-/** KC-001, KC-004, KC-109, KC-153. Tests for the guard rules. Pure: no I/O. */
+/** KC-001, KC-004, KC-109, KC-153, KC-157. Tests for the guard rules. Pure: no I/O. */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
@@ -587,6 +587,36 @@ const followUps: Array<[rule: string, expected: string, commands: string[]]> = [
       'gh api -X PATCH repos/o/r/git/refs/heads/main-2 -f sha=abc',
       'gh api repos/o/r/issues/3/comments -f body="see git/refs/heads/main and updateRef"',
       `gh api graphql -f query='{ repository(owner: "o", name: "r") { ref(qualifiedName: "refs/heads/main") { name } } }'`,
+    ],
+  ],
+  [
+    'gh api that changes the protection of a branch',
+    'guardBypass',
+    [
+      'gh api -X DELETE repos/o/r/branches/main/protection',
+      'gh api -X PUT repos/o/r/branches/main/protection --input body.json',
+      'gh api -X PATCH repos/o/r/branches/main/protection/required_status_checks -F strict=false',
+      'gh api -X DELETE repos/o/r/branches/main/protection/enforce_admins',
+      'gh api -X DELETE "repos/o/r/branches/$B/protection"',
+      'gh api repos/o/r/rulesets -f name=x',
+      'gh api -X PUT repos/o/r/rulesets/7 -f enforcement=disabled',
+      'gh api -X DELETE https://api.github.com/repos/o/r/rulesets/7',
+      `gh api graphql -f query='mutation { deleteBranchProtectionRule(input: {}) { clientMutationId } }'`,
+      `gh api graphql -f query='mutation { updateRepositoryRuleset(input: {}) { clientMutationId } }'`,
+      `Q='mutation { updateBranchProtectionRule(input: {}) { clientMutationId } }'; gh api graphql -f query="$Q"`,
+      `gh api graphql -f query='mutation { delete''RepositoryRuleset(input: {}) { clientMutationId } }'`,
+    ],
+  ],
+  [
+    'gh api that changes the protection of a branch',
+    'ok',
+    [
+      'gh api repos/o/r/branches/main/protection',
+      'gh api repos/o/r/branches/main/protection/required_status_checks --jq .contexts',
+      'gh api -X GET repos/o/r/rulesets -f per_page=5',
+      'gh api repos/o/r/rulesets/7',
+      'gh api repos/o/r/issues/3/comments -f body="see branches/main/protection and rulesets/7"',
+      `gh api graphql -f query='{ repository(owner: "o", name: "r") { branchProtectionRules(first: 5) { totalCount } } }'`,
     ],
   ],
   [
