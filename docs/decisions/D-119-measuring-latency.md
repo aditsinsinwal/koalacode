@@ -23,8 +23,9 @@ measures from the start of the hook's command to its exit. The size of the room 
    followed one another within a minute, so one busy spell could cover all three. That happened on #147, which doesn't touch the
    hooks: the first hook gave 263, 172 and 165 ms, and the same hook in the full room, about a minute later, 93 ms.
 5. **Every answer is checked.** A run that crashed, or whose answer is wrong or missing, is an error and not a sample, and one error
-   fails the bench. This is stricter than KM-07: a hook that gave up on the room after 800 ms is an error too, because its answer is
-   the same as for an allowed call. A run that doesn't count is not checked. With too few samples the value is `unknown`, which fails too.
+   fails the bench. A hook that gave up on the room after 800 ms is an error too, as KM-07 says since KC-290: `PreToolUse` lacks the
+   room's permission, and `SessionStart` gives no brief. A run that doesn't count is not checked. With too few samples the value is
+   `unknown`, which fails too.
 6. **The server's own time is shown next to it**, for a decision, a claim, the start of a session, the brief and the status, and for
    the dearest claim that was found: as many characters of globs as a claim may have, against another member who holds as many as the limits
    allow (D-120). These have no target.
