@@ -200,6 +200,7 @@ test('a slow server fails the bench', async () => {
   for (const row of slow) {
     assert.deepEqual([row.samples, row.errors, row.result], [1, 0, 'failed'], row.name);
     assert.ok(row.p95 !== null && row.p95 >= delayMs, row.name);
+    assert.match(row.reason, /earlier rounds: [\d.]+, [\d.]+$/, 'it had three rounds');
   }
   // The start of a hook can take that long too. The server's own time can't, without the delay.
   const decide = rows.find(({ name }) => name === 'tiny server decide');

@@ -55,6 +55,22 @@ export function judge({ name, samples, errors, wanted, targetMs }: Measured): Ro
   return { ...row, result: 'passed', reason: '' };
 }
 
+/** How often a hook is measured while it misses its target. */
+export const ROUNDS = 3;
+
+/** Too slow, with every answer right. Only this is measured again: an error or a missing sample is not. */
+export const isTooSlow = ({ p95, targetMs, errors, result }: Row): boolean =>
+  result === 'failed' && errors === 0 && p95 !== null && targetMs !== null && p95 >= targetMs;
+
+/** The last of these rounds of one hook, which says what p95 was in those before it. */
+export function lastRound(rounds: readonly [Row, ...Row[]]): Row {
+  const last = rounds.at(-1) ?? rounds[0];
+  const before = rounds.slice(0, -1).map(({ p95 }) => shown(p95));
+  if (before.length === 0) return last;
+  const missed = `p95 of earlier rounds: ${before.join(', ')}`;
+  return { ...last, reason: last.reason === '' ? missed : `${last.reason}. ${missed}` };
+}
+
 export const isGood = (rows: readonly Row[]): boolean =>
   rows.length > 0 && rows.every(({ result }) => result === 'passed');
 

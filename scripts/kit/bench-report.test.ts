@@ -3,7 +3,7 @@
  */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { benchTable, isGood, judge, percentile } from './bench-report.ts';
+import { benchTable, isGood, isTooSlow, judge, lastRound, percentile } from './bench-report.ts';
 
 const times = (count: number, ms: number): number[] => Array(count).fill(ms);
 const run = { name: 'small codex PreToolUse', errors: 0, wanted: 40, targetMs: 150 };
@@ -52,6 +52,31 @@ test('without a target any time is good, but an error or a missing sample is not
   assert.equal(judge({ ...free, samples: times(40, 9999) }).result, 'passed');
   assert.equal(judge({ ...free, samples: times(40, 1), errors: 1 }).result, 'failed');
   assert.equal(judge({ ...free, samples: times(39, 1) }).result, 'unknown');
+});
+
+test('only a hook that is too slow is measured again', () => {
+  const slow = judge({ ...run, samples: times(40, 150) });
+  assert.equal(isTooSlow(slow), true);
+  for (const other of [
+    judge({ ...run, samples: times(40, 149) }),
+    judge({ ...run, samples: times(40, 999), errors: 1 }),
+    judge({ ...run, samples: times(39, 999) }),
+    judge({ ...run, samples: times(40, 999), targetMs: null }),
+  ]) {
+    assert.equal(isTooSlow(other), false, other.reason);
+  }
+});
+
+test('the last round counts, and the table still shows the ones that missed', () => {
+  const round = (ms: number, errors = 0) => judge({ ...run, errors, samples: times(40, ms) });
+  assert.deepEqual(lastRound([round(149)]), round(149));
+  const better = lastRound([round(162.1), round(120)]);
+  assert.deepEqual([better.result, better.p95], ['passed', 120]);
+  assert.match(better.reason, /162\.1$/);
+  const slow = lastRound([round(170), round(160), round(155)]);
+  assert.deepEqual([slow.result, slow.p95], ['failed', 155]);
+  assert.match(slow.reason, /not under 150 ms\. .*170\.0, 160\.0$/);
+  assert.equal(lastRound([round(170), round(1, 1)]).result, 'failed');
 });
 
 test('the bench is good only when it has rows and every one passed', () => {
