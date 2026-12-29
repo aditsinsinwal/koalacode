@@ -901,13 +901,13 @@ second line. The mark is there because the sentence can repeat names and globs t
 
 `koala doctor` prints one line per check, with its next step in the same line. It exits with the
 most serious exit code among them, so **the exit code is what tells you whether to act**: 0 means
-nothing needs you. A good setup still prints three lines with a next step: "koalacode has no Codex
-adapter yet" twice, and "Claude Code hook registration was not checked". Those are checks that were
-not run, not failures. `koala doctor --json` gives each check's `result`: `passed`, `failed`,
-`not_run` or `not_applicable`, and an `exit` on each check that needs you. Act on any line whose
-`result` is `failed`, and on any line with an `exit`, whenever the exit code is not 0. A repository
-that has not joined is the example: "You are not signed in to this room." is `not_run` with
-`"exit": 4`, no line is `failed`, and `koala doctor` exits with 4.
+nothing needs you. A good setup still prints two lines with a next step: "The Codex hook was not
+tested" and "Claude Code hook registration was not checked". Those are checks that were not run, not
+failures. `koala doctor --json` gives each check's `result`: `passed`, `failed`, `not_run` or
+`not_applicable`, and an `exit` on each check that needs you. Act on any line whose `result` is
+`failed`, and on any line with an `exit`, whenever the exit code is not 0. A repository that has not
+joined is the example: "You are not signed in to this room." is `not_run` with `"exit": 4`, no line
+is `failed`, and `koala doctor` exits with 4.
 
 > The koala command on PATH is missing or does not point to this installation ({version}).
 
