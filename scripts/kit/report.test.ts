@@ -12,12 +12,34 @@ test('a record without evidence, findings or a verifier says so', () => {
     date: '2026-01-01',
     platform: 'test',
     verifier: undefined,
+    checksRunAt: undefined,
     results: [passed],
     evidence: undefined,
     findings: ' ',
   });
   assert.equal(text.match(/^not_run: /gm)?.length, 2);
   assert.match(text, /Verifier:\*\* unknown/);
+});
+
+test('a record says whether its checks ran for it or came from an earlier run', () => {
+  const input = {
+    task: 'KC-001',
+    sha: 'abc',
+    date: '2026-01-02T10:00:00.000Z',
+    platform: 'test',
+    verifier: 'someone',
+    results: [passed],
+    evidence: 'e',
+    findings: 'f',
+  };
+  assert.match(
+    renderRecord({ ...input, checksRunAt: undefined }),
+    /^- \*\*Checks run:\*\* for this record$/m,
+  );
+  assert.match(
+    renderRecord({ ...input, checksRunAt: '2026-01-01T09:00:00.000Z' }),
+    /^- \*\*Checks run:\*\* 2026-01-01T09:00:00\.000Z, by an earlier full `scripts\/kc verify` of this commit$/m,
+  );
 });
 
 test('a handoff without results for this commit lists every check as not_run', () => {

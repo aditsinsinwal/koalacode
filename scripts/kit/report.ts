@@ -25,6 +25,8 @@ export interface RecordInput {
   date: string;
   platform: string;
   verifier: string | undefined;
+  /** When an earlier run produced `results`. Undefined when the checks ran for this record. */
+  checksRunAt: string | undefined;
   results: readonly CheckResult[];
   evidence: string | undefined;
   findings: string | undefined;
@@ -38,6 +40,7 @@ export function renderRecord(input: RecordInput): string {
 - **Date:** ${input.date}
 - **Platform:** ${input.platform}
 - **Verifier:** ${input.verifier ?? 'unknown (pass `--verifier`)'}
+- **Checks run:** ${input.checksRunAt === undefined ? 'for this record' : `${input.checksRunAt}, by an earlier full \`scripts/kc verify\` of this commit`}
 
 ## Checks
 
