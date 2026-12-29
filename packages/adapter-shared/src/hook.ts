@@ -522,16 +522,15 @@ async function takeOver(run: Run, started: ResponseOf<'POST /v1/sessions'>): Pro
   const doubt = parts(
     unconfirmed,
     `koalacode: the room did not confirm that this session took over a handoff you wrote to yourself for ${run.platform}. Its claims may not be held. Call read_handoffs to check.`,
-    SWITCH_CHARS / 2,
+    // At most one item: alone it may use the whole share, beside taken ones half of it.
+    (taken.length === 0 ? SWITCH_CHARS : SWITCH_CHARS / 2) - cutLine.length - 1,
   );
   const sure = parts(
     taken,
     `koalacode: this session took over ${taken.length} handoff(s) you wrote to yourself for ${run.platform}, with their claims.`,
     SWITCH_CHARS - doubt.length - cutLine.length - 2,
   );
-  return [sure, doubt, cutLine]
-    .filter((text) => text !== '')
-    .join('\n');
+  return [sure, doubt, cutLine].filter((text) => text !== '').join('\n');
 }
 
 async function sessionStart(run: Run): Promise<HookResult> {

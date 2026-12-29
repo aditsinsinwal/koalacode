@@ -724,7 +724,15 @@ test('a timed-out accept still shows the handoff, without its claims, and says w
   const started = EXAMPLES[register].response;
   const [example] = started.handoffs;
   assert.ok(example);
-  const own = { ...example, done: 'x'.repeat(1500), branch: null, worktree: null };
+  const long = (letter: string) => letter.repeat(1500);
+  const own = {
+    ...example,
+    done: long('x'),
+    remaining: long('y'),
+    openQuestions: long('z'),
+    branch: null,
+    worktree: null,
+  };
   s.replies.set(register, [{ ...started, handoffs: [own] }]);
   s.replies.set('POST /v1/handoffs/{id}/accept', [new Promise(() => {})]);
   const context = output(await s.run(start, {}, { timeoutMs: 20 })).additionalContext;
@@ -732,6 +740,7 @@ test('a timed-out accept still shows the handoff, without its claims, and says w
   assert.match(context, /Call read_handoffs to check\./);
   assert.doesNotMatch(context, /with their claims/);
   assert.match(context, /\nby \S.* \(.+\) at \S+\n/);
-  assert.match(context, /x…/);
+  for (const letter of ['x', 'y', 'z']) assert.match(context, new RegExp(`${letter}…`));
+  assert.doesNotMatch(context, /Call read_handoffs to see them/);
   assert.match(context, /Long parts are cut\. Call read_handoffs for the full text\.$/);
 });
