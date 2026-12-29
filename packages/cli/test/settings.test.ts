@@ -6,6 +6,7 @@
  */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { describeFailure } from '@koalacode/core';
 import { run } from '../src/cli.ts';
 import { saveConnection } from '../src/config/index.ts';
 import type { Ask } from '../src/prompt.ts';
@@ -35,6 +36,7 @@ async function atTerminal(repo: string, env: NodeJS.ProcessEnv, answer: string, 
   const exit = await run(['settings', 'retention', ...args], {
     cwd: repo,
     env,
+    timeoutMs: 30_000,
     ask,
     stdout: (text) => {
       stdout += text;
@@ -219,20 +221,28 @@ test('unreadable retention replies disclose neither the body nor a stack', async
     { env: box.env, platform: process.platform },
   );
   assert.ok(saved.ok);
+  const serverError = {
+    code: 'roomUnreachable',
+    params: { reason: 'server-error', failMode: null },
+  };
   for (const method of ['GET', 'PATCH']) {
-    for (const body of [
-      '{canary',
-      ['canary'],
-      { retention: { events: START.events }, detail: 'canary' },
-      { retention: { ...START, events: { keep: 'days', days: 'canary' } } },
+    for (const reply of [
+      { status: 500, body: { error: { ...serverError, ...describeFailure(serverError) } } },
+      { status: 502, body: '<html>canary</html>' },
+      { status: 200, body: '{canary' },
+      { status: 200, body: ['canary'] },
+      { status: 200, body: { retention: { events: START.events }, detail: 'canary' } },
+      { status: 200, body: { retention: { ...START, events: { keep: 'days', days: 'canary' } } } },
     ]) {
       stub.replies.set('GET /v1/settings', { body: { retention: START } });
-      stub.replies.set(`${method} /v1/settings`, { body });
+      stub.replies.set(`${method} /v1/settings`, reply);
       stub.seen.length = 0;
       const result = await atTerminal(box.repo, box.env, 'y', ['--events', '90']);
-      assert.notEqual(result.exit, 0);
+      assert.equal(result.exit, reply.status === 200 ? 1 : 3, result.stderr);
       assert.equal(result.stdout, '');
-      assert.match(result.stderr, /retention settings that koala cannot read/);
+      if (reply.status === 200)
+        assert.match(result.stderr, /retention settings that koala cannot read/);
+      else assert.match(result.stderr, /The room server ran into a problem\./);
       assert.doesNotMatch(result.stderr, /canary|SyntaxError|TypeError|\n\s*at /);
       assert.equal(stub.seen.length, method === 'GET' ? 1 : 2);
     }

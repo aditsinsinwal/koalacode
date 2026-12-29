@@ -84,11 +84,7 @@ const BAD_ANSWER: CliError = {
 };
 
 function settingsError(error: ClientError): CliError {
-  return error.code === 'roomUnreachable' &&
-    'reason' in error.params &&
-    error.params.reason === 'server-error'
-    ? BAD_ANSWER
-    : roomError(error);
+  return error.unreadableAnswer ? BAD_ANSWER : roomError(error);
 }
 
 /** Without a terminal, or with `--json`, the prompt cannot ask. */
