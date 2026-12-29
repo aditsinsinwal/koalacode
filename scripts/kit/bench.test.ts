@@ -1,6 +1,6 @@
 /**
- * KC-115, KC-154. The bench runs the real hooks against a real server, and doesn't believe a hook that is wrong
- * (D-119). I/O in a temporary folder and on loopback, with synthetic data. No keychain.
+ * KC-115, KC-154, KC-159, KC-161. The bench runs the real hooks against a real server, and doesn't
+ * believe a hook that is wrong (D-119). I/O in a temporary folder and on loopback, with synthetic data. No keychain.
  */
 import assert from 'node:assert/strict';
 import {
@@ -14,6 +14,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join, resolve } from 'node:path';
+import { StatementSync } from 'node:sqlite';
 import { after, test } from 'node:test';
 import { verifyChain } from '../../packages/core/src/index.ts';
 import { openStore } from '../../packages/server/src/store/store.ts';
@@ -50,6 +51,7 @@ const quick: BenchOptions = {
   warmups: 0,
   rooms: [{ name: 'tiny', counts: tiny }],
   heldGlobs: 400,
+  note: () => {},
 };
 const targeted = (rows: Awaited<ReturnType<typeof bench>>) =>
   rows.filter((row) => row.targetMs !== null);
@@ -145,6 +147,9 @@ test('both adapters reach the room, and the server is measured alone', async () 
       ...HOOKS.map(({ client, event }) => `tiny ${client} ${event}`),
       ...['decide', 'claim', 'session', 'brief', 'status'].map((what) => `tiny server ${what}`),
       'dearest claim',
+      'git alone',
+      'disk write alone',
+      'disk write alone, no fullfsync',
     ].map((name) => [name, 1, 0, 'passed']),
   );
   assert.deepEqual(readdirSync(temp), []);
@@ -167,13 +172,20 @@ test('a hook that crashes or answers wrongly is an error and never a sample', as
   const hooks = wrong.map(
     ([event, script]): Hook => ({ client: 'codex', event, args: ['-e', script], targetMs: 60_000 }),
   );
-  const rows = await bench({ ...quick, samples: 2, hooks });
+  const notes: string[] = [];
+  const rows = await bench({ ...quick, samples: 2, hooks, note: (line) => notes.push(line) });
   assert.deepEqual(
     targeted(rows).map((row) => [row.samples, row.errors, row.result]),
     wrong.map(() => [0, 2, 'failed']),
   );
   assert.equal(isGood(rows), false);
   assert.deepEqual(readdirSync(temp), []);
+  // Each of them is said, with what the server did in that time.
+  const said = notes.filter((line) => line.startsWith('tiny '));
+  assert.equal(said.length, 2 * wrong.length);
+  for (const line of said)
+    assert.match(line, /^tiny codex \w+: the .+\n {2}This run took \d+ ms, /s);
+  assert.match(said[0] ?? '', /the hook ended with 3\n/);
 
   // What a hook is given: a home of its own, nothing of ours, and no way to a keychain.
   const env = JSON.parse(readFileSync(seen, 'utf8'));
@@ -196,7 +208,9 @@ test('a slow server fails the bench', async () => {
     const args = ['--import', `data:text/javascript,${encodeURIComponent(note)}`, ...hook.args];
     return { ...hook, args, targetMs: delayMs };
   });
-  const rows = await calmBench({ ...quick, delayMs, hooks });
+  const notes: string[] = [];
+  const note = (line: string) => notes.push(line);
+  const rows = await calmBench({ ...quick, delayMs, hooks, note });
   const slow = targeted(rows);
   assert.equal(slow.length, 2);
   for (const row of slow) {
@@ -208,8 +222,46 @@ test('a slow server fails the bench', async () => {
   const order = readFileSync(log, 'utf8').trim().split('\n').slice(-6);
   const [first, second] = hooks.map(({ client }) => client);
   assert.deepEqual(order, [first, second, first, second, first, second]);
+  // The delay is a wait of the server, and the note on the slowest run says so.
+  const slowest =
+    /the slowest run took (\d+) ms, [\d.]+ s after the start\. The server was busy for (\d+) ms/;
+  const [, ms, busyMs] = slowest.exec(notes.at(-1) ?? '') ?? [];
+  assert.ok(Number(busyMs) >= delayMs && Number(busyMs) <= Number(ms), notes.at(-1));
   // The start of a hook can take that long too. The server's own time can't, without the delay.
   const decide = rows.find(({ name }) => name === 'tiny server decide');
   assert.ok((decide?.p95 ?? 0) >= delayMs, `${decide?.p95} ms`);
   assert.equal(isGood(rows), false);
+});
+
+test('the note on a slow run says how long the commits of the store took', async () => {
+  const { run } = StatementSync.prototype;
+  const delayMs = 20;
+  const slow = function (this: StatementSync, ...values: never[]) {
+    if (this.sourceSQL === 'commit') {
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, delayMs);
+    }
+    return Reflect.apply(run, this, values);
+  };
+  StatementSync.prototype.run = slow;
+  try {
+    const hooks = HOOKS.slice(0, 1).map((hook) => ({ ...hook, targetMs: 60_000 }));
+    const notes: string[] = [];
+    await calmBench({ ...quick, hooks, note: (line) => notes.push(line) });
+    // The bench caught the calls only while it ran.
+    assert.equal(StatementSync.prototype.run, slow);
+    const slowest = /busy for (\d+) ms .+ Its commits took (\d+) ms\.$/;
+    const line = notes.findLast((note) => note.includes('the slowest run took'));
+    const [, busyMs, commitMs] = slowest.exec(line ?? '') ?? [];
+    assert.ok(Number(commitMs) >= delayMs && Number(commitMs) <= Number(busyMs) + 1, line);
+    for (const name of ['git alone', 'disk write alone', 'disk write alone, no fullfsync']) {
+      const start = `${name}: the slowest of all runs took `;
+      assert.ok(
+        notes.some((note) => note.startsWith(start)),
+        name,
+      );
+    }
+    assert.ok(notes.some((note) => /^git is .+git/.test(note)));
+  } finally {
+    StatementSync.prototype.run = run;
+  }
 });

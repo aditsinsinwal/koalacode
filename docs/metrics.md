@@ -5,7 +5,13 @@ choices (the KM-09 clock, the 800 ms deadline in KM-04, and how percentiles and 
 reported) in [issue #23](https://github.com/aditsinsinwal/koalacode/issues/23#issuecomment-8104260559).
 The other rules on this page are the Clients lane's.
 
-**Today every metric is `unknown`.** The server and the scenario suite are not built yet. This page says how each one will be measured. The script that prints the table is a later task.
+`scripts/kc bench` reports **KM-07 on loopback**. It measures p50 and p95 for `PreToolUse` and
+`SessionStart` in both Claude Code and Codex. LAN latency remains `unknown` until a two-machine run.
+
+The [scenario suite](../packages/evals/README.md) checks responses, events and hook output against
+a real room server on loopback. It also checks for private data leaks with canaries. It reports
+which tests passed or failed. The aggregate values for KM-01 through KM-06 and KM-08 remain
+`unknown`. KM-09 stays `unknown` until the timed run in [KC-900](manual-checks/kc-900.md).
 
 ## Rules for all metrics
 
@@ -100,8 +106,11 @@ The 800 ms deadline uses the hook timeout in §8. The brief sets no separate dea
 - **Measures:** how long a member waits on the `PreToolUse` and `SessionStart` hooks.
 - **Formula:** p50 and p95 of the time from starting the hook command to its exit, reported per hook
   and per client. There is no ratio.
-- **Excluded:** server-down scenarios, and runs where the hook crashed (report how many). Timeouts
-  stay in, at their measured time.
+- **Excluded:** server-down scenarios, and runs where the hook crashed or answered wrongly (report
+  how many). A hook that gives up waiting for the server (800 ms) has no right answer: `PreToolUse`
+  lacks the room's permission, and `SessionStart` gives no brief. So it counts as an error and is
+  left out of p50 and p95. An error fails the check on every system, so a timeout is never hidden in
+  the figures.
 - **Source:** the timer in the CI latency job. `durationMs` on `tool.completed` is the tool's own
   run time and is not used.
 - **Target:** from §8, `PreToolUse` under 150 ms at p95 on a LAN, and `SessionStart` under 1 s at p95. There is no p50 target.
@@ -132,6 +141,8 @@ The 800 ms deadline uses the hook timeout in §8. The brief sets no separate dea
 - **Source:** `handoff.posted`, `handoff.accepted`, `subagent.started` and `tool.decided`. `toClient`
   and the envelope's `client` identify the switch.
 - **Unknown when:** no switch was followed by a tool call.
+- **Note:** a handoff a member sends to themselves for the other client is accepted by that
+  client's session start (KC-241), so the switch time includes no manual accept step.
 - **Limit:** a scripted replay times the software only. A person's switch time can only come from
   the log of a real run, such as KC-900.
 

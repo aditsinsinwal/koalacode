@@ -1,5 +1,5 @@
 /**
- * KC-233. KC-267. I/O confined to temporary repositories and a loopback room.
+ * KC-233. KC-267. Issue #159. I/O confined to temporary repositories and a loopback room.
  * Reads synthetic CLI results and saved test connections.
  */
 import assert from 'node:assert/strict';
@@ -10,6 +10,12 @@ import { run } from '../src/cli.ts';
 import { createClient } from '../src/client/index.ts';
 import { loadConnection } from '../src/config/index.ts';
 import { type Sandbox, sandbox } from './sandbox.ts';
+
+/**
+ * The tests' own clients wait this long. The 800 ms default is for hooks, and a busy runner's disk
+ * can wait longer than that (issue #159). The tests of the limit itself make their own clients.
+ */
+const PATIENT_MS = 30_000;
 
 function commands(box: Sandbox) {
   /** `columns` is the width of a terminal the output reaches. */
@@ -109,7 +115,7 @@ export async function room(t: TestContext) {
     secondExecute: other.execute,
     secondName,
     secondMemberId: peer.member.id,
-    client: createClient({ ...saved, client: 'cli' }),
-    secondClient: createClient({ ...peer, client: 'cli' }),
+    client: createClient({ ...saved, client: 'cli', timeoutMs: PATIENT_MS }),
+    secondClient: createClient({ ...peer, client: 'cli', timeoutMs: PATIENT_MS }),
   };
 }

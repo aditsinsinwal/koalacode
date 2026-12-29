@@ -1,5 +1,5 @@
 /**
- * KC-240. A real loopback room, two members and a repository, shared by the `koala task` tests.
+ * KC-240, issue #159. A real loopback room, two members and a repository, shared by the `koala task` tests.
  *
  * Purity: I/O. Temporary repositories, a loopback server in front of a room started in-process.
  * Reads: synthetic tasks, git state in the sandbox and the room's replies.
@@ -17,6 +17,12 @@ import { type Io, run } from '../src/cli.ts';
 import { createClient } from '../src/client/index.ts';
 import { loadConnection } from '../src/config/index.ts';
 import { type Sandbox, sandbox } from './sandbox.ts';
+
+/**
+ * The tests' own clients wait this long. The 800 ms default is for hooks, and a busy runner's disk
+ * can wait longer than that (issue #159). The tests of the limit itself make their own clients.
+ */
+const PATIENT_MS = 30_000;
 
 export function commands(box: Sandbox) {
   async function execute(args: string[], more: Partial<Io> = {}) {
@@ -138,8 +144,8 @@ export async function room(t: TestContext) {
   };
   const mine = saved(box);
   const theirs = saved(second);
-  const client = createClient({ ...mine, client: 'cli' });
-  const other = createClient({ ...theirs, client: 'cli' });
+  const client = createClient({ ...mine, client: 'cli', timeoutMs: PATIENT_MS });
+  const other = createClient({ ...theirs, client: 'cli', timeoutMs: PATIENT_MS });
 
   const git = (args: string[], cwd = box.repo) => {
     const result = spawnSync('git', args, { cwd, env: box.env, encoding: 'utf8' });
@@ -182,7 +188,8 @@ export async function room(t: TestContext) {
     /** This member's own client, as `koala` uses it. */
     client,
     /** A client for this member's agent in the session `sessionId`, registered first. */
-    agent: (sessionId: string) => createClient({ ...mine, client: 'claude-code', sessionId }),
+    agent: (sessionId: string) =>
+      createClient({ ...mine, client: 'claude-code', sessionId, timeoutMs: PATIENT_MS }),
     me: mine.member.id,
     otherId: theirs.member.id,
     other,
