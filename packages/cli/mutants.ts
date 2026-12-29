@@ -1557,6 +1557,20 @@ export const revokeMutants = [
     'Print whatever the server sent as an invite, a token included.',
   ),
   revoke(
+    'invite-embedded-token',
+    'code.search(TOKEN_IN_INVITE) >= 0',
+    'code.search(TOKEN_IN_INVITE) === 0',
+    'Check for a room token only at the start of an invite code.',
+    'init',
+  ),
+  revoke(
+    'invite-token-length',
+    '{43,}',
+    '{20,}',
+    'Refuse valid invites that happen to contain a short token fragment.',
+    'init',
+  ),
+  revoke(
     'invite-token',
     '    isToken(code) ||\n',
     '',

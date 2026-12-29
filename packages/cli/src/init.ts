@@ -90,12 +90,15 @@ async function askMembers({ prompt }: Context, owner: string): Promise<Answer<Ne
   return { ok: true, value: members };
 }
 
+const TOKEN_IN_INVITE = new RegExp('kc' + '_[A-Za-z0-9_-]{43,}');
+
 /** The link for an invite from the server, or `undefined` when the invite cannot be used. */
 export function inviteLink(base: string, invite: Invite, setupCode?: string): string | undefined {
   const code = invite?.code;
   const link = `${base}/join#${code}`;
   if (
     typeof code !== 'string' ||
+    code.search(TOKEN_IN_INVITE) >= 0 ||
     isToken(code) ||
     code === setupCode ||
     !parseInvite(link) ||
