@@ -5,7 +5,13 @@ choices (the KM-09 clock, the 800 ms deadline in KM-04, and how percentiles and 
 reported) in [issue #23](https://github.com/aditsinsinwal/koalacode/issues/23#issuecomment-8104260559).
 The other rules on this page are the Clients lane's.
 
-**Today every metric is `unknown`.** The server and the scenario suite are not built yet. This page says how each one will be measured. The script that prints the table is a later task.
+`scripts/kc bench` reports **KM-07 on loopback**. It measures p50 and p95 for `PreToolUse` and
+`SessionStart` in both Claude Code and Codex. LAN latency remains `unknown` until a two-machine run.
+
+The [scenario suite](../packages/evals/README.md) checks responses, events and hook output against
+a real room server on loopback. It also checks for private data leaks with canaries. It reports
+which tests passed or failed. The aggregate values for KM-01 through KM-06 and KM-08 remain
+`unknown`. KM-09 stays `unknown` until the timed run in [KC-900](manual-checks/kc-900.md).
 
 ## Rules for all metrics
 
