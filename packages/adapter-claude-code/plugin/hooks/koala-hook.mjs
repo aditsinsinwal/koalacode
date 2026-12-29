@@ -6120,6 +6120,8 @@ const PEOPLE_ONLY                    = [
   'approve',
   'dashboard',
   'deny',
+  'export',
+  'forget',
   'init',
   'join',
   'revoke',

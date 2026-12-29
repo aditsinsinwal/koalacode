@@ -247,6 +247,8 @@ export const PEOPLE_ONLY: readonly string[] = [
   'approve',
   'dashboard',
   'deny',
+  'export',
+  'forget',
   'init',
   'join',
   'revoke',

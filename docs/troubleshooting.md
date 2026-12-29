@@ -379,11 +379,11 @@ is missing. **Fix:** use a unique name or id from `koala status`.
 
 ## Agent shells and people-only commands
 
-`init`, `join`, `uninstall`, `revoke`, `dashboard`, `settings`, `approve`, `deny`, `task`, `watch`
-and `handoff send` are for people. `koala` treats a shell as an agent's when Claude Code or Codex
-has set its variables, for example in a terminal opened from inside the agent. The Claude Code and
-Codex hooks also stop all of them except `handoff send` before they run. `handoff send` gets past
-the hooks and is refused by `koala` itself, with the message below.
+`init`, `join`, `uninstall`, `revoke`, `dashboard`, `settings`, `approve`, `deny`, `task`, `watch`,
+`export`, `forget` and `handoff send` are for people. `koala` treats a shell as an agent's when
+Claude Code or Codex has set its variables, for example in a terminal opened from inside the agent.
+The Claude Code and Codex hooks also stop all of them except `handoff send` before they run.
+`handoff send` gets past the hooks and is refused by `koala` itself, with the message below.
 
 > Only a person can do this, not an agent.
 

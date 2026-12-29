@@ -22,6 +22,8 @@ import {
   usageError,
 } from './errors.ts';
 import { everydayCommands } from './everyday.ts';
+import { exportCommand } from './export.ts';
+import { forgetCommand } from './forget.ts';
 import { initCommand } from './init.ts';
 import { joinCommand, uninstallCommand } from './join.ts';
 import { memoryCommands } from './memory.ts';
@@ -190,6 +192,8 @@ export const COMMANDS: readonly Command[] = [
   uninstallCommand,
   doctorCommand,
   revokeCommand,
+  exportCommand,
+  forgetCommand,
   dashboardCommand,
   settingsCommand,
   ...everydayCommands,
