@@ -11,6 +11,9 @@
   "exports": {
     ".": "./src/index.ts"
   },
+  "scripts": {
+    "test:scenarios": "node --disable-warning=ExperimentalWarning --import ../../scripts/test-setup/no-network.mjs --test --test-concurrency=1 test/scenarios.suite.ts && node --disable-warning=ExperimentalWarning --import ../../scripts/test-setup/no-network.mjs --test --test-timeout=300000 test/canary-*.test.ts"
+  },
   "dependencies": {
     "@koalacode/core": "0.0.0"
   }

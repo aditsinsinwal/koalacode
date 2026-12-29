@@ -1,5 +1,5 @@
 /**
- * KC-233. I/O confined to temporary repositories and a loopback room.
+ * KC-233. KC-267. I/O confined to temporary repositories and a loopback room.
  * Reads synthetic CLI results and saved test connections.
  */
 import assert from 'node:assert/strict';
@@ -31,6 +31,27 @@ function commands(box: Sandbox) {
     return { exit, stdout, stderr };
   }
   const execute = (...args: string[]) => inTerminal(undefined, ...args);
+  /** Issue #131. Runs at a terminal where each question gets `reply`, `null` for end of input. */
+  async function atTerminal(reply: string | null, ...args: string[]) {
+    let stdout = '';
+    let stderr = '';
+    const asked: string[] = [];
+    const exit = await run(args, {
+      cwd: box.repo,
+      env: box.env,
+      ask: async (question) => {
+        asked.push(question);
+        return reply;
+      },
+      stdout: (line) => {
+        stdout += line;
+      },
+      stderr: (line) => {
+        stderr += line;
+      },
+    });
+    return { exit, stdout, stderr, asked };
+  }
   function check(success: boolean) {
     return async <T = Record<string, unknown>>(...args: string[]): Promise<T> => {
       const result = await execute(...args, '--json');
@@ -38,7 +59,7 @@ function commands(box: Sandbox) {
       return JSON.parse(result.stdout) as T;
     };
   }
-  return { execute, inTerminal, call: check(true), fail: check(false) };
+  return { execute, inTerminal, atTerminal, call: check(true), fail: check(false) };
 }
 
 export async function room(t: TestContext) {
@@ -81,6 +102,7 @@ export async function room(t: TestContext) {
   const peer = connection(second);
   return {
     ...owner,
+    repo: box.repo,
     env: box.env,
     memberId: saved.member.id,
     secondCall: other.call,

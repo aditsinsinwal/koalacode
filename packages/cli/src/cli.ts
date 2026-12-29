@@ -1,5 +1,5 @@
 /**
- * KC-211. KC-265. The `koala` command framework: commands, flags, output and exit codes.
+ * KC-211. KC-240. KC-265. KC-267. The `koala` command framework: commands, flags, output and exit codes.
  *
  * Purity: I/O through the `Io` it is given.
  * Reads: the arguments, the environment it is given, and this package's manifest.
@@ -10,6 +10,7 @@
 import { readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import { dashboardCommand } from './dashboard.ts';
+import { decideCommands } from './decide.ts';
 import { doctorCommand } from './doctor.ts';
 import {
   type CliError,
@@ -27,6 +28,8 @@ import { memoryCommands } from './memory.ts';
 import { type Ask, createPrompt, type Prompt } from './prompt.ts';
 import { revokeCommand } from './revoke.ts';
 import { detectSession, type Session } from './session.ts';
+import { settingsCommand } from './settings.ts';
+import { taskCommand } from './task.ts';
 import { transferCommands } from './transfer.ts';
 import { watchCommands } from './watch.ts';
 
@@ -46,14 +49,23 @@ export interface Io {
 export interface Flag {
   type: 'string' | 'boolean';
   description: string;
+  /** A string flag that may be given more than once. Every value is in `Context.lists`. */
+  multiple?: boolean;
 }
 
 export interface Context {
   env: NodeJS.ProcessEnv;
   cwd: string;
   flags: Record<string, string | boolean>;
+  /** Every value of each flag marked `multiple`, in order. */
+  lists?: Record<string, string[]>;
   args: string[];
   prompt: Prompt;
+  /**
+   * The terminal, `--json` or not, or `null` when there is none. Only `koala approve` and
+   * `koala deny` use it: they ask a person even for `--json`, with the question on stderr.
+   */
+  terminal?: Ask | null;
   /** Set for commands that talk to the room. */
   session: Session | null;
   /** The terminal's width, when the output reaches one. */
@@ -179,9 +191,12 @@ export const COMMANDS: readonly Command[] = [
   doctorCommand,
   revokeCommand,
   dashboardCommand,
+  settingsCommand,
   ...everydayCommands,
+  ...decideCommands,
   ...memoryCommands,
   ...transferCommands,
+  taskCommand,
   ...watchCommands,
 ];
 
@@ -201,6 +216,7 @@ async function dispatch(argv: string[], io: Io, commands: Command[]): Promise<Ou
   });
 
   const given: Record<string, string | boolean> = {};
+  const lists: Record<string, string[]> = {};
   const args: string[] = [];
   const refuse = (message: string): Outcome => ({ ok: false, error: usageError(message) });
   for (const token of tokens) {
@@ -218,6 +234,7 @@ async function dispatch(argv: string[], io: Io, commands: Command[]): Promise<Ou
         return refuse(`${shown} needs a value.`);
       }
       given[token.name] = token.value;
+      if (flag.multiple) lists[token.name] = [...(lists[token.name] ?? []), token.value];
     }
   }
   if (args.length > (command?.maxArgs ?? 0)) {
@@ -252,9 +269,11 @@ async function dispatch(argv: string[], io: Io, commands: Command[]): Promise<Ou
     env: io.env,
     cwd: io.cwd,
     flags: given,
+    lists,
     args,
     session,
     prompt: createPrompt(given, given['json'] ? null : io.ask),
+    terminal: io.ask,
     columns: io.columns,
     stdout: (text) => io.stdout(redact(text)),
     stderr: (text) => io.stderr(redact(text)),

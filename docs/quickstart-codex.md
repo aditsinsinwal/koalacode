@@ -61,8 +61,11 @@ Skip this if someone sent you an invite link. It is the same for both clients.
 In your project's repository, in your own terminal (not one opened inside Codex), run:
 
 ```sh
-koala join '<invite-link>'
+koala join
 ```
+
+Paste the invite link when it asks. It isn't shown, and it stays out of your shell history.
+`koala join '<invite-link>'` also works.
 
 It lists what it will change: the invite it uses, where the room token goes (your keychain, or a
 file only you can read) and where the room's address goes. It changes nothing in Codex. Answer `y`:
@@ -151,3 +154,9 @@ Run these in your own terminal, in the project. Add `--json` for scripts and `--
 | `koala handoff list`, `koala handoff accept <id>`                            | see and take over handoffs                            |
 | `koala goal`, `koala decisions`, `koala tasks`, `koala brief`                | read or add to project memory                         |
 | `koala doctor`, `koala uninstall`                                            | check this setup, or remove it from this repository   |
+
+`koala approve` and `koala deny` show the request, with characters that could hide text written
+out, and ask before they decide. The answer defaults to no. They need your terminal: without one
+they refuse, and no flag answers for you, so a script or an agent cannot decide. With `--json` the
+question goes to the terminal and only the result to stdout. The koalacode hooks also stop an agent
+from running them, behind `env`, `sh -c` and other wrappers too.

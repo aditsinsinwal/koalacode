@@ -125,6 +125,35 @@ describe('koala join', () => {
     for (const file of box.written()) noSecrets(file.text);
   });
 
+  test('asks for the link without showing it when it is not given', async () => {
+    const hidden: boolean[] = [];
+    const replies = [` ${link()} `, 'y'];
+    const ask = async (question: string, secret?: boolean) => {
+      asked.push(question);
+      hidden.push(secret === true);
+      return replies.shift() ?? null;
+    };
+    const result = await koala(['join'], { ask });
+    assert.equal(result.exit, 0, result.stderr);
+    assert.deepEqual(hidden, [true, false]);
+    assert.match(asked[0] ?? '', /Invite link/);
+    assert.deepEqual(stub.seen[0]?.body, { inviteCode: SECRET });
+    assert.ok(connection().ok);
+    noSecrets(result.all);
+  });
+
+  test('without the link and without a terminal, says so and sends nothing', async () => {
+    for (const argv of [['join'], ['join', '--yes'], ['join', '--json']]) {
+      const result = await koala(argv, argv.includes('--json') ? { ask: answering('y') } : {});
+      assert.equal(result.exit, 2, argv.join(' '));
+      assert.match(result.all, /no terminal to ask for it/, argv.join(' '));
+    }
+    const empty = await koala(['join'], { ask: answering('') });
+    assert.equal(empty.exit, 2);
+    assert.match(empty.stderr, /No invite link was given\./);
+    assert.equal(stub.seen.length, 0);
+  });
+
   test('sends and stores nothing without consent', async () => {
     const declined = await koala(['join', link()], { ask: answering('') });
     assert.equal(declined.exit, 0);

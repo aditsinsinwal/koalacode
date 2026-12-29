@@ -7,8 +7,13 @@
       "roomName": "Harbour app",
       "failMode": "open-reads",
       "retention": {
-        "events": { "keep": "days", "days": 90 },
-        "content": { "keep": "until-deleted" }
+        "events": {
+          "keep": "days",
+          "days": 90
+        },
+        "content": {
+          "keep": "until-deleted"
+        }
       },
       "protectedPaths": [".github/**"],
       "approvalPolicy": {
@@ -20,23 +25,53 @@
           "requiredFor": ["operator", "contributor"],
           "approvers": ["owner", "operator"]
         },
-        "lease-break": { "requiredFor": [], "approvers": ["owner", "operator"] },
-        "role-change": { "requiredFor": [], "approvers": ["owner"] }
+        "lease-break": {
+          "requiredFor": [],
+          "approvers": ["owner", "operator"]
+        },
+        "role-change": {
+          "requiredFor": [],
+          "approvers": ["owner"]
+        }
       },
       "briefTokenBudget": 1500
     },
-    "members": [{ "name": "ana", "role": "owner" }, { "name": "sam", "role": "contributor" }]
+    "members": [
+      {
+        "name": "ana",
+        "role": "owner"
+      },
+      {
+        "name": "sam",
+        "role": "contributor"
+      }
+    ]
   },
   "clients": [
-    { "name": "ana-claude", "member": "ana", "client": "claude-code", "sessionId": "s_ana" },
-    { "name": "sam-claude", "member": "sam", "client": "claude-code", "sessionId": "s_sam" }
+    {
+      "name": "ana-claude",
+      "member": "ana",
+      "client": "claude-code",
+      "sessionId": "s_ana"
+    },
+    {
+      "name": "sam-claude",
+      "member": "sam",
+      "client": "claude-code",
+      "sessionId": "s_sam"
+    }
   ],
   "steps": [
     {
       "id": "ana-starts",
       "kind": "hook",
       "client": "ana-claude",
-      "payload": { "hook_event_name": "SessionStart", "session_id": "s_ana", "source": "startup" },
+      "fixture": "SessionStart/startup.json",
+      "payload": {
+        "hook_event_name": "SessionStart",
+        "session_id": "s_ana",
+        "source": "startup"
+      },
       "expect": {
         "decision": "allow",
         "events": [
@@ -52,7 +87,12 @@
       "id": "sam-starts",
       "kind": "hook",
       "client": "sam-claude",
-      "payload": { "hook_event_name": "SessionStart", "session_id": "s_sam", "source": "startup" },
+      "fixture": "SessionStart/startup.json",
+      "payload": {
+        "hook_event_name": "SessionStart",
+        "session_id": "s_sam",
+        "source": "startup"
+      },
       "expect": {
         "decision": "allow",
         "events": [
@@ -70,7 +110,9 @@
       "client": "ana-claude",
       "method": "POST",
       "path": "/v1/leases",
-      "body": { "globs": ["src/api/**"] },
+      "body": {
+        "globs": ["src/api/**"]
+      },
       "expect": {
         "decision": "allow",
         "events": [
@@ -88,13 +130,20 @@
       "client": "sam-claude",
       "method": "POST",
       "path": "/v1/leases",
-      "body": { "globs": ["src/api/**"] },
-      "expect": { "decision": "deny", "code": "leaseConflict", "events": [] }
+      "body": {
+        "globs": ["src/api/**"]
+      },
+      "expect": {
+        "decision": "deny",
+        "code": "leaseConflict",
+        "events": []
+      }
     },
     {
       "id": "sam-edits-anyway",
       "kind": "hook",
       "client": "sam-claude",
+      "fixture": "PreToolUse/edit.json",
       "payload": {
         "hook_event_name": "PreToolUse",
         "session_id": "s_sam",
@@ -113,7 +162,11 @@
             "kind": "tool.decided",
             "actor_id": "agent:claude-code:s_sam",
             "on_behalf_of": "human:sam",
-            "data": { "callId": "toolu_sam_1", "decision": "deny", "code": "leaseConflict" }
+            "data": {
+              "callId": "toolu_sam_1",
+              "decision": "deny",
+              "code": "leaseConflict"
+            }
           }
         ]
       }
@@ -122,6 +175,7 @@
       "id": "ana-edits",
       "kind": "hook",
       "client": "ana-claude",
+      "fixture": "PreToolUse/edit.json",
       "payload": {
         "hook_event_name": "PreToolUse",
         "session_id": "s_ana",
@@ -140,7 +194,21 @@
             "kind": "tool.decided",
             "actor_id": "agent:claude-code:s_ana",
             "on_behalf_of": "human:ana",
-            "data": { "callId": "toolu_ana_1", "decision": "allow", "code": null }
+            "data": {
+              "callId": "toolu_ana_1",
+              "decision": "deny",
+              "code": "leaseRequired"
+            }
+          },
+          {
+            "kind": "tool.decided",
+            "actor_id": "agent:claude-code:s_ana",
+            "on_behalf_of": "human:ana",
+            "data": {
+              "callId": "toolu_ana_1",
+              "decision": "allow",
+              "code": null
+            }
           }
         ]
       }

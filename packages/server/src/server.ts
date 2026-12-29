@@ -1,5 +1,5 @@
 /**
- * KC-111. KC-120. KC-128. KC-130. Starts and stops the room server (D-111, D-118, D-121).
+ * KC-111. KC-120. KC-121. KC-128. KC-130. KC-152. Starts and stops the room server (D-111, D-118, D-121, D-132).
  *
  * Reads and writes: the store's file, the sockets it listens on, and the clocks it is given.
  */
@@ -10,7 +10,7 @@ import type { Socket } from 'node:net';
 import type { Endpoint } from '@koalacode/core';
 
 import { SetupCode } from './access.ts';
-import { expectedNames, isEveryAddress, isLoopback, urlHost } from './address.ts';
+import { addressKey, expectedNames, isEveryAddress, isLoopback, urlHost } from './address.ts';
 import { Checks } from './checks.ts';
 import { Dashboard, isDashboard } from './dashboard/dashboard.ts';
 import { Sessions } from './dashboard/sessions.ts';
@@ -103,7 +103,15 @@ export async function startServer(
   const setup = new SetupCode();
   const names = expectedNames(host, allowedHosts);
   const sessions = new Sessions();
-  const checks = new Checks({ store, routes: routesWith(setup, sessions), names, ticks });
+  /** So that what was deleted is not left there. When it fails, the next prune does it (D-130). */
+  const emptyLog = () => {
+    try {
+      store.emptyLog();
+    } catch {
+      // The change is stored, so the answer has to say so.
+    }
+  };
+  const checks = new Checks({ store, routes: routesWith(setup, sessions, emptyLog), names, ticks });
   const dashboard = new Dashboard(checks, sessions);
   const onRequest = async (request: IncomingMessage, response: ServerResponse) => {
     const start = ticks();
@@ -122,7 +130,8 @@ export async function startServer(
     }
   };
   const stops = listeners.map(({ server }) => {
-    server.maxConnections = 200;
+    server.maxConnections = MAX_CONNECTIONS;
+    limitEachAddress(server);
     const stop = stopper(server);
     server.on('request', onRequest);
     return stop;
@@ -163,6 +172,26 @@ export async function startServer(
       },
     },
   };
+}
+
+const MAX_CONNECTIONS = 200;
+/** More than the 100 requests a token may send at once, and never enough to keep everybody else out. */
+const MAX_CONNECTIONS_EACH = 150;
+
+/** Closes a new connection from an address that has its share already, before anything is read. */
+function limitEachAddress(server: Server): void {
+  const open = new Map<string, number>();
+  server.on('connection', (socket: Socket) => {
+    const key = addressKey(socket.remoteAddress ?? '');
+    const count = (open.get(key) ?? 0) + 1;
+    open.set(key, count);
+    socket.on('close', () => {
+      const left = (open.get(key) ?? 0) - 1;
+      if (left > 0) open.set(key, left);
+      else open.delete(key);
+    });
+    if (count > MAX_CONNECTIONS_EACH) socket.destroy();
+  });
 }
 
 interface Listener {

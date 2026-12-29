@@ -20,7 +20,8 @@ scripts/kc doctor
 1. Open or pick an issue first, so the work has a task id.
 2. Branch from `main`.
 3. Write the failing test, then the change.
-4. Run `scripts/kc verify`. It runs exactly what CI runs. `npm run format` fixes formatting.
+4. Run `scripts/kc verify --fast`. It runs what CI runs except `mutants` and `latency`, and prints
+   only what failed. `scripts/kc verify` runs everything. `npm run format` fixes formatting.
 5. Open a draft pull request against `main`. `scripts/kc handoff` drafts the description.
 
 Report each check as `passed`, `failed`, `not_run` or `not_applicable`. Never report something that

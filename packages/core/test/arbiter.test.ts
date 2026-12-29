@@ -722,6 +722,35 @@ test('a lease exists until, and not at, its end time', () => {
   }
 });
 
+test('more paths do not make a write go through the leases and proofs again', () => {
+  /** How often the leases of the table, and the ids in the proofs, are looked at. */
+  const looks = (paths: string[], held: number) => {
+    const leases = Array.from({ length: held }, (_, i) => live(`l_${i}`, i + 1, [`d${i}/**`]));
+    let ofLeases = 0;
+    let ofProofs = 0;
+    const counted: LeaseTable = {
+      ...table([]),
+      get leases() {
+        ofLeases += 1;
+        return leases;
+      },
+    };
+    const proofs = leases.map(({ id, fence }) => ({
+      get leaseId() {
+        ofProofs += 1;
+        return id;
+      },
+      fence,
+    }));
+    assert.equal(value(checkWrite(counted, SAM, paths, proofs)).length, 1);
+    return { ofLeases, ofProofs };
+  };
+  const many = Array.from({ length: 50 }, (_, i) => `d0/${i}`);
+  assert.deepEqual(looks(many, 40), looks(['d0/a'], 40));
+  // Each proof is looked up by its id, and not compared with every lease.
+  assert.equal(looks(['d0/a'], 40).ofProofs, 10 * looks(['d0/a'], 4).ofProofs);
+});
+
 test('a current time that is not a valid timestamp is refused everywhere', () => {
   const leases = [live('l_1', 3, ['a']), pending('l_2', 4, ['b'])];
   for (const now of [

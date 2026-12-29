@@ -42,7 +42,8 @@ These come from Anthropic's and OpenAI's terms and are not negotiable.
 ## Work rules (brief §14)
 
 - One task per pull request. Task ids are `KC-nnn`, branches are `<lane>/KC-nnn-short-name`, and
-  commit subjects are `KC-nnn: <summary>`.
+  commit subjects are `KC-nnn: <summary>`. Work that starts from a GitHub issue and has no `KC-nnn`
+  uses `issue-N`, `<lane>/issue-N-short-name` and `Issue #N: <summary>`.
 - Always open pull requests against `main`, as drafts. Never stack them.
 - Never push to `main` and never merge a pull request. Only the owner merges.
 - Update a branch that is already pushed by merging `origin/main` into it. Rebasing would need a
@@ -69,19 +70,45 @@ These come from Anthropic's and OpenAI's terms and are not negotiable.
 
 ## Commands
 
-| Command                    | What it does                                            |
-| -------------------------- | ------------------------------------------------------- |
-| `npm ci`                   | install the pinned tools                                |
-| `scripts/kc install-hooks` | turn on the git guards for this clone and its worktrees |
-| `scripts/kc doctor`        | check this clone's setup                                |
-| `scripts/kc verify`        | run every check CI runs; `--only <check>` runs one      |
-| `scripts/kc record KC-nnn` | verify a clean tree and write a verification record     |
-| `scripts/kc handoff`       | draft a pull request body                               |
-| `npm run format`           | format and fix lint                                     |
+| Command                    | What it does                                                         |
+| -------------------------- | -------------------------------------------------------------------- |
+| `npm ci`                   | install the pinned tools                                             |
+| `scripts/kc install-hooks` | turn on the git guards for this clone and its worktrees              |
+| `scripts/kc doctor`        | check this clone's setup                                             |
+| `scripts/kc next`          | say where this branch stands, and the one next step                  |
+| `scripts/kc test <file>`   | run some test files or folders and print only what failed            |
+| `scripts/kc verify --fast` | run every check but the slow ones: what an author runs before a push |
+| `scripts/kc verify`        | run every check CI runs; `--only <check>` runs one                   |
+| `scripts/kc record <task>` | write a verification record, from a full verify of this commit       |
+| `scripts/kc handoff`       | draft a pull request body                                            |
+| `npm run format`           | format and fix lint                                                  |
 
 Tests are `*.test.ts` files under `packages/*/src`, `packages/*/test` or `scripts`. A package adds
 its adapter fixtures or scenarios to `scripts/kc verify` by defining a `test:fixtures` or
 `test:scenarios` npm script.
+
+## Working cheaply
+
+Every command an agent runs and every file it reads is paid for, by its own session and again by
+whoever verifies it. No gate is skipped to save: each one still runs, once, in the right place.
+
+- **Output.** `scripts/kc verify` and `scripts/kc test` print only what failed, and name a log that
+  holds the rest. Search that log. `--verbose` prints everything. CI does not use `--verbose`: when
+  a check fails or is stopped at its time limit, the next step of the job prints its whole log.
+- **Who runs what.** The author runs `scripts/kc test <file>` while working and
+  `scripts/kc verify --fast` before a push, plus `scripts/kc mutants --only <pattern>` when the
+  change adds or touches a gate. CI runs every check on every push. The verifier runs the full
+  `scripts/kc verify` once, and `scripts/kc record` uses that run.
+- **Reading.** Read the brief sections a task cites. `docs/verification/` holds the records of past
+  tasks: open one only when a task names it.
+- **Sub-agents.** `.claude/agents/` gives research, implementation, tests and docs a cheaper model.
+  The verifier keeps the lead's. A sub-agent starts with nothing, so name the paths and brief
+  sections it needs, and do not use one for a change of a few lines.
+- **Skills.** `.claude/skills/` holds the steps to start or resume a task (`kc-start`), to ship it
+  (`kc-ship`) and to verify a pull request (`kc-verify-pr`). They are plain Markdown, so Codex can
+  read them too.
+- **No agent framework.** `scripts/kc next` holds the workflow
+  ([D-129](docs/decisions/D-129-no-agent-framework.md)).
 
 ## Guards
 

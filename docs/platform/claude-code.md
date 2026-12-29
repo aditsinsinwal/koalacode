@@ -934,6 +934,9 @@ The contract belongs to the Room lane. These need issues or decisions, not edits
 6. **`/koala approve` conflicts with "people only".** Run by the agent, the CLI sends
    `Koala-Session` and `POST /v1/approvals/{id}/decision` answers `roleDenied`. Approval has to
    happen in the member's own terminal or the dashboard (brief §7 lists the slash command).
+   The hook now refuses `koala approve` and `koala deny`, and the other people-only commands, before
+   the room is asked, also behind `env` and `sh -c` (issue #131). The CLI asks at a terminal and
+   has no flag to skip the question.
 7. **Approvals and `callId`.** A retried call gets a new `tool_use_id`. Also, `PreToolUse` runs
    before the permission prompt, so an approval can be used up by a call the member then rejects.
    The contract lets only the same `callId` reuse it.

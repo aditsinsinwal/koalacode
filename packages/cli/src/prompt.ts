@@ -1,13 +1,13 @@
 /**
- * KC-211. Questions that a flag can also answer (brief §7).
+ * KC-211. KC-240. Questions that a flag can also answer (brief §7).
  *
  * Purity: I/O through the `ask` function it is given.
  * Reads: only the flags and the answer typed.
  */
 import { type CliError, usageError } from './errors.ts';
 
-/** Asks at a terminal. Resolves to `null` when input ends. */
-export type Ask = (question: string) => Promise<string | null>;
+/** Asks at a terminal. Resolves to `null` when input ends. With `hidden`, the answer is not shown. */
+export type Ask = (question: string, hidden?: boolean) => Promise<string | null>;
 
 export type Answer<T> = { ok: true; value: T } | { ok: false; error: CliError };
 
@@ -15,6 +15,10 @@ export interface Prompt {
   answer: (flag: string, question: string, suggestion?: string) => Promise<Answer<string>>;
   /** Yes or no. The flag means yes. */
   confirm: (flag: string, question: string) => Promise<Answer<boolean>>;
+  /** A secret typed without being shown. `null` when there is no terminal or input ends. */
+  secret: (question: string) => Promise<string | null>;
+  /** True when someone is at a terminal to answer, or to use an editor (KC-240). */
+  interactive: boolean;
 }
 
 /** With `ask` set to `null` nothing is ever asked, so a script cannot hang. */
@@ -31,6 +35,8 @@ export function createPrompt(flags: Record<string, unknown>, ask: Ask | null): P
     return value === null ? missing(flag) : { ok: true, value };
   };
   return {
+    interactive: ask !== null,
+    secret: async (question) => (ask ? ask(question, true) : null),
     answer: async (flag, question, suggestion) => {
       const value = flags[flag];
       if (typeof value === 'string') return { ok: true, value };

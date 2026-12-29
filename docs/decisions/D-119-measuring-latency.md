@@ -20,7 +20,8 @@ measures from the start of the hook's command to its exit. The size of the room 
 5. **The server's own time is shown next to it**, for a decision, a claim, the start of a session, the brief and the status, and for
    the dearest claim that was found: as many characters of globs as a claim may have, against another member who holds as many as the limits
    allow (D-120). These have no target.
-6. **It is the check `latency`**, the last one of `scripts/kc verify`, so nothing else of it runs at the same time.
+6. **It is the check `latency`**, the last one of `scripts/kc verify`, so nothing else of it runs at the same time. `--fast` leaves it
+   out. The figures are printed when it passes too.
 7. **Every figure is labelled "loopback".** A figure for a LAN needs two computers and stays `unknown`.
 
 ## Known limits

@@ -3,7 +3,7 @@
 The `koala` command, also installed as `koalacode`.
 
 Commands include `koala help`, `koala --version`, `koala init`, `koala join`, `koala uninstall`,
-`koala revoke` and `koala dashboard`.
+`koala revoke`, `koala dashboard` and `koala settings retention`.
 The full list of names is in [D-203](../../docs/decisions/D-203-cli-names.md).
 
 ## Creating a room
@@ -36,6 +36,7 @@ Neither question has a default. The remaining flags have suggestions.
   This sets the invite address and leaves the server configuration unchanged. If the server
   uses a private certificate authority, set `NODE_EXTRA_CA_CERTS` to the path of its PEM
   certificate bundle before starting the CLI on each computer that connects over HTTPS.
+  `NODE_TLS_REJECT_UNAUTHORIZED=0` does not turn the certificate check off.
 
 With `--json`, `tokenStore` identifies the owner token storage, `invites` lists each member's `name` and `link`, `notice` explains the link limits,
 and `remaining` lists names still to invite. If an invitation fails, the command exits nonzero
@@ -51,7 +52,9 @@ Clear any incomplete local connection with `koala uninstall` and run `koala init
 
 ## Joining a room
 
-`koala join <invite-link>`, run inside your repository, shows what it will store, asks, and trades
+`koala join`, run inside your repository at a terminal, asks for the invite link without showing
+it, so the link stays out of the shell history and the process list. `koala join <invite-link>`
+also works, and is the only way without a terminal. It shows what it will store, asks, and trades
 the link for your room token. `--yes` answers the question. The link must be
 `https://.../join#<code>`, or `http://` to this computer only. It works once.
 
@@ -113,6 +116,30 @@ link. `--network` works as it does for `koala init`.
   the revoke, its `params` include `revoked: true` and the `memberId`. Either way `next` gives the
   command to run again, with the same `--network`. Running it again is safe.
 
+## How long the room keeps data
+
+`koala settings retention`, run by an owner in their own terminal, shows how long the room keeps
+events (activity) and content (decisions, tasks, handoffs and nudges). `--events` and `--content`
+change one or both. Each takes a number of days from 1 to 3,650, such as 7, 30, 90, 180 or 365, or
+`until-deleted` ("until I delete it"). A value that is not one of these is refused before anything
+is sent. The kind that is not given keeps its value.
+
+Keeping data for less time deletes it for good. The server deletes what is older when it starts and
+once a day, open tasks and open handoffs included. Only the current goal always stays. Nobody can
+bring it back, except from a backup ([privacy](../../docs/privacy.md#how-long-it-is-kept)).
+
+- A time is shorter when either kind would be kept for fewer days, and any number of days is
+  shorter than `until-deleted`, as on the dashboard's settings page. A shorter time is asked first,
+  showing what is kept now and after. `--yes` answers, and is required with `--json` or without a
+  terminal: without it the command is refused with exit code 2 and nothing changes. A longer time
+  is saved without asking.
+- Only owners may see or change it, because `GET /v1/settings` is for owners. Anyone else gets the
+  room's `roleDenied` with exit code 1. Agent shells are refused, as for `koala revoke`.
+- With `--json`, showing prints `{ "retention" }`. A change prints `{ "changed", "retention",
+  "before" }`, with `before` left out when nothing changed. `retention` has `events` and `content`,
+  each `{ "keep": "days", "days" }` or `{ "keep": "until-deleted" }`, as in
+  [API v1](../../docs/api-v1.md).
+
 ## Output
 
 - Every command takes `--json`. The result, or the error, is one line of JSON on stdout.
@@ -151,8 +178,56 @@ link. `--network` works as it does for `koala init`.
 Inside Claude Code (`CLAUDE_CODE_SESSION_ID`) requests must carry `Koala-Session`. If the id is
 missing or unusable there, commands that talk to the room refuse. In a Codex shell
 (`CODEX_THREAD_ID` or `CODEX_SESSION_ID`, an unverified lead) they always refuse. `init`, `join`,
-`uninstall`, `revoke` and `watch` refuse in any agent session. This guards against mistakes and is
-not a security boundary.
+`uninstall`, `revoke`, `watch`, `dashboard` and `settings` refuse in any agent session. This guards
+against mistakes and is not a security boundary.
 
 **Owned by the Clients lane.** The other lane does not edit files here. To ask for a change, open an
 issue labelled `lane:clients`.
+
+## Working on a task in its own worktree
+
+`koala task start <task>` takes a task in its own branch and git worktree, so parallel work does
+not collide.
+
+- It reads the task from the room. A task that is done, dropped, assigned to another member, or in
+  a state this koala does not know is refused.
+- It claims the task's paths. Only when the task names none does it use `--path <glob>`, given once
+  for each path. A person's claim stays pending for them until one of their sessions claims the
+  same paths.
+- The branch is the task's own branch, or `--branch <name>` when it has none, or `koala/<task>`. It
+  is recorded on the task, and the task becomes yours and `in-progress`.
+- The worktree goes next to the repository as `<repository>-<task>`, or where `--worktree <path>`
+  says. An existing branch is reused, and a branch that is already checked out is used where it is.
+  A folder that is in the way is never written into, and a worktree whose folder was deleted, or
+  that lost its `.git`, is reported with `git worktree prune` as the fix, and
+  `git worktree unlock` first when it is locked.
+- The room renews a claim of yours with exactly the same paths instead of making a new one, and
+  moves it to this task. So, before changing anything, start refuses when such a claim is for
+  another task, is a plain `koala claim`, or was handed to you by another member without this
+  task. Paths that only overlap get a claim of their own. Only a claim your own agent made without
+  a task is left to the room.
+- It takes the task before it claims, comparing the assignee as it sets it, so of two starts at once
+  only one goes on, and a task handed to someone else since it was read is left alone.
+- When a step fails, it stops and undoes nothing, as someone else may have changed the task or
+  shared the claim meanwhile. It says what is known to be done (the task and what changed on it,
+  the claim, the worktree, its folder or branch), shows what git printed as plain text, and, when the room's answer was lost, says what
+  may have been done. Then it says to run the same command again, which carries on from there, or
+  to see `koala status`. It prints no command to undo anything: use `koala release` and git
+  yourself.
+
+`koala task finish`, run in the task's worktree, finds the task from the branch, or takes
+`koala task finish <task>`. You write the handoff: in `$VISUAL` or `$EDITOR` on a prepared draft
+when you are at a terminal, by answering questions, or with `--done`, `--remaining` and
+`--questions`. It shows the handoff and asks before storing it, and `--yes` answers. It is for
+yourself unless `--to <member>` says otherwise, and `--client` picks claude-code or codex. It names
+the branch, the commit checked out and the worktree's folder name. Then it releases your claims for
+the task, including one handed over to you, and never another member's. A claim that ended since it
+was read is counted as given up. `--release-only` releases them without a handoff. When the room's
+answer to storing the handoff is lost, it says the handoff may be stored, and keeps your claims and
+your draft. Ask the recipient whether it arrived before running the same command again. It looks
+through the newest open handoffs for one of yours with exactly the same parts and uses it, but it
+stores a second one if the first was accepted since, was changed by the room's redaction of secrets,
+or is older than the first page.
+
+Neither ever commits, pushes or merges. They change what other members see, so an agent
+session is refused. Agents claim paths and post handoffs through their MCP tools instead.
