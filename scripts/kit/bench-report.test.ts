@@ -3,7 +3,16 @@
  */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { benchTable, isGood, isTooSlow, judge, lastRound, percentile } from './bench-report.ts';
+import {
+  benchTable,
+  isGood,
+  isTooSlow,
+  judge,
+  lastRound,
+  missedNote,
+  percentile,
+  succeedsOn,
+} from './bench-report.ts';
 
 const times = (count: number, ms: number): number[] => Array(count).fill(ms);
 const run = { name: 'small codex PreToolUse', errors: 0, wanted: 40, targetMs: 150 };
@@ -87,6 +96,26 @@ test('the bench is good only when it has rows and every one passed', () => {
   assert.equal(isGood([passed, failed]), false);
   assert.equal(isGood([unknown, passed]), false);
   assert.equal(isGood([]), false);
+});
+
+test('on macOS only a missed target is let through, and it is said', () => {
+  const passed = judge({ ...run, samples: times(40, 1) });
+  const slow = judge({ ...run, samples: times(40, 150) });
+  const error = judge({ ...run, samples: times(40, 999), errors: 1 });
+  const missing = judge({ ...run, samples: times(39, 1) });
+  assert.equal(succeedsOn('darwin', [passed, slow]), true);
+  assert.equal(succeedsOn('darwin', [slow]), true);
+  assert.equal(succeedsOn('linux', [passed, slow]), false);
+  assert.match(missedNote('darwin', [passed, slow]), /target was missed/);
+  assert.equal(missedNote('linux', [passed, slow]), '');
+  for (const platform of ['darwin', 'linux']) {
+    assert.equal(succeedsOn(platform, [passed]), true);
+    assert.equal(missedNote(platform, [passed]), '');
+    for (const rows of [[passed, slow, error], [passed, slow, missing], []]) {
+      assert.equal(succeedsOn(platform, rows), false);
+      assert.equal(missedNote(platform, rows), '');
+    }
+  }
 });
 
 test('the table says loopback, where it ran, and why a row is not good', () => {
