@@ -7,10 +7,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { run } from '../src/cli.ts';
+import { saveConnection } from '../src/config/index.ts';
 import type { Ask } from '../src/prompt.ts';
 import { DELETED, FOR_GOOD } from '../src/settings.ts';
 import { room } from './everyday-room.ts';
-import { sandbox } from './sandbox.ts';
+import { sandbox, TOKEN } from './sandbox.ts';
+import { startStub } from './stub-server.ts';
 
 /** `koala init` in the room helper chose 7 days of events and 30 days of content. */
 const START = { events: { keep: 'days', days: 7 }, content: { keep: 'days', days: 30 } };
@@ -198,4 +200,41 @@ test('an agent session is refused, as for koala revoke and koala watch', async (
     delete env[key];
   }
   assert.deepEqual(await kept(client), START);
+});
+
+test('unreadable retention replies disclose neither the body nor a stack', async (t) => {
+  const box = sandbox();
+  t.after(box.remove);
+  const stub = await startStub({ keepAlive: false });
+  t.after(stub.close);
+  const saved = saveConnection(
+    box.repo,
+    {
+      serverUrl: stub.url,
+      token: TOKEN,
+      room: { id: 'r_1', name: 'Harbour' },
+      member: { id: 'm_1', name: 'owner' },
+      expiresAt: null,
+    },
+    { env: box.env, platform: process.platform },
+  );
+  assert.ok(saved.ok);
+  for (const method of ['GET', 'PATCH']) {
+    for (const body of [
+      '{canary',
+      ['canary'],
+      { retention: { events: START.events }, detail: 'canary' },
+      { retention: { ...START, events: { keep: 'days', days: 'canary' } } },
+    ]) {
+      stub.replies.set('GET /v1/settings', { body: { retention: START } });
+      stub.replies.set(`${method} /v1/settings`, { body });
+      stub.seen.length = 0;
+      const result = await atTerminal(box.repo, box.env, 'y', ['--events', '90']);
+      assert.notEqual(result.exit, 0);
+      assert.equal(result.stdout, '');
+      assert.match(result.stderr, /retention settings that koala cannot read/);
+      assert.doesNotMatch(result.stderr, /canary|SyntaxError|TypeError|\n\s*at /);
+      assert.equal(stub.seen.length, method === 'GET' ? 1 : 2);
+    }
+  }
 });

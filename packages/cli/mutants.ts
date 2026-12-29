@@ -1741,6 +1741,18 @@ function settings(id: string, search: string, replacement: string, description: 
 }
 export const settingsMutants = [
   settings(
+    'unreadable',
+    "error.params.reason === 'server-error'",
+    'false',
+    'Hide the unreadable reply behind a generic server failure.',
+  ),
+  settings(
+    'missing',
+    'isRetention(events) && isRetention(content)',
+    'isRetention(events)',
+    'Accept a reply without content retention.',
+  ),
+  settings(
     'people',
     '  peopleOnly: true,',
     '  peopleOnly: false,',
