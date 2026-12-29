@@ -112,7 +112,12 @@ agent session. This guards against mistakes. It is not a security boundary.
 
 ## Endpoints
 
-"People only" means an agent session gets `roleDenied` with `reason: "person-only"`.
+"People only" means an agent session gets `roleDenied` with `reason: "person-only"`. `koala approve`
+and `koala deny` also show the request and ask at a terminal, with no as the default. Without a
+terminal they refuse with the CLI's own code `terminalRequired`, and no flag skips the question. The
+Claude Code and Codex hooks refuse a shell call of an agent that runs a people-only `koala` command,
+also behind `env` or `sh -c`. None of this is a security boundary: see the [threat
+model](threat-model.md#confused-deputy).
 
 Any endpoint can also answer `versionMismatch`, `tokenInvalid`, `rateLimited`, `invalidInput`,
 `principalUnresolved`, `roleDenied` and `roomUnreachable`. The lists below name only the others.

@@ -69,7 +69,9 @@ secret: a password in an ordinary sentence stays.
 ## Who can see it
 
 - **Shared handoffs, and the goal, decisions and tasks,** are for every member of the room.
-- **A private handoff** is for the two people it is between, and for owners and operators.
+- **A private handoff** is for the two people it is between, and for owners and operators. When it
+  passes on claims, every member still sees those claims: their paths, who they are kept for, and
+  until when.
 - **The text of a nudge** is only for its sender and the person it is for, also when the nudge is
   shared. A shared one shows every member in the log that it was sent. A private one shows that only
   to those two, owners and operators.

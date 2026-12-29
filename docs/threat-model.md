@@ -38,9 +38,16 @@ defend against a determined, malicious member.
 
 - **Threat:** an agent or sub-agent acts with more rights than the person who asked.
 - **What is done:** every tool call is decided with the rights of the person the agent works for. A
-  call is refused when that person can't be found. Agents can't decide approvals.
+  call is refused when that person can't be found.
+- **Approvals:** the server refuses a decision that names an agent's session. `koala approve` and
+  `koala deny` show the request and ask at a terminal, and refuse without one. The hooks refuse an
+  agent's shell command that runs them, also behind `env` or `sh -c`.
+- **What is left:** an agent that hides its session counts as its person. The hooks read the text of
+  a command, so an alias, a script file or a terminal that the agent controls gets past them. So does
+  an agent that reads the token and calls the server itself.
 - **Test:** `packages/core/test/resolve.test.ts`, `packages/server/test/http-decide.test.ts`,
-  `packages/server/test/http-approvals.test.ts`
+  `packages/server/test/http-approvals.test.ts`, `packages/cli/test/decide.test.ts`,
+  `packages/adapter-shared/test/people-only.test.ts`
 
 ## Cross-member leakage
 
@@ -79,7 +86,8 @@ defend against a determined, malicious member.
 - **What is done:**
   - The server listens only on its own computer unless the person who starts it says otherwise.
   - Other computers need HTTPS from the server itself, with TLS 1.2 or newer and a certificate for
-    the host's name ([D-118](decisions/D-118-starting-the-server.md)).
+    the host's name ([D-118](decisions/D-118-starting-the-server.md)). `koala`, the hooks and the MCP
+    server always check that certificate, also with `NODE_TLS_REJECT_UNAUTHORIZED=0`.
   - Requests are limited for each token, and more strictly for an address without a valid token. One
     address gets at most 150 of the 200 connections.
   - A web page from elsewhere can't use the API or send the dashboard's forms. The dashboard has no
@@ -88,13 +96,16 @@ defend against a determined, malicious member.
   the same computer isn't supported.
 - **Test:** `packages/server/test/start-listen.test.ts`, `packages/server/test/address.test.ts`,
   `packages/server/test/http-host.test.ts`, `packages/server/test/http-limits.test.ts`,
-  `packages/server/test/http-lifecycle.test.ts`, `packages/server/test/dashboard-requests.test.ts`
+  `packages/server/test/http-lifecycle.test.ts`, `packages/server/test/dashboard-requests.test.ts`,
+  `packages/cli/test/http.test.ts`
 
 ## A malicious server
 
 - **Threat:** the member who runs the server changes or invents what the room says.
 - **What is done:** nothing prevents it. That person can change the database, and can make a new log
-  whose hashes fit. The hashes show accidental damage and careless changes, not a careful forgery.
+  whose hashes fit. The hashes can show accidental damage and careless changes, but only to someone
+  who checks the whole log. The server doesn't check it when it starts, and no command does yet. A
+  careful forgery doesn't show at all.
 - **What it never receives from koalacode:** Claude or ChatGPT credentials, and the text of prompts,
   tool calls and files. It does receive fingerprints, so it can check guesses at a prompt or at what
   a tool was given ([privacy](privacy.md#events)).
