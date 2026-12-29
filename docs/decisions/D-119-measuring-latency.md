@@ -1,0 +1,42 @@
+# D-119: How the waiting time of hooks is measured
+
+- **Status:** Decided, 2026-12-27, by the Room lead (KC-115).
+
+## Context
+
+Brief §8 sets targets for two hooks and wants them measured in CI with a loopback server. KM-07 in `docs/metrics.md`
+measures from the start of the hook's command to its exit. The size of the room and the number of runs are open.
+
+## Decision
+
+1. **`scripts/kc bench` runs the real hook commands** of both adapters against a real server on 127.0.0.1, one at a time, each
+   with a temporary home folder and a token in a file. Claude Code and Codex are never started.
+2. **Two rooms.** A small one has 2 people and 200 events. A full one has 10 members, 200 leases, 500 approvals, 20,000 events,
+   200 decisions, 200 tasks and 50 handoffs. The targets count for both.
+3. **200 runs for each hook, client and room**, after 5 that don't count. Percentiles use the nearest rank. The first run
+   in CI had 40, where three slow runs decide p95. It gave 83 to 118 ms for the median of `PreToolUse`, and a p95 of 94 to 284 ms.
+4. **A hook that misses its target is measured again, up to three rounds.** It fails only when it misses in all of them. A slow
+   hook is slow in each round, and a busy computer usually isn't busy in each. The table shows p95 of every round that missed.
+   An error or a missing sample is never measured again. CI showed why: with 200 runs, one of its Macs gave 162 ms for one
+   hook and 118 to 149 ms for the others, while Ubuntu gave 104 to 117 ms for all.
+5. **Every answer is checked.** A run that crashed, or whose answer is wrong or missing, is an error and not a sample, and one error
+   fails the bench. This is stricter than KM-07: a hook that gave up on the room after 800 ms is an error too, because its answer is
+   the same as for an allowed call. A run that doesn't count is not checked. With too few samples the value is `unknown`, which fails too.
+6. **The server's own time is shown next to it**, for a decision, a claim, the start of a session, the brief and the status, and for
+   the dearest claim that was found: as many characters of globs as a claim may have, against another member who holds as many as the limits
+   allow (D-120). These have no target.
+7. **It is the check `latency`**, the last one of `scripts/kc verify`, so nothing else of it runs at the same time. `--fast` leaves it
+   out. The figures are printed when it passes too.
+8. **Every figure is labelled "loopback".** A figure for a LAN needs two computers and stays `unknown`.
+
+## Known limits
+
+- The keychain isn't used, so its time is missing. The adapters give it at most 2 seconds.
+- A busy computer gives higher figures. The rounds help only when it is busy for a short time.
+- The dearest claim is only the slowest shape that was tried. There may be a worse one.
+- `PreToolUse` missed its target when this was first written, at about 240 ms (#63). Since then the hooks start from one generated file (D-128). The figures of CI are on #143.
+
+## Considered
+
+- Calling the adapters in one process: it would leave out the start of the hook, which is most of the wait.
+- Comparing with earlier runs: runners in CI differ too much from one another.

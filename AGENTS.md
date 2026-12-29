@@ -70,18 +70,18 @@ These come from Anthropic's and OpenAI's terms and are not negotiable.
 
 ## Commands
 
-| Command                    | What it does                                                     |
-| -------------------------- | ---------------------------------------------------------------- |
-| `npm ci`                   | install the pinned tools                                         |
-| `scripts/kc install-hooks` | turn on the git guards for this clone and its worktrees          |
-| `scripts/kc doctor`        | check this clone's setup                                         |
-| `scripts/kc next`          | say where this branch stands, and the one next step              |
-| `scripts/kc test <file>`   | run some test files or folders and print only what failed        |
-| `scripts/kc verify --fast` | run every check but `mutants`: what an author runs before a push |
-| `scripts/kc verify`        | run every check CI runs; `--only <check>` runs one               |
-| `scripts/kc record <task>` | write a verification record, from a full verify of this commit   |
-| `scripts/kc handoff`       | draft a pull request body                                        |
-| `npm run format`           | format and fix lint                                              |
+| Command                    | What it does                                                         |
+| -------------------------- | -------------------------------------------------------------------- |
+| `npm ci`                   | install the pinned tools                                             |
+| `scripts/kc install-hooks` | turn on the git guards for this clone and its worktrees              |
+| `scripts/kc doctor`        | check this clone's setup                                             |
+| `scripts/kc next`          | say where this branch stands, and the one next step                  |
+| `scripts/kc test <file>`   | run some test files or folders and print only what failed            |
+| `scripts/kc verify --fast` | run every check but the slow ones: what an author runs before a push |
+| `scripts/kc verify`        | run every check CI runs; `--only <check>` runs one                   |
+| `scripts/kc record <task>` | write a verification record, from a full verify of this commit       |
+| `scripts/kc handoff`       | draft a pull request body                                            |
+| `npm run format`           | format and fix lint                                                  |
 
 Tests are `*.test.ts` files under `packages/*/src`, `packages/*/test` or `scripts`. A package adds
 its adapter fixtures or scenarios to `scripts/kc verify` by defining a `test:fixtures` or

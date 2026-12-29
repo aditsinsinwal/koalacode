@@ -1,5 +1,5 @@
 /**
- * KC-001, issue #122. The list of checks. CI runs each one through
+ * KC-001, KC-115, issue #122. The list of checks. CI runs each one through
  * `scripts/kc verify --only <id>`, so a local `scripts/kc verify` runs exactly what CI runs.
  *
  * A command's output goes to a log file, and only what failed is printed, unless the caller asks
@@ -290,12 +290,6 @@ function packageScriptCheck(id: string, script: string, owner: string): Check {
   };
 }
 
-function pendingCheck(id: string, command: string, reason: string): Check {
-  return { id, run: () => ({ status: 'not_run', command, reason }) };
-}
-
-export const BENCH_PENDING = 'there is no server to measure yet (KC-115)';
-
 export const CHECKS: readonly Check[] = [
   { id: 'lint', run: (root, log) => runCommand(root, 'npm', ['run', '--silent', 'lint'], log) },
   {
@@ -314,7 +308,19 @@ export const CHECKS: readonly Check[] = [
     // A mutant that was killed is the expected result, and there are hundreds of them.
     run: (root, log) => runCommand(root, 'scripts/kc', ['mutants'], log, /^killed /),
   },
-  pendingCheck('latency', 'scripts/kc bench', BENCH_PENDING),
+  // Last, so that no other check runs at the same time.
+  {
+    id: 'latency',
+    slow: true,
+    run: (root, log) => {
+      const result = runCommand(root, 'scripts/kc', ['bench'], log);
+      // The figures are the point of this check, so they are shown when it passes too.
+      if (result.status === 'passed' && log !== undefined && existsSync(log)) {
+        process.stderr.write(readFileSync(log, 'utf8'));
+      }
+      return result;
+    },
+  },
 ];
 
 export const FAST_SKIPPED = 'left out by --fast. CI and `scripts/kc verify` run it';

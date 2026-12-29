@@ -1,5 +1,5 @@
 /**
- * KC-001, issue #122. Entry point of `scripts/kc`.
+ * KC-001, KC-115, issue #122. Entry point of `scripts/kc`.
  *
  * Purity: I/O. Runs local commands, reads the clock, writes records, logs and git config. No
  * network.
@@ -7,14 +7,8 @@
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import {
-  BENCH_PENDING,
-  CHECKS,
-  type CheckResult,
-  readLog,
-  runChecks,
-  runCommand,
-} from './checks.ts';
+import { benchTable, isGood } from './bench-report.ts';
+import { CHECKS, type CheckResult, readLog, runChecks, runCommand } from './checks.ts';
 import { testSummary, topLevelPasses } from './excerpt.ts';
 import { renderNext, TASK_ID } from './flow.ts';
 import { git } from './git.ts';
@@ -30,7 +24,8 @@ const USAGE = `Usage: scripts/kc <command>
   test [<file or folder>]...   run test files and print only what failed
   verify [--fast] [--only <check>]... [--verbose]
                                run the checks CI runs and print only what failed
-                               --fast leaves out mutants; --verbose prints all output
+                               --fast leaves out mutants and latency; --verbose prints
+                               all output
   record <task> [--verifier <name>] [--evidence <file>] [--findings <file>] [--stdout] [--fresh]
                                verify a clean tree and write docs/verification/<task>.md
                                <task> is KC-nnn or issue-N; a full verify of this commit is
@@ -38,7 +33,7 @@ const USAGE = `Usage: scripts/kc <command>
   handoff                      draft a pull request body for this branch
   mutants [--only <pattern>]... [--list] [--json]
                                break each gate and expect a test to fail
-  bench                        measure server latency
+  bench                        measure how long the hooks wait, over loopback
 
 Checks: ${CHECKS.map((c) => c.id).join(', ')}
 `;
@@ -246,6 +241,21 @@ function handoff(): void {
   );
 }
 
+/** Loaded only here, because it needs the packages and every other command works without them. */
+async function runBench(): Promise<number> {
+  try {
+    const { bench } = await import('./bench.ts');
+    const rows = await bench();
+    const platform = `${process.platform} ${process.arch}`;
+    process.stdout.write(`${benchTable(rows, { platform, node: process.versions.node })}\n`);
+    return isGood(rows) ? 0 : 1;
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    process.stderr.write(`kc: the bench could not run: ${reason}\n`);
+    return 1;
+  }
+}
+
 /** Runs the given test files, or the whole unit suite, and prints the totals and what failed. */
 function runTests(args: string[]): void {
   const { positionals } = parseArgs({ args, allowPositionals: true });
@@ -355,7 +365,7 @@ switch (command) {
     process.exitCode = await mutants(root, args);
     break;
   case 'bench':
-    process.stdout.write(`not_run: ${BENCH_PENDING}\n`);
+    process.exitCode = await runBench();
     break;
   case 'help':
   case '--help':
