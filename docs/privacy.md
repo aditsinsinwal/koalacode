@@ -136,7 +136,7 @@ kept. Nothing is chosen for them.
 | Everything in the room                        | stop the server and delete `room.sqlite`, the `-wal` and `-shm` files beside it, and any copies                              |
 | The room's token and address on your computer | run `koala uninstall` in the repository                                                                                      |
 | The hooks' state on your computer             | delete it by hand, for all rooms at once: `~/.koalacode/hooks/codex` for Codex, and the plugin's data folder for Claude Code |
-| One member's content                          | the owner sends `POST /v1/members/{id}/forget` to the server. There is no command for it yet                                 |
+| One member's content                          | the owner runs `koala forget <member>`                                                                                       |
 
 - **Test for `koala uninstall`:** `packages/cli/test/join.test.ts`,
   `packages/cli/test/config.test.ts`
@@ -159,8 +159,8 @@ their access and replaces their name with one such as `forgotten-1`.
 - **Copies stay too:** backups, exports, and what other members' agents have read already.
 - **Test:** `packages/server/test/http-forget.test.ts`
 
-**The owner can export everything as JSON** with `GET /v1/export`. There is no command for it yet.
-The file holds private handoffs and nudges too, so keep it as safe as the room itself. It holds no
-tokens, invites or keys that anyone could sign in or sign with.
+**The owner can export everything as JSON** with `koala export`, which saves it to a new file outside
+the repository. The file holds private handoffs and nudges too, so keep it as safe as the room
+itself. It holds no tokens, invites or keys that anyone could sign in or sign with.
 
 - **Test:** `packages/server/test/http-export.test.ts`
