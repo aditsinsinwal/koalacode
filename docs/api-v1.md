@@ -534,7 +534,7 @@ More rules:
 - A write to a folder conflicts with someone else's lease below it.
 - `paths: null` means the client can't tell what a command will touch. The server then checks the
   role, the cap and `destructive`. A `write` with `null` paths is refused with `invalidInput`. Edits
-  that slip through are found later by `koala audit`.
+  that slip through aren't found yet: `koala audit` is planned.
 - A `write` with an empty list of paths needs `outsideRepo: true`. Otherwise it is `invalidInput` for `paths`,
   `not-allowed`.
 - Apart from that, `outsideRepo` changes no decision, and paths outside the repository are not listed. The fact is
@@ -2402,7 +2402,9 @@ characters, as it was sent. If redaction makes a text longer than its limit, the
 
 ## The audit
 
-`koala audit` needs no endpoint of its own. The client reads the whole log as an owner or operator, checks its
+There is no `koala audit` command yet. The code that it needs, `verifyLog` and `audit`, is in `packages/core`.
+
+`koala audit` will need no endpoint of its own. The client reads the whole log as an owner or operator, checks its
 chain with `verifyLog`, and gives it to `audit` in `packages/core` together with the git history (D-123). Where
 commits are missing, as in a shallow clone, the audit says `unknown` instead of guessing. Once old
 events were deleted, `verifyLog` also needs the checkpoints and the key, which come with `GET /v1/export`.
