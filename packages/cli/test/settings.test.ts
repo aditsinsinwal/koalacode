@@ -224,7 +224,7 @@ test('unreadable retention replies disclose neither the body nor a stack', async
   const serverError = {
     code: 'roomUnreachable',
     params: { reason: 'server-error', failMode: null },
-  };
+  } as const;
   for (const method of ['GET', 'PATCH']) {
     for (const reply of [
       { status: 500, body: { error: { ...serverError, ...describeFailure(serverError) } } },
