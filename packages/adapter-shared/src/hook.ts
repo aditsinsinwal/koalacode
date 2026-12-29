@@ -21,7 +21,7 @@ import {
   type RequestOf,
   type ResponseOf,
 } from '@koalacode/core';
-import { block, marked, oneLine } from '@koalacode/mcp';
+import { block, clean, marked, oneLine } from '@koalacode/mcp';
 import {
   type Client,
   type ClientError,
@@ -455,50 +455,83 @@ function ownSwitches(run: Run, started: ResponseOf<'POST /v1/sessions'>) {
 
 /** The space for what the handoffs say, so that the brief always has room too. */
 const SWITCH_CHARS = CONTEXT_CHARS / 2;
+const SWITCH_PART_CHARS = NOTE_CHARS * 2;
+
+/** True when `block` would shorten a string in `value`. */
+const cut = (value: unknown): boolean =>
+  typeof value === 'string'
+    ? Array.from(clean(value, Number.MAX_SAFE_INTEGER)).length > SWITCH_PART_CHARS
+    : Array.isArray(value) && value.some(cut);
 
 /**
- * Takes over the session's own switches, oldest first, and keeps the leases that moved here, so the
- * first gated call already holds them. Says what each one said, newest first.
+ * Accepts the handoffs from `ownSwitches`, oldest first, and says what happened. A refused accept
+ * (another session was first) is left to the brief. One the room did not answer may have been taken
+ * over all the same, so its text is shown without saying that the claims are held (KC-241).
  */
 async function takeOver(run: Run, started: ResponseOf<'POST /v1/sessions'>): Promise<string> {
   const holder = `agent:${run.platform}:${run.sessionId}`;
   const taken: object[] = [];
+  const unconfirmed: object[] = [];
   for (const handoff of ownSwitches(run, started).reverse()) {
     const accepted = await run
       .me()
       .call('POST /v1/handoffs/{id}/accept', { id: handoff.id, body: {} });
-    // Another session took it over first, or it can't be taken: the brief still names it.
-    if (!accepted.ok) continue;
-    const leases = accepted.value.leases.filter(
-      (lease) => lease.holder === holder && lease.state === 'live' && isId(lease.id),
-    );
-    for (const { id: leaseId, fence } of leases) {
-      run.store.write({ leaseId, fence }, run.folder, 'leases', fileName(leaseId));
-    }
-    const { id, createdBy, done, remaining, openQuestions, taskId, branch, commit } = handoff;
-    taken.unshift({
+    const { id, createdBy, onBehalfOf, createdAt, done, remaining, openQuestions } = handoff;
+    const { taskId, branch, commit } = handoff;
+    const item = {
       handoff: id,
-      from: createdBy,
+      createdBy,
+      onBehalfOf,
+      createdAt,
       done,
       remaining,
       openQuestions,
       taskId,
       branch,
       commit,
-      claims: leases.flatMap((lease) => lease.globs),
-    });
+    };
+    if (!accepted.ok) {
+      if (reasonOf(accepted.error) === undefined) continue;
+      // The room did not answer, so the deadline has passed: the rest stay open for a later start.
+      unconfirmed.push(item);
+      break;
+    }
+    const leases = accepted.value.leases.filter(
+      (lease) => lease.holder === holder && lease.state === 'live' && isId(lease.id),
+    );
+    for (const { id: leaseId, fence } of leases) {
+      run.store.write({ leaseId, fence }, run.folder, 'leases', fileName(leaseId));
+    }
+    taken.push({ ...item, claims: leases.flatMap((lease) => lease.globs) });
   }
-  if (taken.length === 0) return '';
   const names = new Map([[started.me.id, started.me.name]]);
-  const intro = (count: number) =>
-    `koalacode: this session took over ${count} handoff(s) you wrote to yourself for ${run.platform}, with their claims.`;
-  const rest = (count: number) =>
-    count === taken.length ? '' : `\n${taken.length - count} more: call read_handoffs.`;
-  for (let count = taken.length; count > 0; count -= 1) {
-    const text = `${intro(taken.length)}\n${block({ items: taken.slice(0, count) }, names, NOTE_CHARS * 2)}${rest(count)}`;
-    if (text.length <= SWITCH_CHARS) return text;
-  }
-  return `${intro(taken.length)} Call read_handoffs to see them.`;
+  const shortened = [...taken, ...unconfirmed].some((item) => Object.values(item).some(cut));
+  const cutLine = shortened ? 'Long parts are cut. Call read_handoffs for the full text.' : '';
+  const parts = (items: object[], intro: string, max: number) => {
+    if (items.length === 0) return '';
+    // Newest first, so the latest work survives when the block must shrink.
+    const newest = [...items].reverse();
+    for (let count = newest.length; count > 0; count -= 1) {
+      const more =
+        count === newest.length ? '' : `\n${newest.length - count} more: call read_handoffs.`;
+      const text = `${intro}\n${block({ items: newest.slice(0, count) }, names, SWITCH_PART_CHARS)}${more}`;
+      if (text.length <= max) return text;
+    }
+    return `${intro} Call read_handoffs to see them.`;
+  };
+  const doubt = parts(
+    unconfirmed,
+    `koalacode: the room did not confirm that this session took over a handoff you wrote to yourself for ${run.platform}. Its claims may not be held. Call read_handoffs to check.`,
+    SWITCH_CHARS / 2,
+  );
+  const sure = parts(
+    taken,
+    `koalacode: this session took over ${taken.length} handoff(s) you wrote to yourself for ${run.platform}, with their claims.`,
+    SWITCH_CHARS - doubt.length - cutLine.length - 2,
+  );
+  return [sure, doubt, cutLine]
+    .filter((text) => text !== '')
+    .join('\n');
 }
 
 async function sessionStart(run: Run): Promise<HookResult> {

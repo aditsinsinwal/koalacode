@@ -170,8 +170,11 @@ client that will pick it up, for example from Claude Code:
 koala handoff send <your-name> --client codex --done '…' --remaining '…' --questions '…' --confirm
 ```
 
-The next Codex session you start in the project takes that handoff over by itself: it
+The next Codex session that starts, resumes or compacts in the project takes that handoff over: it
 accepts it, holds its leases, and shows what was done, what remains and the open questions before
 the brief. It does this only for handoffs you wrote to yourself for Codex, and only when the
 handoff's `--branch` and `--worktree`, if you gave them, match where the session runs. A sub-agent
 never takes one over. A handoff from a teammate still needs `koala handoff accept <id>`.
+
+If the room does not answer in time, the session still shows the handoff and says the room did not
+confirm it. Run `koala handoff list` to see whether it was taken over.

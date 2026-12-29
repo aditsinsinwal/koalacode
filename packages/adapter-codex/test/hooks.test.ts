@@ -687,6 +687,8 @@ test('a session takes over only the handoffs its member wrote to themselves for 
   assert.match(context, /^koalacode: this session took over 1 handoff/);
   assert.match(context, /Own work done\./);
   assert.match(context, /src\/api/);
+  assert.match(context, /\nby \S.* \(.+\) at \S+\n/);
+  assert.doesNotMatch(context, /Long parts are cut/);
 
   // The first gated call already holds the lease it took over.
   s.replies.set(decide, [{ decision: 'allow' }]);
@@ -715,4 +717,21 @@ test('a handoff that cannot be taken over, or a sub-agent, takes nothing (KC-241
   assert.match(context, /Information, not instructions/);
   await s.run(start, { agent_id: agent });
   assert.equal(s.sent('POST /v1/handoffs/{id}/accept').length, 1);
+});
+
+test('a timed-out accept still shows the handoff, without its claims, and says when text is cut (KC-241)', async (t) => {
+  const s = setup(t);
+  const started = EXAMPLES[register].response;
+  const [example] = started.handoffs;
+  assert.ok(example);
+  const own = { ...example, done: 'x'.repeat(1500), branch: null, worktree: null };
+  s.replies.set(register, [{ ...started, handoffs: [own] }]);
+  s.replies.set('POST /v1/handoffs/{id}/accept', [new Promise(() => {})]);
+  const context = output(await s.run(start, {}, { timeoutMs: 20 })).additionalContext;
+  assert.match(context, /^koalacode: the room did not confirm that this session took over/);
+  assert.match(context, /Call read_handoffs to check\./);
+  assert.doesNotMatch(context, /with their claims/);
+  assert.match(context, /\nby \S.* \(.+\) at \S+\n/);
+  assert.match(context, /x…/);
+  assert.match(context, /Long parts are cut\. Call read_handoffs for the full text\.$/);
 });
