@@ -1,5 +1,5 @@
 /**
- * KC-115. Measures how long a person waits for the hooks, and the server's part of it (D-119).
+ * KC-115, KC-154. Measures how long a person waits for the hooks, and the server's part of it (D-119).
  *
  * Purity: I/O. Starts the adapters' hook commands and a room server on 127.0.0.1. Reads and writes only
  * a temporary folder, which it removes. No keychain, no other network.
@@ -35,12 +35,25 @@ export interface Hook {
   targetMs: number;
 }
 
+interface BenchedRoom {
+  name: string;
+  counts: RoomCounts;
+}
+
+/** One line of the table, with every round that was measured for it. */
+interface Result {
+  /** Only for a hook, which may be measured again. */
+  room?: BenchedRoom;
+  hook?: Hook;
+  rounds: [Row, ...Row[]];
+}
+
 export interface BenchOptions {
   /** Runs that count, for each row. */
   samples?: number;
   /** Runs before them that don't. */
   warmups?: number;
-  rooms?: { name: string; counts: RoomCounts }[];
+  rooms?: BenchedRoom[];
   hooks?: readonly Hook[];
   /** The most characters of globs that others hold when the dearest claim comes. */
   heldGlobs?: number;
@@ -80,38 +93,61 @@ export async function bench(options: BenchOptions = {}): Promise<Row[]> {
   const runs = { samples: options.samples ?? 200, warmups: options.warmups ?? 5 };
   // Its real path, because a repository is known by that.
   const folder = realpathSync(mkdtempSync(join(tmpdir(), 'kc-bench-')));
-  const rows: Row[] = [];
+  const results: Result[] = [];
+  let places = 0;
+  const newPlace = () => {
+    places += 1;
+    const place = join(folder, `room-${places}`);
+    mkdirSync(place);
+    return place;
+  };
+  /** Measures these hooks once each, in a new room of this size. */
+  const measureHooks = async (
+    { name, counts }: BenchedRoom,
+    measured: readonly Hook[],
+    done: (hook: Hook, row: Row) => void,
+    after?: (server: Server) => Promise<void>,
+  ) => {
+    const place = newPlace();
+    await withServer(makeRoom(place, counts), delayMs, async (server) => {
+      const computer = joinedComputer(place, server);
+      for (const hook of measured) {
+        const title = `${name} ${hook.client} ${hook.event}`;
+        const once = hookRun(hook, computer, server);
+        done(hook, await measure(title, hook.targetMs, runs, server, once));
+      }
+      await after?.(server);
+    });
+  };
   try {
-    for (const { name, counts } of rooms) {
-      const place = join(folder, `room-${rows.length}`);
-      mkdirSync(place);
-      await withServer(makeRoom(place, counts), delayMs, async (server) => {
-        const computer = joinedComputer(place, server);
-        for (const hook of hooks) {
-          const title = `${name} ${hook.client} ${hook.event}`;
-          const once = hookRun(hook, computer, server);
-          const round = () => measure(title, hook.targetMs, runs, server, once);
-          let row = await round();
-          const rounds: [Row, ...Row[]] = [row];
-          while (isTooSlow(row) && rounds.length < ROUNDS) {
-            row = await round();
-            rounds.push(row);
-          }
-          rows.push(lastRound(rounds));
-        }
+    for (const room of rooms) {
+      const add = (hook: Hook, row: Row) => results.push({ room, hook, rounds: [row] });
+      await measureHooks(room, hooks, add, async (server) => {
         for (const [what, once] of await serverRuns(server)) {
-          rows.push(await measure(`${name} server ${what}`, null, runs, server, once));
+          const row = await measure(`${room.name} server ${what}`, null, runs, server, once);
+          results.push({ rounds: [row] });
         }
       });
     }
-    const place = join(folder, 'dearest');
-    mkdirSync(place);
-    await withServer(makeDearestRoom(place, heldGlobs), delayMs, async (server) => {
+    await withServer(makeDearestRoom(newPlace(), heldGlobs), delayMs, async (server) => {
       const api = await startedSession(server);
       const once = () => claimAndRelease(server, api, [...DEAREST_CLAIM]);
-      rows.push(await measure('dearest claim', null, runs, server, once));
+      results.push({ rounds: [await measure('dearest claim', null, runs, server, once)] });
     });
-    return rows;
+    // Only now, so that one busy spell of the computer doesn't cover every round of a hook.
+    for (let round = 2; round <= ROUNDS; round += 1) {
+      for (const room of rooms) {
+        const slow = results.filter(
+          (result) => result.room === room && isTooSlow(result.rounds.at(-1) ?? result.rounds[0]),
+        );
+        if (slow.length === 0) continue;
+        const again = slow.flatMap(({ hook }) => hook ?? []);
+        await measureHooks(room, again, (hook, row) => {
+          slow.find((result) => result.hook === hook)?.rounds.push(row);
+        });
+      }
+    }
+    return results.map(({ rounds }) => lastRound(rounds));
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }
