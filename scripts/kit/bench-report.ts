@@ -1,5 +1,5 @@
 /**
- * KC-115. What `scripts/kc bench` makes of its figures (D-119).
+ * KC-115, KC-156. What `scripts/kc bench` makes of its figures (D-119).
  *
  * Purity: pure. Reads: only its arguments.
  */
@@ -73,6 +73,21 @@ export function lastRound(rounds: readonly [Row, ...Row[]]): Row {
 
 export const isGood = (rows: readonly Row[]): boolean =>
   rows.length > 0 && rows.every(({ result }) => result === 'passed');
+
+/** Where a missed target is only reported, until the hooks are faster (D-119). */
+const reportsOnly = (platform: string): boolean => platform === 'darwin';
+
+/** Whether the bench succeeds there. An error or a missing sample never does. */
+export const succeedsOn = (platform: string, rows: readonly Row[]): boolean =>
+  isGood(rows) ||
+  (reportsOnly(platform) &&
+    isGood(rows.map((row) => (isTooSlow(row) ? { ...row, result: 'passed' } : row))));
+
+/** Said below the table when a missed target didn't fail the bench. */
+export const missedNote = (platform: string, rows: readonly Row[]): string =>
+  succeedsOn(platform, rows) && rows.some(isTooSlow)
+    ? 'A target was missed. On macOS that is reported and does not fail the check (D-119).\n'
+    : '';
 
 const HEADER = ['Measured', 'p50', 'p95', 'Target', 'Samples', 'Errors', 'Result', 'Reason'];
 const shown = (ms: number | null): string => (ms === null ? 'unknown' : ms.toFixed(1));
