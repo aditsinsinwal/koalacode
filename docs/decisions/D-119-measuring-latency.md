@@ -13,7 +13,8 @@ measures from the start of the hook's command to its exit. The size of the room 
    with a temporary home folder and a token in a file. Claude Code and Codex are never started.
 2. **Two rooms.** A small one has 2 people and 200 events. A full one has 10 members, 200 leases, 500 approvals, 20,000 events,
    200 decisions, 200 tasks and 50 handoffs. The targets count for both.
-3. **40 runs for each hook, client and room**, after 5 that don't count. Percentiles use the nearest rank.
+3. **200 runs for each hook, client and room**, after 5 that don't count. Percentiles use the nearest rank. The first run
+   in CI had 40, where three slow runs decide p95. It gave 83 to 118 ms for the median of `PreToolUse`, and a p95 of 94 to 284 ms.
 4. **Every answer is checked.** A run that crashed, or whose answer is wrong or missing, is an error and not a sample, and one error
    fails the bench. This is stricter than KM-07: a hook that gave up on the room after 800 ms is an error too, because its answer is
    the same as for an allowed call. A run that doesn't count is not checked. With too few samples the value is `unknown`, which fails too.
@@ -29,7 +30,7 @@ measures from the start of the hook's command to its exit. The size of the room 
 - The keychain isn't used, so its time is missing. The adapters give it at most 2 seconds.
 - A busy computer gives higher figures. The bench doesn't try to correct for that.
 - The dearest claim is only the slowest shape that was tried. There may be a worse one.
-- `PreToolUse` missed its target when this was first written, at about 240 ms (#63). Since then the hooks start from one generated file (D-128).
+- `PreToolUse` missed its target when this was first written, at about 240 ms (#63). Since then the hooks start from one generated file (D-128). The figures of CI are on #143.
 
 ## Considered
 

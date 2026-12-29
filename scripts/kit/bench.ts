@@ -77,7 +77,7 @@ export async function bench(options: BenchOptions = {}): Promise<Row[]> {
     heldGlobs = LIMITS.memberGlobs,
     delayMs = 0,
   } = options;
-  const runs = { samples: options.samples ?? 40, warmups: options.warmups ?? 5 };
+  const runs = { samples: options.samples ?? 200, warmups: options.warmups ?? 5 };
   // Its real path, because a repository is known by that.
   const folder = realpathSync(mkdtempSync(join(tmpdir(), 'kc-bench-')));
   const rows: Row[] = [];

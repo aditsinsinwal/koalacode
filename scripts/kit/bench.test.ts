@@ -187,14 +187,22 @@ test('a hook that crashes or answers wrongly is an error and never a sample', as
 });
 
 test('a slow server fails the bench', async () => {
-  // Over the target of 150 ms, and far under the 800 ms after which the hooks give up.
-  const hooks = HOOKS.filter(({ event }) => event === 'PreToolUse');
-  const rows = await calmBench({ ...quick, delayMs: 200, hooks });
+  // A target as long as the delay, because a hook asks twice in its first run. On a busy computer a
+  // longer delay takes it past the 800 ms after which it gives up.
+  const delayMs = 100;
+  const hooks = HOOKS.filter(({ event }) => event === 'PreToolUse').map((hook) => ({
+    ...hook,
+    targetMs: delayMs,
+  }));
+  const rows = await calmBench({ ...quick, delayMs, hooks });
   const slow = targeted(rows);
   assert.equal(slow.length, 2);
   for (const row of slow) {
     assert.deepEqual([row.samples, row.errors, row.result], [1, 0, 'failed'], row.name);
-    assert.ok(row.p95 !== null && row.p95 >= 200, row.name);
+    assert.ok(row.p95 !== null && row.p95 >= delayMs, row.name);
   }
+  // The start of a hook can take that long too. The server's own time can't, without the delay.
+  const decide = rows.find(({ name }) => name === 'tiny server decide');
+  assert.ok((decide?.p95 ?? 0) >= delayMs, `${decide?.p95} ms`);
   assert.equal(isGood(rows), false);
 });
