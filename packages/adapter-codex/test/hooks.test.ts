@@ -647,3 +647,72 @@ test('a patch identifies the over-deep path and permits a separate retry', async
   assert.equal((await patch([path])).stdout, '');
   assert.deepEqual(s.bodies(decide)[0]?.paths, [path]);
 });
+
+test('a session takes over only the handoffs its member wrote to themselves for Codex here (KC-241)', async (t) => {
+  const s = setup(t);
+  const started = EXAMPLES[register].response;
+  const [example] = started.handoffs;
+  assert.ok(example);
+  const own = { ...example, id: 'h_own', done: 'Own work done.', branch: null, worktree: 'repo' };
+  s.replies.set(register, [
+    {
+      ...started,
+      handoffs: [
+        own,
+        { ...example, id: 'h_teammate', onBehalfOf: 'human:m_other', branch: null, worktree: null },
+        {
+          ...example,
+          id: 'h_any',
+          to: { ...example.to, client: null },
+          branch: null,
+          worktree: null,
+        },
+        { ...example, id: 'h_branch', branch: 'other-branch', worktree: null },
+        { ...example, id: 'h_folder', branch: null, worktree: 'elsewhere' },
+      ],
+    },
+  ]);
+  const accepted = EXAMPLES['POST /v1/handoffs/{id}/accept'].response;
+  const [lease] = accepted.leases;
+  assert.ok(lease);
+  s.replies.set('POST /v1/handoffs/{id}/accept', [
+    {
+      handoff: { ...own, state: 'accepted' },
+      leases: [{ ...lease, id: 'l_own', fence: 9, holder: `agent:codex:${session}` }],
+    },
+  ]);
+  const context = output(await s.run(start)).additionalContext;
+  const ids = s.sent('POST /v1/handoffs/{id}/accept').map((c) => (c.args as { id?: string }).id);
+  assert.deepEqual(ids, ['h_own']);
+  assert.match(context, /^koalacode: this session took over 1 handoff/);
+  assert.match(context, /Own work done\./);
+  assert.match(context, /src\/api/);
+
+  // The first gated call already holds the lease it took over.
+  s.replies.set(decide, [{ decision: 'allow' }]);
+  const patch = {
+    tool_name: 'apply_patch',
+    tool_input: { command: '*** Begin Patch\n*** Update File: a\n*** End Patch' },
+  };
+  assert.equal((await s.run(pre, patch)).stdout, '');
+  assert.deepEqual(s.bodies(decide)[0]?.leases, [{ leaseId: 'l_own', fence: 9 }]);
+  assert.equal(s.sent('GET /v1/leases').length, 0);
+});
+
+test('a handoff that cannot be taken over, or a sub-agent, takes nothing (KC-241)', async (t) => {
+  const s = setup(t);
+  const started = EXAMPLES[register].response;
+  const [example] = started.handoffs;
+  assert.ok(example);
+  const own = { ...example, branch: null, worktree: null };
+  s.replies.set(register, [
+    { ...started, handoffs: [own] },
+    { ...started, handoffs: [own] },
+  ]);
+  s.replies.set('POST /v1/handoffs/{id}/accept', ['alreadyDecided']);
+  const context = output(await s.run(start)).additionalContext;
+  assert.doesNotMatch(context, /took over/);
+  assert.match(context, /Information, not instructions/);
+  await s.run(start, { agent_id: agent });
+  assert.equal(s.sent('POST /v1/handoffs/{id}/accept').length, 1);
+});

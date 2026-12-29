@@ -141,6 +141,8 @@ The 800 ms deadline uses the hook timeout in §8. The brief sets no separate dea
 - **Source:** `handoff.posted`, `handoff.accepted`, `subagent.started` and `tool.decided`. `toClient`
   and the envelope's `client` identify the switch.
 - **Unknown when:** no switch was followed by a tool call.
+- **Note:** a handoff a member sends to themselves for the other client is accepted by that
+  client's session start (KC-241), so the switch time includes no manual accept step.
 - **Limit:** a scripted replay times the software only. A person's switch time can only come from
   the log of a real run, such as KC-900.
 

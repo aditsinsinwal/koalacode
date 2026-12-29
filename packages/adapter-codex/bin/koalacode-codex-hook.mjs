@@ -6525,7 +6525,7 @@ return {
 // packages/adapter-shared/src/hook.ts
 const __kc_m43 = (() => {
 /**
- * KC-220, KC-221, KC-224, issue #88. Shared room hook handling.
+ * KC-220, KC-221, KC-224, KC-241, issue #88. Shared room hook handling.
  *
  * Purity: I/O. Calls the room server through `koalacode/client`, and reads and writes `stateDir`.
  * Reads: the payload it is given, the repository of its room (the one `locate` gives, else the one
@@ -6671,15 +6671,17 @@ function open(
   };
   const me = () => client({ sessionId, subagentId: agentId });
 
+  /** The worktree and branch the session works in. A Codex session outside a repository has none. */
+  const here = () =>
+    platform === 'codex' && !existsSync(join(root, '.git'))
+      ? { worktree: null, branch: null }
+      : describe(root);
+
   /** Starts or resumes the session, and saves what later hooks need. */
   async function register()                                                         {
     // Inside a sub-agent the payload names the sub-agent's model, not the session's.
     const own = agentId === undefined ? model() : 'unknown';
-    const repo =
-      platform === 'codex' && !existsSync(join(root, '.git'))
-        ? { worktree: null, branch: null }
-        : describe(root);
-    const body = { sessionId, client: platform, model: own, ...repo };
+    const body = { sessionId, client: platform, model: own, ...here() };
     const result = await client({ model: own }).call('POST /v1/sessions', { body });
     if (!result.ok) return result;
     const { hashSalt, failMode: mode } = result.value;
@@ -6731,6 +6733,7 @@ function open(
     store,
     folder,
     root,
+    here,
     session,
     knownMode,
     failMode: ()           => knownMode() ?? 'closed',
@@ -6894,10 +6897,83 @@ function briefNotes(run     , brief                             , max        )  
   return brief.text === '' ? '' : notes({ brief: brief.text }, new Map(), max);
 }
 
+/**
+ * KC-241. Switching tools: a member hands their work to themselves in the other client, and that
+ * client's session takes it over when it starts. Only the member's own handoffs, addressed to this
+ * client by name, are taken, and only where they name no other branch or worktree. A teammate's
+ * handoff is never taken without the member, who accepts it with `koala handoff accept`.
+ */
+function ownSwitches(run     , started                                 ) {
+  // The session takes the leases over, so a sub-agent never does it for it.
+  if (run.agentId !== undefined) return [];
+  const { worktree, branch } = run.here();
+  return started.handoffs.filter(
+    (handoff) =>
+      handoff.state === 'open' &&
+      handoff.onBehalfOf === `human:${started.me.id}` &&
+      handoff.to.memberId === started.me.id &&
+      handoff.to.client === run.platform &&
+      (handoff.branch === null || handoff.branch === branch) &&
+      (handoff.worktree === null || handoff.worktree === worktree),
+  );
+}
+
+/** The space for what the handoffs say, so that the brief always has room too. */
+const SWITCH_CHARS = CONTEXT_CHARS / 2;
+
+/**
+ * Takes over the session's own switches, oldest first, and keeps the leases that moved here, so the
+ * first gated call already holds them. Says what each one said, newest first.
+ */
+async function takeOver(run     , started                                 )                  {
+  const holder = `agent:${run.platform}:${run.sessionId}`;
+  const taken           = [];
+  for (const handoff of ownSwitches(run, started).reverse()) {
+    const accepted = await run
+      .me()
+      .call('POST /v1/handoffs/{id}/accept', { id: handoff.id, body: {} });
+    // Another session took it over first, or it can't be taken: the brief still names it.
+    if (!accepted.ok) continue;
+    const leases = accepted.value.leases.filter(
+      (lease) => lease.holder === holder && lease.state === 'live' && isId(lease.id),
+    );
+    for (const { id: leaseId, fence } of leases) {
+      run.store.write({ leaseId, fence }, run.folder, 'leases', fileName(leaseId));
+    }
+    const { id, createdBy, done, remaining, openQuestions, taskId, branch, commit } = handoff;
+    taken.unshift({
+      handoff: id,
+      from: createdBy,
+      done,
+      remaining,
+      openQuestions,
+      taskId,
+      branch,
+      commit,
+      claims: leases.flatMap((lease) => lease.globs),
+    });
+  }
+  if (taken.length === 0) return '';
+  const names = new Map([[started.me.id, started.me.name]]);
+  const intro = (count        ) =>
+    `koalacode: this session took over ${count} handoff(s) you wrote to yourself for ${run.platform}, with their claims.`;
+  const rest = (count        ) =>
+    count === taken.length ? '' : `\n${taken.length - count} more: call read_handoffs.`;
+  for (let count = taken.length; count > 0; count -= 1) {
+    const text = `${intro(taken.length)}\n${block({ items: taken.slice(0, count) }, names, NOTE_CHARS * 2)}${rest(count)}`;
+    if (text.length <= SWITCH_CHARS) return text;
+  }
+  return `${intro(taken.length)} Call read_handoffs to see them.`;
+}
+
 async function sessionStart(run     )                      {
-  if (!(await run.register()).ok) return silent();
-  const brief = await fittingBrief(run, undefined, CONTEXT_CHARS);
-  const context = brief.ok ? briefNotes(run, brief.value, CONTEXT_CHARS) : '';
+  const started = await run.register();
+  if (!started.ok) return silent();
+  const switched = await takeOver(run, started.value);
+  const max = CONTEXT_CHARS - (switched === '' ? 0 : switched.length + 2);
+  const brief = await fittingBrief(run, undefined, max);
+  const shown = brief.ok ? briefNotes(run, brief.value, max) : '';
+  const context = [switched, shown].filter((text) => text !== '').join('\n\n');
   await flush(run);
   return context === '' ? silent() : answer('SessionStart', { additionalContext: context });
 }

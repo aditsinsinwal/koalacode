@@ -170,3 +170,18 @@ out, and ask before they decide. The answer defaults to no. They need your termi
 they refuse, and no flag answers for you, so a script or an agent cannot decide. With `--json` the
 question goes to the terminal and only the result to stdout. The koalacode hooks also stop an agent
 from running them, behind `env`, `sh -c` and other wrappers too.
+
+## Switching between Claude Code and Codex
+
+To carry your own work from one client to the other, send the handoff to yourself and name the
+client that will pick it up, for example from Codex:
+
+```sh
+koala handoff send <your-name> --client claude-code --done '…' --remaining '…' --questions '…' --confirm
+```
+
+The next Claude Code session you start in the project takes that handoff over by itself: it
+accepts it, holds its leases, and shows what was done, what remains and the open questions before
+the brief. It does this only for handoffs you wrote to yourself for Claude Code, and only when the
+handoff's `--branch` and `--worktree`, if you gave them, match where the session runs. A sub-agent
+never takes one over. A handoff from a teammate still needs `koala handoff accept <id>`.
