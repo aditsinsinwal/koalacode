@@ -39,6 +39,10 @@ measures from the start of the hook's command to its exit. The size of the room 
     the server's process was busy, and how much processor time it used. Busy without processor time is waiting, for example for the
     disk. Not busy means that the time went into the hook. A hook gave up after 800 ms on `49e3343` (macOS) and on `45ed8b1`
     (Ubuntu), while nearly every other run was fast, and the figures couldn't say why. This changes no result.
+11. **It also says how long the store's commits took in such a run** (KC-161), because SQLite waits for the disk there. The bench catches
+    the calls in its own process, so the server's code isn't changed for it. Three rows without a target show what the computer needs by
+    itself: the `git` command that every hook starts, and one small write with the store's settings, with and without `fullfsync`. On
+    `35df906` (macOS) the server waited for 472 of the 558 ms of one run, which looks like the disk. This changes no limit and no setting.
 
 ## Known limits
 

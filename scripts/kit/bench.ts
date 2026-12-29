@@ -1,5 +1,6 @@
 /**
- * KC-115, KC-154, KC-159. Measures how long a person waits for the hooks, and the server's part of it (D-119).
+ * KC-115, KC-154, KC-159, KC-161. Measures how long a person waits for the hooks, and the server's part
+ * of it (D-119).
  *
  * Purity: I/O. Starts the adapters' hook commands and a room server on 127.0.0.1. Reads and writes only
  * a temporary folder, which it removes. No keychain, no other network.
@@ -8,6 +9,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync, StatementSync } from 'node:sqlite';
 import { type ClientResult, createClient } from '../../packages/cli/src/client/index.ts';
 import { saveConnection } from '../../packages/cli/src/config/index.ts';
 import { findProgram } from '../../packages/cli/src/config/tool.ts';
@@ -122,6 +124,7 @@ export async function bench(options: BenchOptions = {}): Promise<Row[]> {
       await after?.(server);
     });
   };
+  const stopTiming = timeCommits();
   try {
     for (const room of rooms) {
       const add = (hook: Hook, row: Row) => results.push({ room, hook, rounds: [row] });
@@ -132,10 +135,14 @@ export async function bench(options: BenchOptions = {}): Promise<Row[]> {
         }
       });
     }
-    await withServer(makeDearestRoom(newPlace(), heldGlobs), delayMs, async (server) => {
+    const place = newPlace();
+    await withServer(makeDearestRoom(place, heldGlobs), delayMs, async (server) => {
       const api = await startedSession(server);
       const once = () => claimAndRelease(server, api, [...DEAREST_CLAIM]);
       results.push({ rounds: [await measure('dearest claim', null, runs, server, once)] });
+      for (const row of await measureAlone(place, joinedComputer(place, server), server, runs)) {
+        results.push({ rounds: [row] });
+      }
     });
     // Only now, so that one busy spell of the computer doesn't cover every round of a hook.
     for (let round = 2; round <= ROUNDS; round += 1) {
@@ -152,7 +159,86 @@ export async function bench(options: BenchOptions = {}): Promise<Row[]> {
     }
     return results.map(({ rounds }) => lastRound(rounds));
   } finally {
+    stopTiming();
     rmSync(folder, { recursive: true, force: true });
+  }
+}
+
+/** What the store's commits in this process took, since `timeCommits`. */
+let commitMs = 0;
+
+/**
+ * Times every commit of the store, where SQLite waits for the disk. The store is not changed for it: the
+ * server runs in this process, so its calls are caught on their way. Gives back what ends it.
+ */
+function timeCommits(): () => void {
+  const { run } = StatementSync.prototype;
+  StatementSync.prototype.run = function (this: StatementSync, ...values: never[]) {
+    if (this.sourceSQL !== 'commit') return Reflect.apply(run, this, values);
+    const start = performance.now();
+    try {
+      return Reflect.apply(run, this, values);
+    } finally {
+      commitMs += performance.now() - start;
+    }
+  };
+  return () => {
+    StatementSync.prototype.run = run;
+  };
+}
+
+/**
+ * The parts of a hook run that wait for the computer, each by itself: the `git` command that every hook
+ * starts, and one small write to the disk, with the store's settings and without `fullfsync`.
+ */
+async function measureAlone(
+  folder: string,
+  { repo, env }: Computer,
+  server: Server,
+  runs: Runs,
+): Promise<Row[]> {
+  const git = join(env['PATH'] ?? '', 'git');
+  const args = ['rev-parse', '--path-format=absolute', '--git-common-dir'];
+  const open = (fullfsync: 'on' | 'off') => {
+    const db = new DatabaseSync(join(folder, `alone-${fullfsync}.db`));
+    db.exec(
+      `pragma journal_mode = wal; pragma synchronous = full; pragma fullfsync = ${fullfsync}`,
+    );
+    db.exec('create table t (a text) strict');
+    return db;
+  };
+  const [full, plain] = [open('on'), open('off')];
+  const insert = "insert into t values ('one row')";
+  const works: [name: string, work: () => void][] = [
+    [
+      'git alone',
+      () => {
+        const { status } = spawnSync(git, args, { cwd: repo, env });
+        if (status !== 0) throw new Error(`git ended with ${status ?? 'a signal'}`);
+      },
+    ],
+    ['disk write alone', () => full.exec(insert)],
+    ['disk write alone, no fullfsync', () => plain.exec(insert)],
+  ];
+  const rows: Row[] = [];
+  try {
+    runs.note(`git is ${realpathSync(git)}.`);
+    for (const [name, work] of works) {
+      let most = 0;
+      const once = async () => {
+        const start = performance.now();
+        work();
+        const ms = performance.now() - start;
+        most = Math.max(most, ms);
+        return ms;
+      };
+      rows.push(await measure(name, null, runs, server, once));
+      runs.note(`${name}: the slowest of all runs took ${most.toFixed(0)} ms.`);
+    }
+    return rows;
+  } finally {
+    full.close();
+    plain.close();
   }
 }
 
@@ -173,12 +259,13 @@ function watchServer(): () => string {
   const start = performance.now();
   const loop = performance.eventLoopUtilization();
   const cpu = process.cpuUsage();
+  const commits = commitMs;
   return () => {
     const ms = performance.now() - start;
     const busyMs = performance.eventLoopUtilization(loop).active;
     const { user, system } = process.cpuUsage(cpu);
     const cpuMs = (user + system) / 1000;
-    return `${ms.toFixed(0)} ms, ${(start / 1000).toFixed(1)} s after the start. The server was busy for ${busyMs.toFixed(0)} ms of it and used ${cpuMs.toFixed(0)} ms of processor time`;
+    return `${ms.toFixed(0)} ms, ${(start / 1000).toFixed(1)} s after the start. The server was busy for ${busyMs.toFixed(0)} ms of it and used ${cpuMs.toFixed(0)} ms of processor time. Its commits took ${(commitMs - commits).toFixed(0)} ms`;
   };
 }
 
