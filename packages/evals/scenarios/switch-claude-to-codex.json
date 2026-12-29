@@ -212,8 +212,19 @@
               "client": "codex",
               "resumed": false
             }
+          },
+          {
+            "kind": "lease.taken-over",
+            "actor_id": "agent:codex:s_ana_cx",
+            "on_behalf_of": "human:ana"
+          },
+          {
+            "kind": "handoff.accepted",
+            "actor_id": "agent:codex:s_ana_cx",
+            "on_behalf_of": "human:ana"
           }
-        ]
+        ],
+        "present": ["Tests for double booking."]
       }
     },
     {
@@ -228,34 +239,6 @@
         "decision": "allow",
         "present": ["Tests for double booking."],
         "events": []
-      }
-    },
-    {
-      "id": "codex-accepts",
-      "kind": "api",
-      "client": "ana-codex",
-      "method": "POST",
-      "path": "/v1/handoffs/{{handoff}}/accept",
-      "body": {},
-      "expect": {
-        "decision": "allow",
-        "body": {
-          "/handoff/state": "accepted",
-          "/leases/0/id": "{{lease}}",
-          "/leases/0/holder": "agent:codex:s_ana_cx"
-        },
-        "events": [
-          {
-            "kind": "lease.taken-over",
-            "actor_id": "agent:codex:s_ana_cx",
-            "on_behalf_of": "human:ana"
-          },
-          {
-            "kind": "handoff.accepted",
-            "actor_id": "agent:codex:s_ana_cx",
-            "on_behalf_of": "human:ana"
-          }
-        ]
       }
     },
     {
@@ -275,16 +258,6 @@
       "expect": {
         "decision": "allow",
         "events": [
-          {
-            "kind": "tool.decided",
-            "actor_id": "agent:codex:s_ana_cx",
-            "on_behalf_of": "human:ana",
-            "data": {
-              "callId": "call_x1",
-              "decision": "deny",
-              "code": "leaseRequired"
-            }
-          },
           {
             "kind": "tool.decided",
             "actor_id": "agent:codex:s_ana_cx",
