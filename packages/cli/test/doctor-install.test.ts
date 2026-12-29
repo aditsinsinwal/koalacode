@@ -49,7 +49,7 @@ test('doctor checks the executable, asks before restoring a matching adapter and
   assert.equal(existsSync(link), false);
   assert.deepEqual(
     (await run(true, 'yes')).map((c) => c.result),
-    ['passed', 'passed', 'not_run'],
+    ['passed', 'passed', 'not_applicable'],
   );
   assert.equal(installedAdapters(cli)[0]?.version, '1.0.0');
   manifest('2.0.0');

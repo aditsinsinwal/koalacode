@@ -2,8 +2,15 @@
 
 The `koala` command, also installed as `koalacode`.
 
-Commands include `koala help`, `koala --version`, `koala init`, `koala join`, `koala uninstall`,
-`koala revoke`, `koala export`, `koala forget`, `koala dashboard` and `koala settings retention`.
+`koala help` lists every command, and `koala help <command>` explains one. `koala --version` prints
+the version. The commands are:
+
+- **Setup:** `init`, `join`, `uninstall` and `doctor`.
+- **The room:** `status`, `brief`, `goal`, `decisions` and `tasks`.
+- **Work:** `task`, which starts and finishes a task in its own worktree, and `claim` and `release`.
+- **People:** `approve`, `deny`, `handoff`, `nudge` and `watch`.
+- **Owners:** `revoke`, `export`, `forget` and `settings retention`. `dashboard` is for every member.
+
 The full list of names is in [D-203](../../docs/decisions/D-203-cli-names.md).
 
 ## Creating a room

@@ -901,13 +901,13 @@ second line. The mark is there because the sentence can repeat names and globs t
 
 `koala doctor` prints one line per check, with its next step in the same line. It exits with the
 most serious exit code among them, so **the exit code is what tells you whether to act**: 0 means
-nothing needs you. A good setup still prints three lines with a next step: "koalacode has no Codex
-adapter yet" twice, and "Claude Code hook registration was not checked". Those are checks that were
-not run, not failures. `koala doctor --json` gives each check's `result`: `passed`, `failed`,
-`not_run` or `not_applicable`, and an `exit` on each check that needs you. Act on any line whose
-`result` is `failed`, and on any line with an `exit`, whenever the exit code is not 0. A repository
-that has not joined is the example: "You are not signed in to this room." is `not_run` with
-`"exit": 4`, no line is `failed`, and `koala doctor` exits with 4.
+nothing needs you. A good setup still prints two lines with a next step: "The Codex hook was not
+tested" and "Claude Code hook registration was not checked". Those are checks that were not run, not
+failures. `koala doctor --json` gives each check's `result`: `passed`, `failed`, `not_run` or
+`not_applicable`, and an `exit` on each check that needs you. Act on any line whose `result` is
+`failed`, and on any line with an `exit`, whenever the exit code is not 0. A repository that has not
+joined is the example: "You are not signed in to this room." is `not_run` with `"exit": 4`, no line
+is `failed`, and `koala doctor` exits with 4.
 
 > The koala command on PATH is missing or does not point to this installation ({version}).
 
@@ -930,11 +930,13 @@ that has not joined is the example: "You are not signed in to this room." is `no
 link and asks first. The dry run has 2 seconds: on a very busy computer it can fail although the
 install is fine, so run `koala doctor` again before reinstalling.
 
-> koalacode has no Codex adapter yet. Check the release notes for Codex support.
+> The Codex hook was not tested, because the dry run only covers the Claude Code handler.
 
-**Cause:** `koala doctor` does not test the Codex hooks yet, so it prints this twice, for the
-adapter and for its hooks, even when Codex is set up. This is `not_run`, not a failure.
-**Fix:** none needed. If you use Codex, check `/hooks` in Codex instead.
+> Run /hooks in Codex to check that the koalacode hooks are listed and accepted.
+
+**Cause:** `koala doctor` checks that the Codex adapter package is present, but its dry run tests
+only the Claude Code hook handler. This is `not_run`, not a failure. **Fix:** none needed. If you
+use Codex, run `/hooks` in Codex as the message says.
 
 > Claude Code hook registration was not checked because the dry run only tests the package handler. Use /hooks in Claude Code to confirm koalacode is registered before relying on it.
 

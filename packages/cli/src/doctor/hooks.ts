@@ -72,8 +72,9 @@ export async function checkHooks(
       return {
         step,
         result: 'not_run',
-        message: 'koalacode has no Codex adapter yet.',
-        next: 'Check the release notes for Codex support.',
+        message:
+          'The Codex hook was not tested, because the dry run only covers the Claude Code handler.',
+        next: 'Run /hooks in Codex to check that the koalacode hooks are listed and accepted.',
       };
     }
     if (fires(entry, context.timeoutMs)) {

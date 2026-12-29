@@ -1,7 +1,6 @@
 # Glossary
 
-> **koalacode is not usable yet.** These terms come from the [brief](brief.md) and the
-> [server API](api-v1.md).
+These terms come from the [brief](brief.md) and the [server API](api-v1.md).
 
 See also [how it works](how-it-works.md).
 
@@ -80,7 +79,8 @@ only.
 - **Hash-chained log:** a log where each entry carries a fingerprint of the one before, so that
   changes to past entries can be noticed. It does not protect against the person who runs the
   server.
-- **Audit:** `koala audit`, which looks for changes to the project that the log does not explain.
+- **Audit:** looking for changes to the project that the log does not explain. No command does this
+  yet. A `koala audit` is planned.
 - **Retention:** how long things are kept. The owner must choose it, separately for the event log and
   for shared notes: a number of days, or until deleted.
 
