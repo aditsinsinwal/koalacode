@@ -1,5 +1,6 @@
 /**
- * KC-211. KC-240. KC-265. KC-267. The `koala` command framework: commands, flags, output and exit codes.
+ * KC-211. KC-240. KC-265. KC-267. KC-291. The `koala` command framework: commands, flags, output
+ * and exit codes.
  *
  * Purity: I/O through the `Io` it is given.
  * Reads: the arguments, the environment it is given, and this package's manifest.
@@ -9,6 +10,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
+import { connectCommand } from './connect.ts';
 import { dashboardCommand } from './dashboard.ts';
 import { decideCommands } from './decide.ts';
 import { doctorCommand } from './doctor.ts';
@@ -189,6 +191,7 @@ function helpCommand(commands: () => readonly Command[]): Command {
 export const COMMANDS: readonly Command[] = [
   initCommand,
   joinCommand,
+  connectCommand,
   uninstallCommand,
   doctorCommand,
   revokeCommand,

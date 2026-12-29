@@ -1,5 +1,5 @@
 /**
- * KC-231. The parts of setting up a computer that `join` and, later, `init` share.
+ * KC-231. KC-291. The parts of setting up a computer that `join` and, later, `init` share.
  *
  * Purity: I/O. Looks for programs on PATH. It starts no agent client and reads none of their files.
  * Reads: PATH from the environment it is given.
@@ -9,10 +9,10 @@ import { findProgram } from './config/tool.ts';
 
 export const SERVICE_NAME = 'koalacode';
 
-/** `not_run` and `not_applicable` as in brief §12. */
+/** Check results as in brief §12. */
 export interface Step {
   step: string;
-  result: 'not_run' | 'not_applicable';
+  result: 'passed' | 'failed' | 'not_run' | 'not_applicable';
   reason: string;
 }
 
@@ -25,13 +25,17 @@ export function detectClients(env: NodeJS.ProcessEnv) {
   return CLIENTS.map((c) => ({ ...c, found: findProgram(c.program, env) !== undefined }));
 }
 
+/** What `koala join` leaves to do. Claude Code is connected by `koala connect claude-code`. */
 export function remainingSteps(env: NodeJS.ProcessEnv): Step[] {
   const adapters: Step[] = detectClients(env).map(({ program, name, found }) =>
     found
       ? {
           step: `${program} adapter`,
           result: 'not_run',
-          reason: `${name} was found, but its adapter cannot be installed yet. Nothing in it was changed.`,
+          reason:
+            program === 'claude'
+              ? `${name} was found. Run \`koala connect claude-code\` to install the koalacode plugin in it. Nothing in it was changed.`
+              : `${name} was found, but its adapter cannot be installed yet. Nothing in it was changed.`,
         }
       : {
           step: `${program} adapter`,

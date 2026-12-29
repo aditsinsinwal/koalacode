@@ -614,7 +614,8 @@ reserved (<https://code.claude.com/docs/en/plugins/marketplace-reference>).
   `${CLAUDE_PLUGIN_DATA}` (persists across updates), `${CLAUDE_PROJECT_DIR}`,
   `${user_config.KEY}`.
 - Most marketplace plugins are copied to a cache, where files outside the plugin folder are not
-  available. Some local-path ones load in place. The koalacode plugin must be self-contained.
+  available. Some local-path ones load in place. The koalacode plugin is not self-contained, so it
+  is installed only from a local folder, where it loads in place (see below).
 - Sensitive `userConfig` values go to Claude Code's credential store. **koalacode:** do not use
   `userConfig` for the room token. The CLI keeps it (brief §9).
 
@@ -660,6 +661,33 @@ A local marketplace is `.claude-plugin/marketplace.json`:
   "plugins": [{ "name": "koala", "source": "./plugins/koala" }]
 }
 ```
+
+### What `koala connect claude-code` relies on (KC-291)
+
+Sources: <https://code.claude.com/docs/en/plugins/cli-reference>,
+<https://code.claude.com/docs/en/plugins/loading>,
+<https://code.claude.com/docs/en/plugins/marketplace-reference>, and `claude plugin <command> --help`
+in Claude Code 2.1.358 (checked 2026-12-29). Nothing was installed to check them.
+
+- **In place, not copied.** A plugin whose marketplace was added from a local folder, and whose
+  `source` is a relative path in it, loads from that folder: `${CLAUDE_PLUGIN_ROOT}` is the folder in
+  the checkout, and edits apply at the next session or `/reload-plugins`, with no version bump. Every
+  other marketplace plugin is copied to `~/.claude/plugins/cache/<marketplace>/<plugin>/<version>/`.
+  The koalacode plugin's `.mcp.json` reaches outside its folder, so only the in-place install works.
+- **The marketplace file.** `packages/adapter-claude-code/.claude-plugin/marketplace.json`, with the
+  required `name`, `owner.name` and `plugins`. A relative `source` starts with `./`, resolves from
+  the folder that holds `.claude-plugin/`, and may not contain `..`.
+- **Commands.** `claude plugin marketplace add <folder> --scope user --json` and
+  `claude plugin install koala@koalacode --scope user --json`. Adding a marketplace that is already
+  there, or installing a plugin already installed at that scope, succeeds and changes nothing.
+  `--json` prints one JSON result line; its `message` says what failed. Exit code 0 is success, 1 is
+  failure. `--json` on these commands needs 2.1.287 or later, below the floor in §1.
+- **Reading the state.** `claude plugin list --json` prints an array of objects with `id`
+  (`koala@koalacode`), `version`, `scope`, `enabled` and `installPath`, and `readFromFolder` for a
+  plugin loaded in place (2.1.289 or later). `claude plugin marketplace list --json` prints an array
+  of `name`, `source` (`directory` for a folder) and `installLocation`, with `path` for a folder.
+- **Undo.** `claude plugin uninstall koala@koalacode --scope user`, then
+  `claude plugin marketplace remove koalacode`, which also uninstalls that marketplace's plugins.
 
 ## 7. MCP servers
 
@@ -884,6 +912,10 @@ Never dump the whole environment into a log. Hooks inherit Claude Code's environ
 | plugin install and marketplace | `claude plugin ...` commands                                                               |
 | MCP server, if not bundled     | the plugin's `.mcp.json`, or `claude mcp add`. Never edit `~/.claude.json` directly        |
 | status line                    | the `statusLine` key in `~/.claude/settings.json` or `.claude/settings.json`, with consent |
+
+`koala connect claude-code` uses only the first row: it runs `claude plugin marketplace add` and
+`claude plugin install` with an argument list and no shell, and reads `claude plugin list --json`.
+`koala doctor` reads a cached copy's plugin files only to compare them with the checkout.
 
 A settings file can hold secrets in `env`. Change only koalacode's own key, keep everything else, and
 never print the file.
