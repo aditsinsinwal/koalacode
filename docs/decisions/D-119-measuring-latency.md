@@ -19,6 +19,9 @@ measures from the start of the hook's command to its exit. The size of the room 
    hook is slow in each round, and a busy computer usually isn't busy in each. The table shows p95 of every round that missed.
    An error or a missing sample is never measured again. CI showed why: with 200 runs, one of its Macs gave 162 ms for one
    hook and 118 to 149 ms for the others, while Ubuntu gave 104 to 117 ms for all.
+   **The next round starts only after everything else was measured** (KC-154), in a new room of the same size. At first the rounds
+   followed one another within a minute, so one busy spell could cover all three. That happened on #147, which doesn't touch the
+   hooks: the first hook gave 263, 172 and 165 ms, and the same hook in the full room, about a minute later, 93 ms.
 5. **Every answer is checked.** A run that crashed, or whose answer is wrong or missing, is an error and not a sample, and one error
    fails the bench. This is stricter than KM-07: a hook that gave up on the room after 800 ms is an error too, because its answer is
    the same as for an allowed call. A run that doesn't count is not checked. With too few samples the value is `unknown`, which fails too.

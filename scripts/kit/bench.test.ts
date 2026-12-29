@@ -1,5 +1,5 @@
 /**
- * KC-115. The bench runs the real hooks against a real server, and doesn't believe a hook that is wrong
+ * KC-115, KC-154. The bench runs the real hooks against a real server, and doesn't believe a hook that is wrong
  * (D-119). I/O in a temporary folder and on loopback, with synthetic data. No keychain.
  */
 import assert from 'node:assert/strict';
@@ -190,10 +190,12 @@ test('a slow server fails the bench', async () => {
   // A target as long as the delay, because a hook asks twice in its first run. On a busy computer a
   // longer delay takes it past the 800 ms after which it gives up.
   const delayMs = 100;
-  const hooks = HOOKS.filter(({ event }) => event === 'PreToolUse').map((hook) => ({
-    ...hook,
-    targetMs: delayMs,
-  }));
+  const log = join(base, 'order.txt');
+  const hooks = HOOKS.filter(({ event }) => event === 'PreToolUse').map((hook) => {
+    const note = `import { appendFileSync } from 'node:fs'; appendFileSync(${JSON.stringify(log)}, '${hook.client}\\n');`;
+    const args = ['--import', `data:text/javascript,${encodeURIComponent(note)}`, ...hook.args];
+    return { ...hook, args, targetMs: delayMs };
+  });
   const rows = await calmBench({ ...quick, delayMs, hooks });
   const slow = targeted(rows);
   assert.equal(slow.length, 2);
@@ -202,6 +204,10 @@ test('a slow server fails the bench', async () => {
     assert.ok(row.p95 !== null && row.p95 >= delayMs, row.name);
     assert.match(row.reason, /earlier rounds: [\d.]+, [\d.]+$/, 'it had three rounds');
   }
+  // A round comes after every other hook had its own, so that one busy spell doesn't cover them all.
+  const order = readFileSync(log, 'utf8').trim().split('\n').slice(-6);
+  const [first, second] = hooks.map(({ client }) => client);
+  assert.deepEqual(order, [first, second, first, second, first, second]);
   // The start of a hook can take that long too. The server's own time can't, without the delay.
   const decide = rows.find(({ name }) => name === 'tiny server decide');
   assert.ok((decide?.p95 ?? 0) >= delayMs, `${decide?.p95} ms`);
