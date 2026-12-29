@@ -1,5 +1,5 @@
 /**
- * KC-001, KC-004, KC-109. Guard rules for shell commands and git pushes.
+ * KC-001, KC-004, KC-109, KC-153. Guard rules for shell commands and git pushes.
  *
  * Purity: pure. No I/O, clock or randomness. Everything about the machine arrives in
  * GuardContext, and the functions never throw.
@@ -240,11 +240,17 @@ function unwrap(command: Word[], names: readonly string[] = COMMANDS): Word[] {
 interface ScriptContext extends GuardContext {
   /** The whole command names a GraphQL merge. The query may be in a heredoc or a variable. */
   namesMerge: boolean;
+  /** The same for a GraphQL mutation that moves, writes to or deletes a branch. */
+  namesBranchChange: boolean;
 }
 
 /** Decide whether a shell command may run. */
 export function checkCommand(command: string, context: GuardContext): Verdict {
-  return checkScript(command, { ...context, namesMerge: MERGE_MUTATION.test(command) }, 0);
+  const names = {
+    namesMerge: MERGE_MUTATION.test(command),
+    namesBranchChange: BRANCH_MUTATION.test(command),
+  };
+  return checkScript(command, { ...context, ...names }, 0);
 }
 
 const nestedTooDeeply = () =>
@@ -298,7 +304,7 @@ function checkSimpleCommand(
   const args = words.slice(1);
   if (name === 'git') return checkGit(args, cwd, context);
   if (name === 'rm') return checkRemove(args, cwd, context, runsXargs(raw));
-  if (name === 'gh') return checkGh(args, context.namesMerge);
+  if (name === 'gh') return checkGh(args, context);
   const script = scriptOf(words);
   if (script === undefined) return OK;
   return checkScript(script, { ...context, cwd: cwd ?? '/' }, depth + 1);
@@ -409,15 +415,20 @@ const PUSH_FLAGS_WITH_VALUE = new Set([
   '--exec',
 ]);
 
-function checkPush(args: Word[], dir: string | undefined, context: GuardContext): Verdict {
-  const force = deny(
+const forceDenied = () =>
+  deny(
     'forcePush',
     'Force pushes are blocked. To update a pushed branch, merge `origin/main` into it and push normally.',
   );
-  const main = deny(
+const mainDenied = () =>
+  deny(
     'pushToMain',
     `Pushes to \`${PROTECTED}\` are blocked. Push a \`<lane>/KC-nnn-short-name\` branch and open a draft PR.`,
   );
+
+function checkPush(args: Word[], dir: string | undefined, context: GuardContext): Verdict {
+  const force = forceDenied();
+  const main = mainDenied();
   const positional: Word[] = [];
   let deleting = false;
   for (let i = 0; i < args.length; i++) {
@@ -458,14 +469,13 @@ function namesMain(target: string): boolean {
 
 const mergeDenied = () => deny('mergePullRequest', 'Only the owner merges pull requests.');
 
-function checkGh(args: Word[], namesMerge: boolean): Verdict {
+function checkGh(args: Word[], context: ScriptContext): Verdict {
   const positional: string[] = [];
   for (let i = 0; i < args.length; i++) {
     const text = (args[i] as Word).text;
     if (text === '-R' || text === '--repo') i++;
     else if (!text.startsWith('-')) {
-      if (positional.length === 0 && text === 'api')
-        return checkGhApi(args.slice(i + 1), namesMerge);
+      if (positional.length === 0 && text === 'api') return checkGhApi(args.slice(i + 1), context);
       positional.push(text);
     }
   }
@@ -478,9 +488,12 @@ const API_OPTION =
 const API_BODY = new Set(['f', 'F', 'field', 'raw-field', 'input']);
 const GRAPHQL = /(?:^|\/)graphql\/?$/i;
 const MERGE_MUTATION = /mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest|mergeBranch/;
+/** All of them are blocked: the branch can be an id or a variable, so it may be `main`. */
+const BRANCH_MUTATION = /\b(?:createCommitOnBranch|updateRefs?|deleteRef)\b/;
 
-function checkGhApi(args: Word[], namesMerge: boolean): Verdict {
+function checkGhApi(args: Word[], context: ScriptContext): Verdict {
   const endpoints: string[] = [];
+  const fields: string[] = [];
   let method = '';
   let hasBody = false;
   for (let i = 0; i < args.length; i++) {
@@ -491,7 +504,10 @@ function checkGhApi(args: Word[], namesMerge: boolean): Verdict {
       const attached = text.slice(option[0].length);
       const value = attached || text.endsWith('=') ? attached : args[++i]?.text;
       if (name === 'X' || name === 'method') method = (value ?? '').toUpperCase();
-      if (API_BODY.has(name)) hasBody = true;
+      if (API_BODY.has(name)) {
+        hasBody = true;
+        if (name !== 'input') fields.push(value ?? '');
+      }
     } else if (!text.startsWith('-')) {
       endpoints.push(text.split(/[?#]/)[0] ?? '');
     }
@@ -502,9 +518,34 @@ function checkGhApi(args: Word[], namesMerge: boolean): Verdict {
     (path) =>
       (method === 'PUT' && /(?:^|\/)pulls\/[^/]*\/merge\/?$/i.test(path)) ||
       (method === 'POST' && /\/merges\/?$/i.test(path) && /(?:^|\/)repos\//i.test(path)) ||
-      (GRAPHQL.test(path) && (namesMerge || args.some((a) => MERGE_MUTATION.test(a.text)))),
+      (GRAPHQL.test(path) && (context.namesMerge || args.some((a) => MERGE_MUTATION.test(a.text)))),
   );
-  return merges ? mergeDenied() : OK;
+  if (merges) return mergeDenied();
+  return method === 'GET' ? OK : checkApiBranch(endpoints, fields, args, context);
+}
+
+/** Changes to a branch through the API, which the `pre-push` hook never sees. */
+function checkApiBranch(
+  endpoints: string[],
+  fields: string[],
+  args: Word[],
+  context: ScriptContext,
+): Verdict {
+  const branch = fields.find((field) => field.startsWith('branch='))?.slice('branch='.length);
+  const changesMain = endpoints.some(
+    (path) =>
+      /(?:^|\/)git\/refs\/heads\/main\/?$/.test(path) ||
+      /(?:^|\/)branches\/main\/rename\/?$/.test(path) ||
+      // GitHub commits a file to the default branch unless another one is named.
+      (/(?:^|\/)contents\//.test(path) && (branch === undefined || namesMain(branch))) ||
+      (GRAPHQL.test(path) &&
+        (context.namesBranchChange || args.some((a) => BRANCH_MUTATION.test(a.text)))),
+  );
+  if (changesMain) return mainDenied();
+  const forces = fields.includes('force=true');
+  return forces && endpoints.some((path) => /(?:^|\/)git\/refs\/heads\//.test(path))
+    ? forceDenied()
+    : OK;
 }
 
 function checkRemove(
