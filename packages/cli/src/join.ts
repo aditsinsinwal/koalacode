@@ -1,16 +1,17 @@
 /**
- * KC-231. Issue #68. Issue #132. `koala join [<invite-link>]`, and `koala uninstall`, which removes
- * what `join` added. Without the link, `join` asks for it at a terminal without showing it.
+ * KC-231. Issue #68. Issue #132. KC-291. `koala join [<invite-link>]`, and `koala uninstall`, which
+ * removes what `join` added. Without the link, `join` asks for it at a terminal without showing it.
+ * After joining, it offers to connect Claude Code through `./connect.ts`, and asks first.
  *
  * Purity: I/O. Calls the server named in the link, and saves through `./config`.
  * Reads: the link, as an argument or typed, and koalacode's own files and keychain entries. Never
- * anything of Claude Code's or Codex's.
+ * a file of Claude Code's or Codex's: only Claude Code's own plugin commands change Claude Code.
  *
  * The invite code and the token are never put in output or errors.
  */
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import type { Command, Outcome } from './cli.ts';
+import type { Command, Context, Outcome } from './cli.ts';
 import { createClient } from './client/index.ts';
 import {
   loadConnection,
@@ -20,9 +21,10 @@ import {
   saveConnection,
 } from './config/index.ts';
 import { findKeychain } from './config/keychain.ts';
+import { connectClaudeCode } from './connect.ts';
 import { localError, roomError, usageError } from './errors.ts';
 import { parseInvite } from './invite.ts';
-import { bullets, describeStore, remainingSteps } from './setup.ts';
+import { bullets, describeStore, remainingSteps, type Step } from './setup.ts';
 
 /** A person is waiting, so this is longer than a hook's deadline. */
 const TIMEOUT_MS = 10_000;
@@ -34,15 +36,49 @@ const isObject = (value: unknown): value is Record<string, unknown> =>
 const yes = { type: 'boolean', description: 'Make the changes without asking.' } as const;
 const unchanged = (value: object): Outcome => ({ ok: true, value, text: 'Nothing was changed.' });
 
+/**
+ * Offers `koala connect claude-code` once the room is joined. `--connect` answers yes. Without a
+ * terminal or the flag it is left as a step to do, and nothing in Claude Code changes.
+ */
+async function connectStep(context: Context, step: Step): Promise<{ step: Step; text?: string }> {
+  if (!context.prompt.interactive && context.flags['connect'] !== true) return { step };
+  const outcome = await connectClaudeCode(context, { flag: 'connect' });
+  const later = 'Run `koala connect claude-code` to connect it.';
+  if (!outcome.ok) {
+    const { code, message, next } = outcome.error;
+    return code === 'usage'
+      ? { step: { ...step, reason: `It was not connected. ${later}` } }
+      : { step: { ...step, result: 'failed', reason: `${message} ${next}` } };
+  }
+  if (!('value' in outcome)) return { step };
+  const value = outcome.value as { connected?: unknown };
+  if (value.connected === true) {
+    const reason = 'Claude Code loads the koalacode plugin from this checkout.';
+    return { step: { ...step, result: 'passed', reason }, text: outcome.text };
+  }
+  if (outcome.exit === undefined) {
+    return { step: { ...step, reason: `You chose not to connect it. ${later}` } };
+  }
+  const reason = 'It is not connected yet: see above.';
+  return { step: { ...step, result: 'failed', reason }, text: outcome.text };
+}
+
 export const joinCommand: Command = {
   name: 'join',
   summary: 'Join a room: koala join, which asks for the invite link, or koala join <invite-link>.',
-  flags: { yes },
+  flags: {
+    yes,
+    connect: {
+      type: 'boolean',
+      description: 'Also connect Claude Code after joining, without asking.',
+    },
+  },
   maxArgs: 1,
   secretArgs: true,
   talksToRoom: true,
   peopleOnly: true,
-  run: async ({ env, cwd, args, prompt, timeoutMs }) => {
+  run: async (context) => {
+    const { env, cwd, args, prompt, timeoutMs } = context;
     if (args[0] === undefined && !prompt.interactive) {
       return {
         ok: false,
@@ -77,7 +113,7 @@ export const joinCommand: Command = {
       ...(current.ok
         ? [`This replaces your connection to "${current.value.room.name}" for this repository.`]
         : []),
-      'Nothing in Claude Code or Codex is changed.',
+      'Nothing in Claude Code or Codex is changed by joining.',
     ];
     const agreed = await prompt.confirm(
       'yes',
@@ -135,6 +171,15 @@ export const joinCommand: Command = {
     const role = /^[a-z-]{1,32}$/.test(String(member['role'])) ? String(member['role']) : 'unknown';
     const { tokenStore } = saved.value;
     const steps = remainingSteps(env);
+    const shown: string[] = [];
+    const at = steps.findIndex((s) => s.step === 'claude adapter' && s.result === 'not_run');
+    const claude = steps[at];
+    if (claude) {
+      const connected = await connectStep(context, claude);
+      steps[at] = connected.step;
+      if (connected.text) shown.push(connected.text);
+    }
+    const left = steps.filter((s) => s.result !== 'passed');
     const where =
       tokenStore === 'file'
         ? `The token is in a file only you can read: ${store.value.tokenFile}`
@@ -152,7 +197,8 @@ export const joinCommand: Command = {
       text: [
         `You joined "${String(room['name'])}" as ${String(member['name'])} (${role}).`,
         where,
-        `Not done:\n${bullets(steps.map((s) => `${s.step}: ${s.result}. ${s.reason}`))}`,
+        ...shown,
+        `Not done:\n${bullets(left.map((s) => `${s.step}: ${s.result}. ${s.reason}`))}`,
       ].join('\n'),
     };
   },

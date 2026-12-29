@@ -14,6 +14,7 @@ Your agent sees both on one line. A test checks that every quote here is still i
 - [Exit codes](#exit-codes)
 - [Setting up a room: `koala init`](#setting-up-a-room-koala-init)
 - [Joining: `koala join`](#joining-koala-join)
+- [Connecting Claude Code: `koala connect`](#connecting-claude-code-koala-connect)
 - [This computer and this folder](#this-computer-and-this-folder)
   - [A lost or exposed token](#a-lost-or-exposed-token)
 - [Typing a command](#typing-a-command)
@@ -195,6 +196,68 @@ of them is older. **Fix:** update both to the same release, then ask for a new l
 > Check the invite link and try again.
 
 **Cause:** a value from the server could not be saved safely. **Fix:** as above.
+
+> You chose not to connect it. Run `koala connect claude-code` to connect it.
+
+**Cause:** you answered no when `koala join` offered to connect Claude Code. **Fix:** none needed.
+Run `koala connect claude-code` when you want it, or start Claude Code with `--plugin-dir` as the
+quick start shows.
+
+## Connecting Claude Code: `koala connect`
+
+`koala connect claude-code --dry-run` prints the commands it would run, and runs none. Every error
+here, apart from a command that failed while changing something, leaves Claude Code as it was.
+
+> Claude Code was not found on PATH.
+
+> Install Claude Code {version} or later, check that `claude --version` works in this terminal, then try again.
+
+**Cause:** there is no `claude` program on an absolute `PATH` entry in this terminal. **Fix:**
+install Claude Code, or open a terminal where `claude --version` works.
+
+> Claude Code {version} is too old for koalacode, which needs {version} or later.
+
+> Update Claude Code, then try again. Nothing was changed.
+
+**Cause:** older versions let a call through when a hook crashes or hangs. **Fix:** update Claude
+Code.
+
+> `{command}` did not print a version koalacode can read.
+
+> Check that `claude --version` works in this terminal, then try again. Nothing was changed.
+
+> Check that Claude Code is up to date and that this command works in your terminal, then try again. Nothing was changed.
+
+**Cause:** `claude` failed, or printed something koala cannot read. The line before the step names
+the command, and what Claude Code said when it failed. **Fix:** run that command yourself to see
+why.
+
+> Fix what Claude Code said, then run `koala connect claude-code` again.
+
+**Cause:** `claude plugin marketplace add` or `claude plugin install` failed. The line before it
+quotes Claude Code, and the step says which command ran first. **Fix:** fix what Claude Code said
+and run it again: what is already done is skipped. To remove what was added, run the two commands
+the step ends with.
+
+> Claude Code already has a marketplace named {name} that is not this checkout: {folder}
+
+> If it is an old checkout, run `{command}`, which also uninstalls its plugin, then try again. Nothing was changed.
+
+**Cause:** a marketplace called `koalacode` was added from another clone, a moved one, or not from a
+folder. koala never replaces it. **Fix:** if it is yours and old, run
+`claude plugin marketplace remove koalacode`, then `koala connect claude-code` again.
+
+> This koalacode checkout's Claude Code plugin is missing or incomplete.
+
+> Run `git status` and `npm ci` in the koalacode checkout, then try again.
+
+**Cause:** files under `packages/adapter-claude-code` are missing. **Fix:** restore them with git.
+
+> `koala connect` cannot connect Codex yet.
+
+> Name the client to connect.
+
+**Fix:** run `koala connect claude-code`. Set up Codex by hand, as its quick start shows.
 
 ## This computer and this folder
 
@@ -939,6 +1002,57 @@ only the Claude Code hook handler. This is `not_run`, not a failure. **Fix:** no
 use Codex, run `/hooks` in Codex as the message says.
 
 > Claude Code hook registration was not checked because the dry run only tests the package handler. Use /hooks in Claude Code to confirm koalacode is registered before relying on it.
+
+> Claude Code loads the koalacode plugin ({id}, {scope} scope) from this checkout: {folder}
+
+**Cause:** the plugin is connected. This line passes. **Fix:** none needed.
+
+> Claude Code was not found, so its plugin was not checked.
+
+**Cause:** no `claude` on `PATH`. This is `not_applicable`. **Fix:** none needed if you do not use
+Claude Code.
+
+> The koalacode plugin ({id}) is not installed in Claude Code.
+
+> Run `koala connect claude-code`, or start Claude Code with `--plugin-dir` as the quick start shows.
+
+**Fix:** run `koala connect claude-code`. If you start Claude Code with `--plugin-dir` instead, this
+line fails although the plugin loads, and you can ignore it.
+
+> The koalacode plugin ({id}) is installed in Claude Code but turned off.
+
+> If it stays off, a project's settings or your organization's turn it off.
+
+**Fix:** run `claude plugin enable koala@koalacode`.
+
+> Claude Code loads the koalacode plugin from another folder, not from this checkout: {folder}
+
+> Claude Code loads a copy of the koalacode plugin that differs from this checkout, so it is probably older: {folder}
+
+> Claude Code loads a copy of the koalacode plugin that does not follow this checkout and cannot start the koala MCP server: {folder}
+
+**Cause:** the plugin was installed from another clone, or from a marketplace that copies it into
+Claude Code's cache. A copy cannot start the koala MCP server, and does not change when you pull.
+**Fix:** run `claude plugin marketplace remove koalacode`, which also uninstalls its plugin, then
+`koala connect claude-code` in this checkout.
+
+> Claude Code lists the koalacode plugin ({id}) but does not say where it loads it from.
+
+> Check that Claude Code is up to date, then run `koala doctor` again.
+
+> The Claude Code plugin was not checked, because `claude --version` gave no version.
+
+> The Claude Code plugin was not checked, because `{command}` failed.
+
+**Cause:** an older Claude Code, or one that cannot run in this terminal. **Fix:** update Claude
+Code and check that `claude plugin list --json` works.
+
+> Another plugin named {name} is also on: {ids}. Only one of them runs its hooks.
+
+> Run `claude plugin disable <id>` for the one you do not use.
+
+**Cause:** two plugins called `koala` are enabled, so only one of them runs its hooks.
+**Fix:** disable the one that is not `koala@koalacode`.
 
 > The room token file is missing or unsafe.
 

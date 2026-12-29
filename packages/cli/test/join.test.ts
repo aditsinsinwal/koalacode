@@ -1,7 +1,7 @@
 /**
- * KC-231. `koala join` and `koala uninstall`, against the stub server.
+ * KC-231. KC-291. `koala join` and `koala uninstall`, against the stub server.
  *
- * Purity: I/O. A temporary HOME, fake keychain tools and loopback only.
+ * Purity: I/O. A temporary HOME, fake keychain and `claude` tools, and loopback only.
  * Reads: only its fixtures.
  */
 import assert from 'node:assert/strict';
@@ -12,6 +12,7 @@ import { type Io, run } from '../src/cli.ts';
 import { loadConnection } from '../src/config/index.ts';
 import { parseInvite } from '../src/invite.ts';
 import { detectSession } from '../src/session.ts';
+import { fakeClaude } from './fake-claude.ts';
 import { sandbox, TOKEN } from './sandbox.ts';
 import { startStub } from './stub-server.ts';
 
@@ -178,6 +179,36 @@ describe('koala join', () => {
       ],
     );
     noSecrets(result.all);
+  });
+
+  test('connects Claude Code with --connect, and only then', async () => {
+    const claude = fakeClaude(box);
+    const result = await koala(['join', link(), '--yes', '--connect', '--json']);
+    assert.equal(result.exit, 0, result.stderr);
+    const { steps } = JSON.parse(result.stdout) as { steps: { step: string; result: string }[] };
+    assert.deepEqual(steps[0], {
+      step: 'claude adapter',
+      result: 'passed',
+      reason: 'Claude Code loads the koalacode plugin from this checkout.',
+    });
+    assert.equal(claude.state().plugins.length, 1);
+    noSecrets(result.all);
+  });
+
+  test('asks before connecting Claude Code, and a no changes nothing in it', async () => {
+    const claude = fakeClaude(box);
+    const replies = ['y', 'n'];
+    const ask = async (question: string) => {
+      asked.push(question);
+      return replies.shift() ?? null;
+    };
+    const result = await koala(['join', link()], { ask });
+    assert.equal(result.exit, 0, result.stderr);
+    assert.equal(asked.length, 2);
+    assert.match(asked[1] ?? '', /claude plugin marketplace add/);
+    assert.match(result.stdout, /claude adapter: not_run\. You chose not to connect it\./);
+    assert.equal(claude.state().marketplaces.length, 0);
+    assert.ok(connection().ok);
   });
 
   test('is refused inside an agent session, before anything is sent', async () => {

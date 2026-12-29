@@ -1,0 +1,11 @@
+{
+  "name": "koalacode",
+  "owner": { "name": "koalacode contributors" },
+  "plugins": [
+    {
+      "name": "koala",
+      "source": "./plugin",
+      "description": "koalacode room coordination. Works with Claude Code."
+    }
+  ]
+}
