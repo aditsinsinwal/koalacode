@@ -4,21 +4,23 @@ A multiplayer layer for Claude Code and Codex. A small team works on one project
 memory, roles, file leases, approvals and handoffs, while each person stays on their own
 subscription.
 
-> **Status: early development.** You can try it from a clone. It isn't published as a package, and
-> parts of the plan in [docs/brief.md](docs/brief.md) are still missing.
+> **Status: early development.** You can try it from a clone. See [what is still missing](#still-missing).
 
 koalacode works with Claude Code and Codex. It is not affiliated with or endorsed by Anthropic or
 OpenAI.
 
-## What it will do
+## What it does
 
 - **Shared project memory.** Every member's agent starts from the same goal, decisions, tasks and
   handoffs.
-- **Leases.** Two agents never edit the same files at once.
-- **Roles and approvals.** Each agent is held to its member's role, and risky actions wait for
-  another member.
-- **Attribution.** Every event records who asked and which agent acted.
-- **Switching tools.** Move work from Claude Code to Codex, or back, with its context.
+- **Claims on files.** An agent claims files before it edits them. While the claim lasts, the hooks
+  refuse edits to those files by other members' agents.
+- **Roles and approvals.** Each agent is held to its member's role, and risky actions wait for a
+  person's approval.
+- **Attribution.** The room's log records who asked and which agent acted.
+- **Handoffs.** Pass work to another member, or from your Claude Code to your Codex and back, with
+  what is done, what remains and the open questions.
+- **A dashboard** in the browser, and the `koala` command for the terminal.
 
 ## How it works
 
@@ -31,8 +33,8 @@ for room terms.
 
 ## Quick start
 
-You need Node 22.18 or later, git, and your own Claude Code or Codex. Joining a room doesn't connect
-your agent to it yet, so the quick starts show how to do that by hand.
+You need Node 22.18 or later, git, and your own Claude Code or Codex. koalacode is tested on macOS and
+Ubuntu.
 
 - [Quick start for Claude Code](docs/quickstart-claude-code.md)
 - [Quick start for Codex](docs/quickstart-codex.md)
@@ -40,11 +42,32 @@ your agent to it yet, so the quick starts show how to do that by hand.
 Both begin with creating a room, which one person does once. If a step prints an error, look it up in
 [troubleshooting](docs/troubleshooting.md).
 
-If a member's token is lost or exposed, an owner can run `koala revoke <member>`. It cancels that
-member's tokens and prints a new invite link for them.
+## Running a room
+
+These commands are for owners, except the last two.
+
+| Command                     | What it does                                                             |
+| --------------------------- | ------------------------------------------------------------------------ |
+| `koala revoke <member>`     | cancels a lost or exposed token and prints a new invite link             |
+| `koala settings retention`  | shows or changes how long the room keeps data                            |
+| `koala export --out <file>` | saves the whole room as JSON, private items and nudges included          |
+| `koala forget <member>`     | removes a member's access and name, and deletes what they wrote for good |
+| `koala dashboard`           | prints a link that signs your browser in to the dashboard                |
+| `koala watch`               | notifies you about approvals and handoffs that wait for you              |
 
 The server deletes data once it is older than the retention the owner chose, open tasks and handoffs
-included. Only a backup of the server's data can bring it back.
+included. Only a backup of the server's data can bring it back. Run `koala help` for all
+commands, or see the [command's own guide](packages/cli/README.md).
+
+## Still missing
+
+- **Packages.** Nothing is published on npm. You run koalacode from a clone.
+- **One-step setup.** `koala join` doesn't connect Claude Code or Codex to the room yet. The quick
+  starts show how to do that by hand.
+- **A report of skipped hooks.** No command tells you yet when a member worked with their hooks off.
+- **Proof on a real network.** Automatic tests run on one computer. The
+  [check with two people on two computers](docs/manual-checks/kc-900.md) hasn't been done, and how long
+  the hooks take on a network is unknown.
 
 ## What it doesn't do
 
@@ -58,7 +81,7 @@ included. Only a backup of the server's data can bring it back.
   through third-party tools.
 - **Using one person's subscription for another person's turn.**
 - **Running agents unattended on subscriptions,** or having a nudge start a turn.
-- **Preventing a member from disabling their own hooks.** koalacode can only detect it.
+- **Preventing a member from disabling their own hooks.** At best, it can be detected afterwards.
 
 ## Security
 
