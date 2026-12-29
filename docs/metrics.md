@@ -106,8 +106,11 @@ The 800 ms deadline uses the hook timeout in §8. The brief sets no separate dea
 - **Measures:** how long a member waits on the `PreToolUse` and `SessionStart` hooks.
 - **Formula:** p50 and p95 of the time from starting the hook command to its exit, reported per hook
   and per client. There is no ratio.
-- **Excluded:** server-down scenarios, and runs where the hook crashed (report how many). Timeouts
-  stay in, at their measured time.
+- **Excluded:** server-down scenarios, and runs where the hook crashed or answered wrongly (report
+  how many). A hook that gives up waiting for the server (800 ms) has no right answer: `PreToolUse`
+  lacks the room's permission, and `SessionStart` gives no brief. So it counts as an error and is
+  left out of p50 and p95. An error fails the check on every system, so a timeout is never hidden in
+  the figures.
 - **Source:** the timer in the CI latency job. `durationMs` on `tool.completed` is the tool's own
   run time and is not used.
 - **Target:** from §8, `PreToolUse` under 150 ms at p95 on a LAN, and `SessionStart` under 1 s at p95. There is no p50 target.
