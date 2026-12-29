@@ -15,8 +15,9 @@ versions ignore `onFailure`, so a crashed or hung hook lets the call through.
 2. In the repository you work in, start Claude Code with
    `claude --plugin-dir <clone>/packages/adapter-claude-code/plugin`.
 
-There is no `koala join` command yet, so nothing can connect a repository to a room from the command
-line. Until there is, the plugin loads and stays silent.
+Run `koala join` in that repository first, in your own terminal. It saves the room's address and
+your token, which the plugin reads. It doesn't install the plugin: that is step 2. In a repository
+that hasn't joined a room, the plugin loads and stays silent.
 
 The plugin runs from the clone, which must stay where it is. Do not copy the `plugin` folder or
 install it through a marketplace: it uses code outside that folder, and Node does not run `.ts` files

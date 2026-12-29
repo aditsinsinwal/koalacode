@@ -157,13 +157,17 @@ test('Claude Code package presence and unchecked hook registration appear in tex
   assert.match(registration.message, /not checked because/);
   assert.ok(registration.next);
   assert.match(json.check('claude-code adapter')?.message ?? '', /package is present/);
-  assert.equal(json.check('codex adapter')?.result, 'not_run');
+  // Issue #144. The Codex adapter is checked like Claude Code's, and its hook is not dry-run.
+  assert.equal(json.check('codex adapter')?.result, 'passed');
+  assert.match(json.check('codex adapter')?.message ?? '', /Codex adapter package is present/);
+  assert.equal(json.check('codex hook')?.result, 'not_run');
   const { output } = await doctor();
   assert.match(output, /Claude Code adapter package is present/);
   assert.doesNotMatch(output, /Claude Code adapter .*installed/);
   assert.ok(output.includes(registration.message));
   assert.ok(output.includes(registration.next));
-  assert.match(output, /koalacode has no Codex adapter yet/);
+  assert.match(output, /The Codex hook was not tested/);
+  assert.doesNotMatch(output, /no Codex adapter/);
 });
 
 test('status times out even when health succeeds', async (t) => {

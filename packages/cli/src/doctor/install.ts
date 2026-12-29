@@ -105,15 +105,6 @@ export async function checkInstall(context: Context, root = cli): Promise<Check[
   for (const client of detectClients(context.env)) {
     const name = client.program === 'claude' ? 'claude-code' : 'codex';
     const step = `${name} adapter`;
-    if (name === 'codex') {
-      checks.push({
-        step,
-        result: 'not_run',
-        message: 'koalacode has no Codex adapter yet.',
-        next: 'Check the release notes for Codex support.',
-      });
-      continue;
-    }
     let found = adapter(name, root);
     if (found === undefined && !client.found) {
       checks.push({

@@ -111,9 +111,9 @@ A working setup with a token file printed this and exited with 0:
 ```text
 koala 0.0.0 is installed.
 The Claude Code adapter package is present (version 0.0.0).
-koalacode has no Codex adapter yet. Check the release notes for Codex support.
+The Codex adapter package is present (version 0.0.0).
 The Claude Code package handler answered a dry-run event.
-koalacode has no Codex adapter yet. Check the release notes for Codex support.
+The Codex hook was not tested, because the dry run only covers the Claude Code handler. Run /hooks in Codex to check that the koalacode hooks are listed and accepted.
 Claude Code hook registration was not checked because the dry run only tests the package handler. Use /hooks in Claude Code to confirm koalacode is registered before relying on it.
 Only the owner can access the token file.
 The room server is reachable on API 1.1.
@@ -121,9 +121,9 @@ The room's failMode is open-reads.
 No koala room token was found (only tracked files were checked).
 ```
 
-`echo $?` prints `0` after a good run. That exit code is the answer: 0 means nothing failed. Three
-lines above end in a next step and are still fine. They are checks that were not run: the two Codex
-lines (`koala doctor` does not test Codex yet) and hook registration, which you check in the client
+`echo $?` prints `0` after a good run. That exit code is the answer: 0 means nothing failed. Two
+lines above end in a next step and are still fine. They are checks that were not run: the Codex
+hook, which `koala doctor` does not dry-run, and hook registration, which you check in the client
 below. With a keychain, the token file line reads "This room uses the keychain instead of a token
 file." and the fail mode line says it was not checked; both are fine too. If the exit code is not 0, act on the lines that `koala doctor --json` marks with `"result": "failed"` or with an `"exit"`. A repository that has not joined has no failed line: "You are not signed in to this room." is `not_run` with `"exit": 4`. Look each sentence up in
 [troubleshooting](troubleshooting.md#koala-doctor-lines).

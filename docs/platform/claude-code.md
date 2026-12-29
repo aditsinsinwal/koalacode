@@ -117,7 +117,8 @@ Sources: <https://code.claude.com/docs/en/hooks>,
 <https://code.claude.com/docs/en/cli-reference>,
 <https://code.claude.com/docs/en/plugins/loading> (checked 2026-12-26).
 
-koalacode cannot prevent any of these (brief §16). `koala audit` detects the result.
+koalacode cannot prevent any of these (brief §16). At best the result can be detected afterwards. No
+command does that yet: a `koala audit` is planned.
 
 ## 3. Hooks: results, failure and timeouts
 

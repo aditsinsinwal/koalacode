@@ -930,11 +930,13 @@ that has not joined is the example: "You are not signed in to this room." is `no
 link and asks first. The dry run has 2 seconds: on a very busy computer it can fail although the
 install is fine, so run `koala doctor` again before reinstalling.
 
-> koalacode has no Codex adapter yet. Check the release notes for Codex support.
+> The Codex hook was not tested, because the dry run only covers the Claude Code handler.
 
-**Cause:** `koala doctor` does not test the Codex hooks yet, so it prints this twice, for the
-adapter and for its hooks, even when Codex is set up. This is `not_run`, not a failure.
-**Fix:** none needed. If you use Codex, check `/hooks` in Codex instead.
+> Run /hooks in Codex to check that the koalacode hooks are listed and accepted.
+
+**Cause:** `koala doctor` checks that the Codex adapter package is present, but its dry run tests
+only the Claude Code hook handler. This is `not_run`, not a failure. **Fix:** none needed. If you
+use Codex, run `/hooks` in Codex as the message says.
 
 > Claude Code hook registration was not checked because the dry run only tests the package handler. Use /hooks in Claude Code to confirm koalacode is registered before relying on it.
 
