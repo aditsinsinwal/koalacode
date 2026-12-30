@@ -106,14 +106,16 @@ The choices are in [D-210](../../docs/decisions/D-210-connect-claude-code.md).
 
 ## Setting up Codex for a project
 
-`koala connect codex`, run in your own terminal inside the project, does the setup steps of the
+`koala connect codex`, run in your own terminal inside the project, does the file steps of the
 [Codex quick start](../../docs/quickstart-codex.md) for this project only. It writes two files, from
-the templates in `packages/adapter-codex/templates`:
+the templates in `packages/adapter-codex/templates`, and nothing else:
 
 1. `<project>/.codex/hooks.json`: the ten `koalacode-codex-hook` hooks.
-2. `<project>/.codex/config.toml`: `approvals_reviewer = "user"` in a marked block at the top, and
-   the `koalacode` MCP server, with its five tools that ask first, in a marked block at the end.
-   Each block starts with `# koalacode begin` and ends with `# koalacode end`.
+2. `<project>/.codex/config.toml`: the `koalacode` MCP server, with its five tools that ask first,
+   in a block at the end from `# koalacode begin` to `# koalacode end`.
+
+It does not change Codex settings such as `approvals_reviewer` or `approval_policy`: those stay
+steps for you, printed with every result.
 
 - It shows what it will write and where, and asks first. `--yes` answers. Without a terminal and
   without `--yes` it changes nothing. `--dry-run` prints what it would write and changes nothing.
@@ -121,23 +123,35 @@ the templates in `packages/adapter-codex/templates`:
 - It adds to files that are already there and keeps every entry in them, in the same order. In
   `hooks.json` it adds koalacode's hook at the end of each event's list, and rewrites the file as
   two-space JSON when it was formatted another way, which it says first. A file koala cannot merge
-  with certainty stays as it is, and koala prints the lines to add by hand: JSON that does not
-  parse or would not come back the same, a `koalacode-codex-hook` hook that differs from koala's,
-  a config that already names `koalacode` differently, sets another `approvals_reviewer` at the
-  top, or has a value over several lines. It reads TOML line by line, with no TOML parser.
-- It refuses a `.codex` that is a link or not a folder, and a target that is a link or not a file
-  (`unsafePath`). It needs `codex`, `koalacode-codex-hook` and `koalacode-mcp` on `PATH`
-  (`clientNotFound`, `adapterNotOnPath`), and this checkout's templates (`templateMissing`). These
-  exit with code 4. A file that could not be written, or changed while it asked, exits with 1
-  (`writeFailed`). A file left for you to edit exits with 4 after writing the other.
-- It never starts Codex and never opens Codex's own folder or files: it only checks `PATH`.
-- It says when git does not ignore `.codex/`, so the files could be committed. They hold no token
-  and no path of this computer, only command names. In a linked git worktree it says that Codex may
-  read hooks from the main checkout.
+  with certainty stays as it is, byte for byte, and koala prints the lines to add by hand: a file
+  that is not UTF-8 or starts with a byte order mark, JSON that does not parse or would not come
+  back the same, a `koalacode-codex-hook` hook that differs from koala's, or a config that already
+  names `koalacode` differently, sets `mcp_servers` as a key, or has a value over several lines.
+  It reads TOML line by line, with no TOML parser.
+- It refuses, before it reads anything in the folder, when the project's `.codex` is Codex's own
+  folder (`CODEX_HOME`, or `~/.codex`), compared by real path, or when the repository is your home
+  folder, as with dotfiles kept in git (`codexHome`). It also refuses a `.codex` that is a link or
+  not a folder, and a target that is a link or not a file (`unsafePath`). It needs `codex`,
+  `koalacode-codex-hook` and `koalacode-mcp` on `PATH` (`clientNotFound`, `adapterNotOnPath`), this
+  checkout's templates (`templateMissing`), and files it can read (`readFailed`). These exit with
+  code 4. A file that could not be written, or changed while it asked, exits with 1 (`writeFailed`).
+  A file left for you to edit exits with 4 after writing the other.
+- It never starts Codex and never reads or writes Codex's own folder: it only checks `PATH` and
+  compares paths.
+- It says when git does not ignore `.codex/`, so the files could be committed. What koala adds
+  holds no token and no path of this computer, only command names. When a file was already there,
+  it also says to check the rest of it before you commit it. In a linked git worktree it says that
+  Codex may read hooks from the main checkout. When the project's config sets another
+  `approvals_reviewer`, it says that koalacode expects you to answer its approval prompts.
 - Then start Codex in the project, trust it, and review and accept the ten hooks in `/hooks`. Codex
-  skips new or changed hooks until you do. Use interactive approvals: with
-  `approval_policy = "never"` or full access the room cannot ask you before stored text is posted.
-- To undo it, delete each block from `# koalacode begin` to `# koalacode end` in `config.toml`, and
+  skips new or changed hooks until you do. Check that `approvals_reviewer` is `"user"`, the default,
+  so that you and not a reviewer agent answer the approval prompts, and use interactive approvals:
+  with `approval_policy = "never"` or full access the room cannot ask you before stored text is
+  posted.
+- With `--json`, the result is `{ client, connected, changed, wrote, project, files, gitIgnores,
+  notes, next, undo }`. Each of `files` has `path` and `action`, and for a file left for you `why`
+  and the template's `lines`. The text of your own files is never printed.
+- To undo it, delete the block from `# koalacode begin` to `# koalacode end` in `config.toml`, and
   the `koalacode-codex-hook` entries from `hooks.json`. Nothing else in them is koala's.
 - It refuses to run in an agent session.
 
@@ -244,7 +258,8 @@ bring it back, except from a backup ([privacy](../../docs/privacy.md#how-long-it
   `notARepository`, `gitUnavailable`, `configDirUnusable`, `configInRepository`, `configInvalid`,
   `tokenMissing`, `tokenFileExposed`, `keychainUnavailable`, `tokenStoreFailed`, `sessionUnusable`,
   `agentShell`, `invalidInput`, `pluginMissing`, `clientNotFound`, `clientTooOld`, `clientFailed`,
-  `marketplaceTaken`, `templateMissing`, `adapterNotOnPath`, `unsafePath` and `writeFailed`.
+  `marketplaceTaken`, `templateMissing`, `adapterNotOnPath`, `codexHome`, `unsafePath`,
+  `readFailed` and `writeFailed`.
 - Every question can also be answered by a flag. Without a terminal, or with `--json`, a missing
   answer is a usage error that names the flag.
 

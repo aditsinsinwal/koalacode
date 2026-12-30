@@ -46,11 +46,13 @@ const OFFERS = {
     connect: connectClaudeCode,
     later: 'Run `koala connect claude-code` to connect it.',
     passed: 'Claude Code loads the koalacode plugin from this checkout.',
+    failed: 'It is not connected yet. Run `koala connect claude-code` to see why.',
   },
   'codex adapter': {
     connect: connectCodex,
     later: 'Run `koala connect codex` to set it up for this project.',
     passed: 'Codex is set up for this project.',
+    failed: 'It is not fully set up yet. Run `koala connect codex` to see what to add by hand.',
   },
 } as const;
 
@@ -80,8 +82,7 @@ async function connectStep(
   if (outcome.exit === undefined) {
     return { step: { ...step, reason: `You chose not to connect it. ${later}` } };
   }
-  const reason = 'It is not connected yet: see above.';
-  return { step: { ...step, result: 'failed', reason }, text: outcome.text };
+  return { step: { ...step, result: 'failed', reason: offer.failed }, text: outcome.text };
 }
 
 export const joinCommand: Command = {

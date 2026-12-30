@@ -125,20 +125,28 @@ nothing. It shows what it will write and asks first. `--dry-run` only shows it. 
 project only:
 
 - `.codex/hooks.json`, with the ten `koalacode-codex-hook` hooks;
-- `.codex/config.toml`, with `approvals_reviewer = "user"` at the top and the `koalacode` MCP
-  server at the end, each in a block from `# koalacode begin` to `# koalacode end`.
+- `.codex/config.toml`, with the `koalacode` MCP server at the end, in a block from
+  `# koalacode begin` to `# koalacode end`.
 
-It keeps everything already in those files. If it cannot add to a file with certainty, it leaves
-that file as it is and prints the lines to add by hand. It says when git does not ignore `.codex/`:
-the files hold no token and no path of your computer, so you may commit them for your team. To
-undo it, delete the koalacode blocks from `config.toml` and the `koalacode-codex-hook` entries from
-`hooks.json`.
+It changes nothing else, and no Codex setting. It keeps everything already in those files. If it
+cannot add to a file with certainty, it leaves that file as it is and prints the lines to add by
+hand. Run it in your project's repository: it refuses when the repository is your home folder, or
+when the project's `.codex` is Codex's own folder.
 
-Then, by hand, because koala cannot do these for you:
+It says when git does not ignore `.codex/`. What koala adds holds no token and no path of your
+computer, so you may commit it for your team. A file that was already there may hold your own
+settings, such as a token in another server's `env`: check the whole file before you commit it.
+To undo it, delete the koalacode block from `config.toml` and the `koalacode-codex-hook` entries
+from `hooks.json`.
 
-1. Use interactive approvals. With `approval_policy = "never"` or full access, Codex cannot ask you
+Then, by hand, because koala does not change Codex's settings for you:
+
+1. Check that `approvals_reviewer` is `"user"`, the default, in your Codex settings and in the
+   project's `.codex/config.toml`, so that you, not a reviewer agent, answer koalacode's approval
+   prompts. koala says so when the project's config sets another value.
+2. Use interactive approvals. With `approval_policy = "never"` or full access, Codex cannot ask you
    before stored text is posted.
-2. Start Codex in the project, trust the project if asked, and run `/hooks`. Codex **skips** new or
+3. Start Codex in the project, trust the project if asked, and run `/hooks`. Codex **skips** new or
    changed hooks until you review them there, so review and accept the ten `koalacode-codex-hook`
    commands. Do this again after any koalacode update that changes them. If `/hooks` does not list
    them, or `[features] hooks = false` is set, nothing is checked.
@@ -150,8 +158,7 @@ To set it up by hand instead:
 1. Merge [the hook template](../packages/adapter-codex/templates/hooks.json) into
    `.codex/hooks.json`, and [the MCP template](../packages/adapter-codex/templates/config.toml)
    into `.codex/config.toml`. Keep the server name `koalacode`.
-2. Add `approvals_reviewer = "user"` at the top of `.codex/config.toml`, before any `[table]`.
-3. Then do the two steps above.
+2. Then do the three steps above.
 
 More detail is in [the Codex notes](platform/codex.md#installing-kc-221-and-differences-from-claude-code).
 

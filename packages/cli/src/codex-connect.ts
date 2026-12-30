@@ -2,11 +2,14 @@
  * KC-292. `koala connect codex`: sets Codex up for this project, as the quick start's steps do by
  * hand. It adds koalacode's hooks to `<project>/.codex/hooks.json` and its MCP server to
  * `<project>/.codex/config.toml`, from the templates in `packages/adapter-codex/templates` (D-211).
+ * It writes nothing else: Codex settings such as `approvals_reviewer` stay steps for the person.
  *
  * Purity: I/O. Runs git, to find the project and to ask whether it ignores `.codex/`. It never
- * starts Codex and never opens Codex's own folder, its settings or its sign-in.
- * Reads: PATH, this checkout's Codex templates, and the project's `.codex/hooks.json` and
- * `.codex/config.toml`, which it also writes.
+ * starts Codex. Before it reads anything in the project's `.codex`, it refuses when that folder is
+ * Codex's own (`CODEX_HOME`, or `~/.codex`) or the project is the home folder, so it never reads or
+ * writes Codex's own folder, its settings or its sign-in. It only compares that folder's path.
+ * Reads: PATH, `HOME` and `CODEX_HOME`, this checkout's Codex templates, and the project's
+ * `.codex/hooks.json` and `.codex/config.toml`, which it also writes.
  *
  * A member's own entries are never dropped, changed or reordered. When koala cannot be sure that a
  * file merges cleanly, it leaves that file as it is and prints what to add by hand.
@@ -19,12 +22,15 @@ import {
   mkdirSync,
   openSync,
   readFileSync,
+  readlinkSync,
   realpathSync,
   renameSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from 'node:fs';
-import { join } from 'node:path';
+import { homedir } from 'node:os';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import type { Context, Outcome } from './cli.ts';
@@ -41,13 +47,10 @@ const HOOK_PROGRAM = PROGRAMS[0];
 export const BEGIN =
   '# koalacode begin: added by `koala connect codex`. Delete through "koalacode end".';
 export const END = '# koalacode end';
-const REVIEWER = 'approvals_reviewer = "user"';
-/** The member approves stored text themselves (docs/platform/codex.md, Tool approval). */
-export const TOP_BLOCK = `${BEGIN}\n${REVIEWER}\n${END}\n`;
 
 const HOOKS_FILE = join('.codex', 'hooks.json');
-const GIT_MS = 30_000;
 const CONFIG_FILE = join('.codex', 'config.toml');
+const GIT_MS = 30_000;
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -57,6 +60,21 @@ const stat = (path: string) => lstatSync(path, { throwIfNoEntry: false });
 function parseJson(text: string): unknown {
   try {
     return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}
+
+const STRICT = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+
+/**
+ * The bytes as text, or `undefined` when they are not UTF-8 or start with a byte order mark. Both
+ * files are read through this, so a byte koala cannot keep is never replaced when it writes.
+ */
+export function plainText(bytes: Uint8Array): string | undefined {
+  try {
+    const text = STRICT.decode(bytes);
+    return text.startsWith('\uFEFF') ? undefined : text;
   } catch {
     return undefined;
   }
@@ -128,7 +146,8 @@ const mentionsHook = (group: unknown): boolean => JSON.stringify(group).includes
  */
 export function planHooks(existing: string | undefined, templates: Templates): Plan {
   if (existing === undefined) return { action: 'create', text: templates.hooksText };
-  const manual = (why: string): Plan => ({ action: 'manual', why, lines: templates.hooksText });
+  const lines = templates.hooksText.trimEnd();
+  const manual = (why: string): Plan => ({ action: 'manual', why, lines });
   const parsed = parseJson(existing);
   if (parsed === undefined) return manual('it is not valid JSON');
   if (minify(existing) !== JSON.stringify(parsed)) {
@@ -142,8 +161,8 @@ export function planHooks(existing: string | undefined, templates: Templates): P
   const merged: Record<string, unknown> = { ...hooks };
   const adds: string[] = [];
   for (const [event, groups] of Object.entries(hooks)) {
-    if (!Array.isArray(groups)) return manual(`its \`hooks.${printable(event)}\` is not a list`);
-    const ours = templates.hooks[event] ?? [];
+    if (!Array.isArray(groups)) return manual('one of its `hooks` values is not a list');
+    const ours = (Object.hasOwn(templates.hooks, event) && templates.hooks[event]) || [];
     for (const group of groups) {
       if (mentionsHook(group) && !ours.some((mine) => isDeepStrictEqual(mine, group))) {
         return manual(`it has a ${HOOK_PROGRAM} entry that differs from koala's`);
@@ -151,7 +170,8 @@ export function planHooks(existing: string | undefined, templates: Templates): P
     }
   }
   for (const [event, groups] of Object.entries(templates.hooks)) {
-    const current = Array.isArray(hooks[event]) ? (hooks[event] as unknown[]) : [];
+    const own = Object.hasOwn(hooks, event) ? hooks[event] : undefined;
+    const current = Array.isArray(own) ? (own as unknown[]) : [];
     const missing = groups.filter(
       (group) => !current.some((each) => isDeepStrictEqual(each, group)),
     );
@@ -169,65 +189,71 @@ export function planHooks(existing: string | undefined, templates: Templates): P
 const settings = (text: string) =>
   text.split('\n').filter((line) => line.trim() !== '' && !line.trimStart().startsWith('#'));
 
-/** A table header such as `[a.b]` or `[[a]]`, without a comma, which would mean a list. */
-const HEADER = /^\s*\[\[?[^[\],]+\]\]?\s*(#.*)?$/;
+/** A table header, `[a.b]` or `[[a]]`, with nothing after it but a comment. */
+const HEADER = /^\s*(\[[^[\],]+\]|\[\[[^[\],]+\]\])\s*(#.*)?$/;
 
 /** A `key = value` line or a table header: anything else is part of a value over several lines. */
 const oneLine = (line: string) =>
   line.trimStart().startsWith('[') ? HEADER.test(line) : line.includes('=');
 
+/** The setting lines before the first table, which set top-level keys. */
+function topLines(text: string): string[] {
+  const kept = settings(text);
+  const first = kept.findIndex((line) => line.trimStart().startsWith('['));
+  return first === -1 ? kept : kept.slice(0, first);
+}
+
 /**
- * The config with `approvals_reviewer = "user"` in a marked block at the top, where top-level keys
- * go, and the MCP template in a marked block at the end. A file that already names koalacode, sets
- * another reviewer at the top level, or has a value over several lines is left for a person.
+ * The config with the MCP template in a marked block at the end. A file that already names
+ * koalacode in another way, sets `mcp_servers` as a key, or has a value over several lines is left
+ * for a person. The template already added by hand, as a table of its own, counts as present.
  */
 export function planConfig(existing: string | undefined, templates: Templates): Plan {
-  const serverBlock = `${BEGIN}\n${templates.config.trimEnd()}\n${END}\n`;
-  if (existing === undefined) return { action: 'create', text: `${TOP_BLOCK}\n${serverBlock}` };
-  const lines = `At the top, before any [table]:\n${REVIEWER}\n\nAt the end:\n${templates.config}`;
-  const manual = (why: string): Plan => ({ action: 'manual', why, lines: lines.trimEnd() });
-  if (existing.includes('\uFFFD') || existing.startsWith('\uFEFF')) {
-    return manual('it is not plain UTF-8 text');
-  }
+  const template = templates.config.trimEnd();
+  const block = `${BEGIN}\n${template}\n${END}\n`;
+  if (existing === undefined) return { action: 'create', text: block };
+  const manual = (why: string): Plan => ({ action: 'manual', why, lines: template });
+  const differs = "it already has koalacode settings that differ from koala's";
   if (existing.includes("'''") || existing.includes('"""')) {
     return manual('it has a multi-line string, which koala does not read');
   }
   if (settings(existing).some((line) => !oneLine(line))) {
     return manual('it has a value over several lines, which koala does not read');
   }
-  const hasTop = existing.startsWith(TOP_BLOCK);
-  const outside = hasTop ? existing.slice(TOP_BLOCK.length) : existing;
-  const hasServer = outside.includes(serverBlock);
-  const rest = outside.replace(serverBlock, '');
+  const hasBlock = existing.includes(block);
+  const rest = existing.replace(block, '');
   if (rest.includes(BEGIN) || rest.includes(END)) {
     return manual('a block that koala added was changed or moved');
   }
-  const kept = settings(rest);
-  const handMade = rest.includes(templates.config.trimEnd());
-  if (!hasServer && !handMade && kept.some((line) => /koalacode/i.test(line))) {
-    return manual("it already has koalacode settings that differ from koala's");
-  }
-  const firstTable = kept.findIndex((line) => line.trimStart().startsWith('['));
-  const top = firstTable === -1 ? kept : kept.slice(0, firstTable);
-  const reviewer = top.filter((line) => /^\s*["']?approvals_reviewer["']?\s*=/.test(line));
-  if (reviewer.some((line) => !/^\s*approvals_reviewer\s*=\s*"user"\s*(#.*)?$/.test(line))) {
-    return manual('it sets `approvals_reviewer` to something other than "user"');
-  }
-  if (top.some((line) => /^\s*["']?mcp_servers["']?\s*[.=]/.test(line))) {
+  if (topLines(rest).some((line) => /^\s*["']?mcp_servers["']?\s*[.=]/.test(line))) {
     return manual('it sets `mcp_servers` as a key, so koala cannot add a table to it');
   }
-  const addTop = !hasTop && reviewer.length === 0;
-  const addServer = !hasServer && !handMade;
-  if (!addTop && !addServer) return { action: 'same' };
+  const at = rest.indexOf(template);
+  const around = at === -1 ? rest : rest.slice(0, at) + rest.slice(at + template.length);
+  if (settings(around).some((line) => /koalacode/i.test(line))) return manual(differs);
+  if (at !== -1) {
+    // Added by hand: only as a whole table, with no more koalacode keys after it.
+    const next = settings(rest.slice(at + template.length))[0];
+    const alone = at === 0 || rest[at - 1] === '\n';
+    if (hasBlock || !alone || (next !== undefined && !next.trimStart().startsWith('['))) {
+      return manual(differs);
+    }
+    return { action: 'same' };
+  }
+  if (hasBlock) return { action: 'same' };
   const ending = existing === '' || existing.endsWith('\n') ? '' : '\n';
-  const text = [
-    addTop ? `${TOP_BLOCK}\n` : '',
-    existing,
-    ending,
-    addServer ? `\n${serverBlock}` : '',
-  ].join('');
-  const adds = [...(addTop ? [REVIEWER] : []), ...(addServer ? ['[mcp_servers.koalacode]'] : [])];
-  return { action: 'merge', text, adds, reformats: false };
+  const text = `${existing}${ending}\n${block}`;
+  return { action: 'merge', text, adds: ['[mcp_servers.koalacode]'], reformats: false };
+}
+
+const REVIEWER_KEY = /^\s*["']?approvals_reviewer["']?\s*=/;
+const USER_REVIEWER = /^\s*approvals_reviewer\s*=\s*"user"\s*(#.*)?$/;
+
+/** Whether the config sets `approvals_reviewer` at the top level to something other than "user". */
+export function otherReviewer(config: string | undefined): boolean {
+  if (config === undefined) return false;
+  const set = topLines(config).filter((line) => REVIEWER_KEY.test(line));
+  return set.some((line) => !USER_REVIEWER.test(line));
 }
 
 const HOOKS_OFF = /^\s*(features\.)?hooks\s*=\s*false\b/;
@@ -266,6 +292,55 @@ function findProject(context: Context): Project | CliError {
   return { root, git, linked };
 }
 
+const homeFolder = (context: Context) => context.env['HOME'] || homedir();
+
+/** The folder Codex keeps its own settings in: `CODEX_HOME` when it is set, else `~/.codex`. */
+export function codexHome(context: Context): string {
+  const set = context.env['CODEX_HOME'];
+  return set ? resolve(context.cwd, set) : join(homeFolder(context), '.codex');
+}
+
+/** The path's metadata, following links, or `undefined` when it is not there or cannot be seen. */
+function look(path: string) {
+  try {
+    return statSync(path, { throwIfNoEntry: false });
+  } catch {
+    return undefined;
+  }
+}
+
+/** Where a link points, even when nothing is there yet. Other paths come back as they are. */
+function followed(path: string): string {
+  let current = path;
+  for (let depth = 0; depth < 40; depth++) {
+    try {
+      if (!lstatSync(current, { throwIfNoEntry: false })?.isSymbolicLink()) return current;
+      current = resolve(dirname(current), readlinkSync(current));
+    } catch {
+      return current;
+    }
+  }
+  return current;
+}
+
+/**
+ * Whether two paths name one folder. Where both exist, by device and inode, so links and the case
+ * of letters on a disk that ignores case do not hide it. Where neither exists, by where their links
+ * point, their names, ignoring case, and their parent folders. Only the paths are looked at, never
+ * what is in them.
+ */
+export function sameFolder(a: string, b: string, depth = 0): boolean {
+  const one = followed(a);
+  const two = followed(b);
+  const first = look(one);
+  const second = look(two);
+  if (first && second) return first.dev === second.dev && first.ino === second.ino;
+  if (first || second || depth > 64) return false;
+  if (basename(one).toLowerCase() !== basename(two).toLowerCase()) return false;
+  if (dirname(one) === one || dirname(two) === two) return false;
+  return sameFolder(dirname(one), dirname(two), depth + 1);
+}
+
 /** `true` when git ignores both files, `false` when it does not, `null` when git cannot say. */
 function ignored(project: Project, env: NodeJS.ProcessEnv): boolean | null {
   const args = ['check-ignore', '--', HOOKS_FILE, CONFIG_FILE];
@@ -277,32 +352,48 @@ function ignored(project: Project, env: NodeJS.ProcessEnv): boolean | null {
 }
 
 type Found =
-  { state: 'missing' } | { state: 'unsafe' } | { state: 'read'; text: string; mode: number };
+  | { state: 'missing' }
+  | { state: 'unsafe' }
+  | { state: 'unreadable' }
+  | { state: 'read'; bytes: Buffer; text: string | undefined; mode: number };
 
 function readTarget(path: string): Found {
-  const found = stat(path);
-  if (!found) return { state: 'missing' };
-  if (!found.isFile()) return { state: 'unsafe' };
-  return { state: 'read', text: readFileSync(path, 'utf8'), mode: found.mode & 0o777 };
+  try {
+    const found = stat(path);
+    if (!found) return { state: 'missing' };
+    if (!found.isFile()) return { state: 'unsafe' };
+    const bytes = readFileSync(path);
+    return { state: 'read', bytes, text: plainText(bytes), mode: found.mode & 0o777 };
+  } catch {
+    return { state: 'unreadable' };
+  }
 }
 
+const unchanged = (before: Found, now: Found) =>
+  before.state === 'read'
+    ? now.state === 'read' && now.bytes.equals(before.bytes)
+    : now.state === before.state;
+
 /**
- * Replaces the file in one step, through a new file next to it. A file that was there keeps its
- * mode. A new one gets the mode the umask gives, as the project's other files do.
+ * Replaces the file in one step, through a new file next to it, which is removed if anything
+ * fails. A file that was there keeps its mode. A new one gets the mode the umask gives, as the
+ * project's other files do.
  */
 function writeTarget(path: string, text: string, mode: number | undefined): void {
   const temporary = `${path}.${randomUUID()}.tmp`;
   const file = openSync(temporary, 'wx', mode ?? 0o666);
   try {
-    if (mode !== undefined) fchmodSync(file, mode);
-    writeFileSync(file, text);
+    try {
+      if (mode !== undefined) fchmodSync(file, mode);
+      writeFileSync(file, text);
+    } finally {
+      closeSync(file);
+    }
+    renameSync(temporary, path);
   } catch (error) {
-    closeSync(file);
     rmSync(temporary, { force: true });
     throw error;
   }
-  closeSync(file);
-  renameSync(temporary, path);
 }
 
 interface Target {
@@ -319,15 +410,22 @@ export interface CodexOptions {
   templates?: string;
 }
 
+const NOT_PLAIN = 'it is not UTF-8 text without a byte order mark';
 const TRACKED =
-  'Git does not ignore .codex/, so these files can be committed and shared. They hold no token and no path of this computer, only the names of commands on PATH.';
+  'Git does not ignore .codex/, so these files can be committed and shared. What koala adds holds no token and no path of this computer, only the names of commands on PATH.';
+const CHECK_REST =
+  'These files also hold your own settings, which may include a token or a path: check them before you commit them.';
 const LINKED =
   'This is a linked git worktree. Codex may read the hooks from the main checkout instead, so run `koala connect codex` there too.';
 const OFF = '.codex/config.toml turns hooks off, so Codex will not run the koalacode hooks.';
+const REVIEWER_NOTE =
+  '.codex/config.toml sets `approvals_reviewer` to something other than "user". koalacode expects you to answer its approval prompts yourself, so set it to "user" here.';
 const NEXT =
-  'Next: start Codex in this project, trust the project if it asks, and run /hooks. Codex skips new or changed hooks until you review them there, so review and accept the ten koalacode-codex-hook commands. Use interactive approvals: with `approval_policy = "never"` or full access the room cannot ask you before stored text is posted.';
+  'Next: start Codex in this project, trust the project if it asks, and run /hooks. Codex skips new or changed hooks until you review them there, so review and accept the ten koalacode-codex-hook commands.';
+const APPROVALS =
+  'Check that `approvals_reviewer` is "user", the default, in your Codex settings and in this project, so that you, not a reviewer agent, answer koalacode\'s approval prompts. Use interactive approvals: with `approval_policy = "never"` or full access the room cannot ask you before stored text is posted.';
 export const UNDO_CODEX =
-  'To undo it, delete each block from `# koalacode begin` to `# koalacode end` in .codex/config.toml, and the koalacode-codex-hook entries from .codex/hooks.json.';
+  'To undo it, delete the block from `# koalacode begin` to `# koalacode end` in .codex/config.toml, and the koalacode-codex-hook entries from .codex/hooks.json.';
 
 function describePlan(target: Target): string {
   const { plan, name } = target;
@@ -347,6 +445,12 @@ function describePlan(target: Target): string {
 function shownPlan(plan: Plan) {
   if (plan.action !== 'merge') return plan;
   return { action: plan.action, adds: plan.adds, reformats: plan.reformats };
+}
+
+/** A file in the result. Lines to add by hand are the template's, never the member's text. */
+function reported({ path, plan }: Target) {
+  if (plan.action !== 'manual') return { path, action: plan.action };
+  return { path, action: plan.action, why: plan.why, lines: plan.lines };
 }
 
 /** Sets Codex up for this project, or says why not. Running it again changes nothing. */
@@ -382,6 +486,23 @@ export async function connectCodex(context: Context, options: CodexOptions): Pro
   const project = findProject(context);
   if ('code' in project) return { ok: false, error: project };
   const folder = join(project.root, '.codex');
+  // Decided before anything in the folder is read, in a dry run too (D-211).
+  if (sameFolder(project.root, homeFolder(context))) {
+    return failure(
+      'codexHome',
+      `${printable(project.root)} is your home folder, so its .codex is Codex's own folder for every project.`,
+      'Run `koala connect codex` inside a project repository. Nothing was changed.',
+      EXIT.notSetUp,
+    );
+  }
+  if (sameFolder(folder, codexHome(context))) {
+    return failure(
+      'codexHome',
+      `${printable(folder)} is Codex's own folder, which holds its settings for every project.`,
+      'Run `koala connect codex` inside a project repository, and check where CODEX_HOME points. Nothing was changed.',
+      EXIT.notSetUp,
+    );
+  }
   const folderStat = stat(folder);
   if (folderStat && !folderStat.isDirectory()) {
     return failure(
@@ -392,9 +513,9 @@ export async function connectCodex(context: Context, options: CodexOptions): Pro
     );
   }
   const targets: Target[] = [];
-  for (const [name, plan] of [
-    [HOOKS_FILE, planHooks],
-    [CONFIG_FILE, planConfig],
+  for (const [name, plan, template] of [
+    [HOOKS_FILE, planHooks, templates.hooksText],
+    [CONFIG_FILE, planConfig, templates.config],
   ] as const) {
     const path = join(project.root, name);
     const found = readTarget(path);
@@ -406,15 +527,32 @@ export async function connectCodex(context: Context, options: CodexOptions): Pro
         EXIT.notSetUp,
       );
     }
+    if (found.state === 'unreadable') {
+      return failure(
+        'readFailed',
+        `koala could not read ${printable(path)}.`,
+        'Check that you can read it, then run `koala connect codex` again. Nothing was changed.',
+        EXIT.notSetUp,
+      );
+    }
     const text = found.state === 'read' ? found.text : undefined;
-    targets.push({ name, path, found, plan: plan(text, templates) });
+    const planned: Plan =
+      found.state === 'read' && text === undefined
+        ? { action: 'manual', why: NOT_PLAIN, lines: template.trimEnd() }
+        : plan(text, templates);
+    targets.push({ name, path, found, plan: planned });
   }
   const gitIgnores = ignored(project, context.env);
+  const config = targets[1]?.found;
+  const configText = config?.state === 'read' ? config.text : undefined;
   const notes: string[] = [];
   if (gitIgnores === false) notes.push(TRACKED);
+  if (gitIgnores === false && targets.some(({ found }) => found.state === 'read')) {
+    notes.push(CHECK_REST);
+  }
   if (project.linked) notes.push(LINKED);
-  const config = targets[1]?.found;
-  if (hooksOff(config?.state === 'read' ? config.text : undefined)) notes.push(OFF);
+  if (hooksOff(configText)) notes.push(OFF);
+  if (otherReviewer(configText)) notes.push(REVIEWER_NOTE);
   const lines = targets.map(describePlan);
   const writes = targets.filter(({ plan }) => plan.action === 'create' || plan.action === 'merge');
 
@@ -433,9 +571,11 @@ export async function connectCodex(context: Context, options: CodexOptions): Pro
         project: project.root,
         files: targets.map(({ path, plan }) => ({ path, ...shownPlan(plan) })),
         gitIgnores,
+        notes,
+        next: [NEXT, APPROVALS],
         undo: UNDO_CODEX,
       },
-      text: [...text, ...notes, UNDO_CODEX].join('\n'),
+      text: [...text, ...notes, NEXT, APPROVALS, UNDO_CODEX].join('\n'),
     };
   }
 
@@ -463,14 +603,11 @@ export async function connectCodex(context: Context, options: CodexOptions): Pro
   for (const target of writes) {
     const { path, plan, found } = target;
     if (plan.action !== 'create' && plan.action !== 'merge') continue;
-    const now = readTarget(path);
-    const before = found.state === 'read' ? found.text : undefined;
-    const still = now.state === 'read' ? now.text === before : now.state === found.state;
     const earlier =
       wrote.length === 0
         ? 'Nothing was changed.'
         : `It wrote ${wrote.map(printable).join(' and ')} first.`;
-    if (!still) {
+    if (!unchanged(found, readTarget(path))) {
       return failure(
         'writeFailed',
         `${printable(path)} changed while koala was asking, so koala did not write it.`,
@@ -499,6 +636,7 @@ export async function connectCodex(context: Context, options: CodexOptions): Pro
   const did = changed
     ? `Wrote ${wrote.map(printable).join(' and ')}.`
     : 'Nothing was changed: the project already has what koala adds.';
+  const after = [...notes, NEXT, APPROVALS, UNDO_CODEX];
   const head = connected
     ? [changed ? 'Codex is set up for this project.' : 'Codex was already set up for this project.']
     : ['Codex is not fully set up for this project.'];
@@ -510,11 +648,13 @@ export async function connectCodex(context: Context, options: CodexOptions): Pro
       changed,
       wrote,
       project: project.root,
-      files: targets.map(({ path, plan }) => ({ path, action: plan.action })),
+      files: targets.map(reported),
       gitIgnores,
+      notes,
+      next: [NEXT, APPROVALS],
       undo: UNDO_CODEX,
     },
-    text: [...head, did, ...manual.map(describePlan), ...notes, NEXT, UNDO_CODEX].join('\n'),
+    text: [...head, did, ...manual.map(describePlan), ...after].join('\n'),
     ...(connected ? {} : { exit: EXIT.notSetUp }),
   };
 }

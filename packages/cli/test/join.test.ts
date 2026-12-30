@@ -282,6 +282,18 @@ describe('koala join', () => {
     assert.ok(connection().ok);
   });
 
+  test('says how to see what is left when Codex is only partly set up', async () => {
+    fakeCodex(box);
+    mkdirSync(join(box.repo, '.codex'));
+    writeFileSync(join(box.repo, '.codex', 'hooks.json'), '{ "hooks": ');
+    const result = await koala(['join', link(), '--yes', '--connect', '--json']);
+    assert.equal(result.exit, 0, result.stderr);
+    const { steps } = JSON.parse(result.stdout) as { steps: Record<string, string>[] };
+    const step = steps.find((each) => each['step'] === 'codex adapter');
+    assert.equal(step?.['result'], 'failed');
+    assert.match(step?.['reason'] ?? '', /Run `koala connect codex` to see what to add by hand\./);
+  });
+
   test('is refused inside an agent session, before anything is sent', async () => {
     for (const marker of [
       { CLAUDECODE: '1' },

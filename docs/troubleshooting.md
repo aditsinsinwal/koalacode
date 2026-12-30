@@ -289,6 +289,19 @@ It never starts Codex.
 Codex would not find them. **Fix:** add the checkout's `node_modules/.bin` to `PATH` in your shell
 profile, as the [quick start](quickstart-codex.md#before-you-start) shows.
 
+> {path} is your home folder, so its .codex is Codex's own folder for every project.
+
+> {path} is Codex's own folder, which holds its settings for every project.
+
+> Run `koala connect codex` inside a project repository. Nothing was changed.
+
+> Run `koala connect codex` inside a project repository, and check where CODEX_HOME points. Nothing was changed.
+
+**Cause:** the repository's top level is your home folder, as with dotfiles kept in git, or
+`CODEX_HOME` names the project's `.codex`, through a link too. Writing there would change Codex for
+every project, so koala stops before it reads anything in the folder, in a dry run too. **Fix:** run
+it inside the project's own repository, and point `CODEX_HOME` somewhere else.
+
 > This koalacode checkout's Codex templates are missing or incomplete.
 
 **Cause:** files under `packages/adapter-codex/templates` are missing or changed. **Fix:** restore
@@ -305,6 +318,12 @@ them with git.
 **Cause:** writing through a link could change a file outside the project. **Fix:** replace the link
 with a plain folder or file, or set Codex up by hand.
 
+> koala could not read {path}.
+
+> Check that you can read it, then run `koala connect codex` again. Nothing was changed.
+
+**Cause:** the file's permissions do not let you read it. **Fix:** as the next step says.
+
 > {path} changed while koala was asking, so koala did not write it.
 
 > koala could not write {path}.
@@ -318,18 +337,30 @@ read-only. **Fix:** as the next step says. Running it again keeps what it alread
 
 > {file} is left as it is, because {reason}. Add this by hand:
 
-**Cause:** koala could not add to that file with certainty, so it left the file as it was and wrote
-only the other one. The reason is one of: the file is not valid JSON, or would not come back the
-same when written again; it has a `koalacode-codex-hook` hook that differs from koala's; the config
-already has `koalacode` settings that differ from koala's, sets `approvals_reviewer` to another
-value at the top, sets `mcp_servers` as a key, or has a multi-line string or a value over several
-lines; or a block koala added was changed or moved. **Fix:** add the printed lines yourself, then
-run `koala connect codex` again. It finds an exact copy of its lines and changes nothing.
+**Cause:** koala could not add to that file with certainty, so it left the file as it was, byte
+for byte, and wrote only the other one. The reason is one of: the file is not UTF-8 text without a
+byte order mark; it is not valid JSON, or would not come back the same when written again; it has a
+`koalacode-codex-hook` hook that differs from koala's; the config already has `koalacode` settings
+that differ from koala's, sets `mcp_servers` as a key, or has a multi-line string or a value over
+several lines; or a block koala added was changed or moved. **Fix:** add the printed lines
+yourself, then run `koala connect codex` again. It finds an exact copy of its lines, as a table of
+its own, and changes nothing.
 
-> Git does not ignore .codex/, so these files can be committed and shared. They hold no token and no path of this computer, only the names of commands on PATH.
+> Git does not ignore .codex/, so these files can be committed and shared. What koala adds holds no token and no path of this computer, only the names of commands on PATH.
 
-**Cause:** the project's `.gitignore` does not cover `.codex/`. **Fix:** none needed. Commit the
-files to share the setup with your team, or add `.codex/` to `.gitignore` to keep it yours.
+> These files also hold your own settings, which may include a token or a path: check them before you commit them.
+
+**Cause:** the project's `.gitignore` does not cover `.codex/`. The second line appears when a file
+was already there before koala added to it. **Fix:** before you commit, read each file whole, and
+keep tokens and paths of your computer out of it, for example in another server's `env`. Or add
+`.codex/` to `.gitignore` to keep the setup yours.
+
+> .codex/config.toml sets `approvals_reviewer` to something other than "user". koalacode expects you to answer its approval prompts yourself, so set it to "user" here.
+
+**Cause:** with another reviewer, such as `auto_review`, an agent may answer the prompts that
+koalacode's tools raise before stored text is posted. koala does not change this setting for you.
+**Fix:** set `approvals_reviewer = "user"` at the top of the file, or remove the line to use the
+default.
 
 > This is a linked git worktree. Codex may read the hooks from the main checkout instead, so run `koala connect codex` there too.
 

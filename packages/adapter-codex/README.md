@@ -12,8 +12,9 @@ In a project that has joined a room, run `koala connect codex` in your own termi
 [`templates/config.toml`](templates/config.toml) into `<project>/.codex/config.toml`, after showing
 what it will write and asking. It keeps everything already in those files, and leaves a file it
 cannot merge with certainty for you, with the lines to add. The templates name only commands on
-`PATH`, `koalacode-codex-hook` and `koalacode-mcp`, so the files hold no path of your computer.
-Then review the hooks in Codex's `/hooks`. The
+`PATH`, `koalacode-codex-hook` and `koalacode-mcp`, so what it adds holds no token and no path
+of your computer. Your own settings in those files may, so check them before you commit them. Then
+review the hooks in Codex's `/hooks`. The
 [Codex quick start](../../docs/quickstart-codex.md#set-up-codex-for-this-project) has the steps,
 and the steps by hand.
 
