@@ -88,7 +88,8 @@ Join the room? [y/N]
 
 Answer `y`. When Claude Code is on your PATH, `koala join` then offers to connect it, which is the
 next section. Answer `n` to do that later. Without a terminal, `koala join --yes --connect` does both
-without asking.
+without asking. When Codex is on your PATH too, it also offers to set Codex up for the project, and
+`--connect` answers that as well.
 
 ```text
 You joined "demo-room" as pilot-b (contributor).

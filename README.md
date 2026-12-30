@@ -62,8 +62,9 @@ commands, or see the [command's own guide](packages/cli/README.md).
 ## Still missing
 
 - **Packages.** Nothing is published on npm. You run koalacode from a clone.
-- **One-step setup for Codex.** `koala join` offers to connect Claude Code, and
-  `koala connect claude-code` does it later. Codex is still set up by hand, as its
+- **Codex setup for all projects at once.** `koala join` offers to connect Claude Code and to set up
+  Codex, and `koala connect claude-code` or `koala connect codex` does it later. Codex is set up one
+  project at a time, and you still accept its hooks yourself in `/hooks`, as its
   [quick start](docs/quickstart-codex.md) shows.
 - **A report of skipped hooks.** No command tells you yet when a member worked with their hooks off.
 - **Proof on a real network.** Automatic tests run on one computer. The

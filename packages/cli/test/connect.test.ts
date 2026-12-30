@@ -201,7 +201,7 @@ describe('koala connect claude-code', () => {
     });
     assert.equal(agent.exit, EXIT.refused);
     assert.match(agent.stderr, /Only a person/);
-    for (const argv of [['connect'], ['connect', 'codex'], ['connect', 'cursor']]) {
+    for (const argv of [['connect'], ['connect', 'cursor']]) {
       const result = await koala(argv);
       assert.equal(result.exit, EXIT.usage, argv.join(' '));
     }

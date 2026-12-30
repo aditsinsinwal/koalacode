@@ -5,7 +5,7 @@
  * Reads: only its fixtures.
  */
 import assert from 'node:assert/strict';
-import { chmodSync, mkdirSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, afterEach, beforeEach, describe, test } from 'node:test';
 import { type Io, run } from '../src/cli.ts';
@@ -13,6 +13,7 @@ import { loadConnection } from '../src/config/index.ts';
 import { parseInvite } from '../src/invite.ts';
 import { detectSession } from '../src/session.ts';
 import { fakeClaude } from './fake-claude.ts';
+import { fakeCodex } from './fake-codex.ts';
 import { sandbox, TOKEN } from './sandbox.ts';
 import { startStub } from './stub-server.ts';
 
@@ -231,6 +232,66 @@ describe('koala join', () => {
     assert.match(result.stdout, /claude adapter: not_run\. You chose not to connect it\./);
     assert.equal(claude.state().marketplaces.length, 0);
     assert.ok(connection().ok);
+  });
+
+  test('sets up Codex for the project with --connect, without starting it', async () => {
+    const codex = fakeCodex(box);
+    const result = await koala(['join', link(), '--yes', '--connect', '--json']);
+    assert.equal(result.exit, 0, result.stderr);
+    const { steps } = JSON.parse(result.stdout) as { steps: { step: string; result: string }[] };
+    assert.deepEqual(steps[1], {
+      step: 'codex adapter',
+      result: 'passed',
+      reason: 'Codex is set up for this project.',
+    });
+    assert.ok(existsSync(join(box.repo, '.codex', 'hooks.json')));
+    assert.ok(existsSync(join(box.repo, '.codex', 'config.toml')));
+    assert.deepEqual(codex.calls(), []);
+    noSecrets(result.all);
+  });
+
+  test('asks before setting up Codex, and a no changes nothing', async () => {
+    fakeCodex(box);
+    const replies = ['y', 'n'];
+    const ask = async (question: string) => {
+      asked.push(question);
+      return replies.shift() ?? null;
+    };
+    const result = await koala(['join', link()], { ask });
+    assert.equal(result.exit, 0, result.stderr);
+    assert.equal(asked.length, 2);
+    assert.match(asked[1] ?? '', /Set up Codex for this project\?/);
+    assert.match(
+      result.stdout,
+      /codex adapter: not_run\. You chose not to connect it\. Run `koala connect codex`/,
+    );
+    assert.ok(!existsSync(join(box.repo, '.codex')));
+    assert.ok(connection().ok);
+  });
+
+  test('joins even when Codex could not be set up, and says why', async () => {
+    fakeCodex(box);
+    mkdirSync(join(box.root, 'elsewhere'));
+    symlinkSync(join(box.root, 'elsewhere'), join(box.repo, '.codex'));
+    const result = await koala(['join', link(), '--yes', '--connect', '--json']);
+    assert.equal(result.exit, 0, result.stderr);
+    const { steps } = JSON.parse(result.stdout) as { steps: Record<string, string>[] };
+    const step = steps.find((each) => each['step'] === 'codex adapter');
+    assert.equal(step?.['result'], 'failed');
+    assert.match(step?.['reason'] ?? '', /is a link or not a folder/);
+    assert.ok(connection().ok);
+  });
+
+  test('says how to see what is left when Codex is only partly set up', async () => {
+    fakeCodex(box);
+    mkdirSync(join(box.repo, '.codex'));
+    writeFileSync(join(box.repo, '.codex', 'hooks.json'), '{ "hooks": ');
+    const result = await koala(['join', link(), '--yes', '--connect', '--json']);
+    assert.equal(result.exit, 0, result.stderr);
+    const { steps } = JSON.parse(result.stdout) as { steps: Record<string, string>[] };
+    const step = steps.find((each) => each['step'] === 'codex adapter');
+    assert.equal(step?.['result'], 'failed');
+    assert.match(step?.['reason'] ?? '', /Run `koala connect codex` to see what to add by hand\./);
   });
 
   test('is refused inside an agent session, before anything is sent', async () => {

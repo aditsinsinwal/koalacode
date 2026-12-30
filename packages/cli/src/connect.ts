@@ -8,11 +8,13 @@
  * its sign-in, or any other file of it.
  * Reads: PATH, the output of those commands, this checkout's plugin files and, only when Claude
  * Code reports that it loads a copy of the plugin, that copy's plugin files, to compare them.
+ * KC-292 routes `koala connect codex` to codex-connect.ts.
  */
 import { readFileSync, realpathSync, statSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Command, Context, Outcome } from './cli.ts';
+import { connectCodex } from './codex-connect.ts';
 import { findProgram, type Ran, runProgram } from './config/tool.ts';
 import { type CliError, EXIT, printable, usageError } from './errors.ts';
 import { bullets } from './setup.ts';
@@ -551,27 +553,22 @@ function report(
 export const connectCommand: Command = {
   name: 'connect',
   summary:
-    'Install the koalacode plugin in Claude Code for your user: koala connect claude-code. --dry-run only shows the commands.',
+    'Connect a client: `koala connect claude-code` installs the plugin for your user, `koala connect codex` sets Codex up for this project. --dry-run changes nothing.',
   flags: {
     yes: { type: 'boolean', description: 'Make the changes without asking.' },
-    'dry-run': { type: 'boolean', description: 'Print the commands without running any.' },
+    'dry-run': {
+      type: 'boolean',
+      description: 'Print what it would run or write, and change nothing.',
+    },
   },
   maxArgs: 1,
   talksToRoom: false,
-  // It changes Claude Code for every project, so only a person runs it, and the hooks stop an agent
-  // that strips its session variables (D-210).
+  // It changes Claude Code for every project, or what Codex runs in this one, so only a person runs
+  // it, and the hooks stop an agent that strips its session variables (D-210, D-211).
   peopleOnly: true,
   run: async (context) => {
     const target = context.args[0];
-    if (target === 'codex') {
-      return {
-        ok: false,
-        error: usageError(
-          '`koala connect` cannot connect Codex yet.',
-          'Follow docs/quickstart-codex.md to set up Codex by hand.',
-        ),
-      };
-    }
+    if (target === 'codex') return connectCodex(context, { flag: 'yes' });
     if (target !== 'claude-code') {
       return {
         ok: false,
@@ -579,7 +576,7 @@ export const connectCommand: Command = {
           target === undefined
             ? 'Name the client to connect.'
             : `\`${printable(target)}\` is not a client koala can connect.`,
-          'Run `koala connect claude-code`. Add `--dry-run` to see the commands first.',
+          'Run `koala connect claude-code` or `koala connect codex`. Add `--dry-run` to see what it would do first.',
         ),
       };
     }
