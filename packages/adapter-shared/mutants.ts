@@ -266,8 +266,8 @@ export const peopleOnlyMutants: Mutant[] = [
   ),
   peopleCheck(
     'list',
-    "  'approve',\n  'dashboard',",
-    "  'dashboard',",
+    "  'approve',\n  'connect',",
+    "  'connect',",
     'Leave approve off the people-only list.',
   ),
   peopleCheck(

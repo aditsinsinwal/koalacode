@@ -82,23 +82,57 @@ koala join will:
   - Use the invite at https://room.example.internal:5625. It works once.
   - The room token, in your macOS keychain (service `koalacode`, account <id>). If that fails, in <config>/koalacode/tokens/<id> (mode 0600).
   - The room's name and address, in <config>/koalacode/rooms/<id>.json (mode 0600).
-  - Nothing in Claude Code or Codex is changed.
+  - Nothing in Claude Code or Codex is changed by joining.
 Join the room? [y/N]
 ```
 
-Answer `y`:
+Answer `y`. When Claude Code is on your PATH, `koala join` then offers to connect it, which is the
+next section. Answer `n` to do that later. Without a terminal, `koala join --yes --connect` does both
+without asking.
 
 ```text
 You joined "demo-room" as pilot-b (contributor).
 The token is in your keychain.
 Not done:
-  - claude adapter: not_run. Claude Code was found, but its adapter cannot be installed yet. Nothing in it was changed.
+  - claude adapter: not_run. You chose not to connect it. Run `koala connect claude-code` to connect it.
   - codex adapter: not_applicable. Codex was not found on PATH.
   - koala doctor: not_run. Run `koala doctor` to check this setup.
 ```
 
 The sign-in belongs to this repository and its worktrees. Another clone needs its own
 `koala join`. `koala uninstall` removes it again.
+
+## Connect Claude Code
+
+You need Claude Code 2.1.295 or later. In your own terminal, run:
+
+```sh
+koala connect claude-code
+```
+
+It lists the commands it will run, which are Claude Code's own, and asks first:
+
+```text
+To connect Claude Code 2.1.358 to koalacode, koala will run Claude Code's own commands:
+  - claude plugin marketplace add <checkout>/packages/adapter-claude-code --scope user --json
+  - claude plugin install koala@koalacode --scope user --json
+They install the koalacode plugin for your user, so every new Claude Code session loads it from <checkout>/packages/adapter-claude-code/plugin. In a repository that has not joined a room it does nothing.
+Connect Claude Code? [y/N]
+```
+
+Answer `y`. It says what it ran, where Claude Code loads the plugin from, and how to undo it. Add
+`--dry-run` to see the commands without running anything. Running it again changes nothing.
+
+Then start a new Claude Code session in your project, or run `/reload-plugins` in an open one. Run
+`/hooks` and check that koalacode's hooks are listed. Keep the checkout where it is and run `npm ci`
+in it after each pull: every session loads the plugin from it.
+
+To undo it, run `claude plugin uninstall koala@koalacode --scope user`, then
+`claude plugin marketplace remove koalacode`.
+
+Instead of connecting, you can start Claude Code with the plugin for one session:
+`claude --plugin-dir <checkout>/packages/adapter-claude-code/plugin`. Once Claude Code is connected you
+don't need it.
 
 ## Check your connection
 
@@ -115,6 +149,7 @@ The Codex adapter package is present (version 0.0.0).
 The Claude Code package handler answered a dry-run event.
 The Codex hook was not tested, because the dry run only covers the Claude Code handler. Run /hooks in Codex to check that the koalacode hooks are listed and accepted.
 Claude Code hook registration was not checked because the dry run only tests the package handler. Use /hooks in Claude Code to confirm koalacode is registered before relying on it.
+Claude Code loads the koalacode plugin (koala@koalacode, user scope) from this checkout: <checkout>/packages/adapter-claude-code/plugin
 Only the owner can access the token file.
 The room server is reachable on API 1.1.
 The room's failMode is open-reads.
@@ -123,21 +158,10 @@ No koala room token was found (only tracked files were checked).
 
 `echo $?` prints `0` after a good run. That exit code is the answer: 0 means nothing failed. Two
 lines above end in a next step and are still fine. They are checks that were not run: the Codex
-hook, which `koala doctor` does not dry-run, and hook registration, which you check in the client
-below. With a keychain, the token file line reads "This room uses the keychain instead of a token
-file." and the fail mode line says it was not checked; both are fine too. If the exit code is not 0, act on the lines that `koala doctor --json` marks with `"result": "failed"` or with an `"exit"`. A repository that has not joined has no failed line: "You are not signed in to this room." is `not_run` with `"exit": 4`. Look each sentence up in
+hook, which `koala doctor` does not dry-run, and hook registration, which you check with `/hooks`
+in Claude Code. With a keychain, the token file line reads "This room uses the keychain instead of a token
+file." and the fail mode line says it was not checked; both are fine too. If the exit code is not 0, act on the lines that `koala doctor --json` marks with `"result": "failed"` or with an `"exit"`. A repository that has not joined has no failed line: "You are not signed in to this room." is `not_run` with `"exit": 4`. If you start Claude Code with `--plugin-dir` instead of connecting it, "The koalacode plugin (koala@koalacode) is not installed in Claude Code." is `failed` with `"exit": 4`, and you can ignore it. Look each sentence up in
 [troubleshooting](troubleshooting.md#koala-doctor-lines).
-
-## Start Claude Code with koalacode
-
-`koala join` does not install the Claude Code plugin yet. Start Claude Code in your project with it:
-
-```sh
-claude --plugin-dir <checkout>/packages/adapter-claude-code/plugin
-```
-
-Run `/hooks` in Claude Code and check that koalacode's hooks are listed. Use the same command each
-time you start Claude Code in this project. Keep the checkout where it is: the plugin runs from it.
 
 ## Make your first tool call in Claude Code
 

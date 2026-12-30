@@ -1,10 +1,12 @@
 /**
- * KC-232. koala doctor.
- * Purity: I/O. Reads the local installation, repository, koala config and room.
+ * KC-232. KC-291. koala doctor.
+ * Purity: I/O. Reads the local installation, repository, koala config and room, and asks Claude
+ * Code which plugins it loads.
  */
 import type { Command } from './cli.ts';
 import { checkHooks } from './doctor/hooks.ts';
 import { checkInstall } from './doctor/install.ts';
+import { checkPlugin } from './doctor/plugin.ts';
 import { checkRoom } from './doctor/room.ts';
 import { checkTracked } from './doctor/tracked.ts';
 import { EXIT, printable, usageError } from './errors.ts';
@@ -38,6 +40,7 @@ export const doctorCommand: Command = {
     const checks = [
       ...(await checkInstall(context)),
       ...(await checkHooks(context)),
+      ...checkPlugin(context),
       ...(await checkRoom(context)),
       checkTracked(context),
     ];

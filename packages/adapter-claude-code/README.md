@@ -12,16 +12,28 @@ You need Node 22.18 or later as `node` on your PATH, git, and Claude Code 2.1.29
 versions ignore `onFailure`, so a crashed or hung hook lets the call through.
 
 1. In the koalacode clone, run `npm ci`.
-2. In the repository you work in, start Claude Code with
-   `claude --plugin-dir <clone>/packages/adapter-claude-code/plugin`.
+2. In your own terminal, run `koala connect claude-code`, or answer `y` when `koala join` offers it.
+   It runs Claude Code's own `claude plugin marketplace add` and `claude plugin install`, at user
+   scope, so every new Claude Code session loads the plugin.
 
-Run `koala join` in that repository first, in your own terminal. It saves the room's address and
-your token, which the plugin reads. It doesn't install the plugin: that is step 2. In a repository
-that hasn't joined a room, the plugin loads and stays silent.
+Run `koala join` in the repository you work in, in your own terminal. It saves the room's address
+and your token, which the plugin reads. In a repository that hasn't joined a room, the plugin loads
+and stays silent.
 
-The plugin runs from the clone, which must stay where it is. Do not copy the `plugin` folder or
-install it through a marketplace: it uses code outside that folder, and Node does not run `.ts` files
-under `node_modules`.
+`.claude-plugin/marketplace.json` makes this folder a marketplace named `koalacode`, with the plugin
+`koala` at `./plugin`. Because Claude Code adds it from a folder on disk, it loads the plugin from
+that folder and does not copy it. Edits apply in the next session, or after `/reload-plugins`.
+`koala doctor` checks that the plugin loads from the clone. To remove it, run
+`claude plugin uninstall koala@koalacode --scope user`, then
+`claude plugin marketplace remove koalacode`.
+
+For one session without installing anything, start Claude Code with
+`claude --plugin-dir <clone>/packages/adapter-claude-code/plugin` instead. Once the plugin is
+installed you don't need it.
+
+The plugin runs from the clone, which must stay where it is. Do not copy the `plugin` folder, or
+install it from a marketplace other than this folder: it uses code outside that folder, and Node does
+not run `.ts` files under `node_modules`.
 
 ## Changing the hooks
 
@@ -52,5 +64,6 @@ In a folder with no room the hooks do nothing. State is kept in the plugin's dat
 - If koalacode's own config cannot be used (for example, when your home directory is itself a git
   repository), the hooks cannot tell whether a folder has a room. They then refuse changes.
 - A broken install, such as a missing `npm ci`, makes Claude Code refuse changes in every folder
-  while the plugin is loaded.
+  while the plugin is loaded. After `koala connect claude-code` that is every session, so run
+  `npm ci` after each pull.
 - Reading command text is not a security boundary.

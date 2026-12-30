@@ -5,7 +5,7 @@ The `koala` command, also installed as `koalacode`.
 `koala help` lists every command, and `koala help <command>` explains one. `koala --version` prints
 the version. The commands are:
 
-- **Setup:** `init`, `join`, `uninstall` and `doctor`.
+- **Setup:** `init`, `join`, `connect`, `uninstall` and `doctor`.
 - **The room:** `status`, `brief`, `goal`, `decisions` and `tasks`.
 - **Work:** `task`, which starts and finishes a task in its own worktree, and `claim` and `release`.
 - **People:** `approve`, `deny`, `handoff`, `nudge` and `watch`.
@@ -65,9 +65,42 @@ also works, and is the only way without a terminal. It shows what it will store,
 the link for your room token. `--yes` answers the question. The link must be
 `https://.../join#<code>`, or `http://` to this computer only. It works once.
 
-It does not yet install anything in Claude Code or Codex, or run `koala doctor`, and says so in its
-result. `koala uninstall` removes the token and room details for the repository. The empty config
-folders stay.
+Then, when Claude Code is on `PATH`, it offers to connect it, as `koala connect claude-code` does,
+and asks again. `--connect` answers that question; `--yes` answers only the first. It does not
+install anything in Codex or run `koala doctor`, and says so in its result. `koala uninstall`
+removes the token and room details for the repository. The empty config folders stay.
+
+## Connecting Claude Code
+
+`koala connect claude-code`, run in your own terminal, installs the koalacode plugin in Claude Code
+for your user, so every new Claude Code session loads it. It needs Claude Code 2.1.295 or later. It
+changes Claude Code only through Claude Code's own commands, run without a shell, and never opens
+Claude Code's settings or login files. In order, it runs:
+
+1. `claude --version`, `claude plugin marketplace list --json` and `claude plugin list --json`.
+2. `claude plugin marketplace add <checkout>/packages/adapter-claude-code --scope user --json`,
+   only when the `koalacode` marketplace is not there yet. The marketplace is a folder in this
+   checkout, so Claude Code loads the plugin from the checkout instead of copying it.
+3. `claude plugin install koala@koalacode --scope user --json`, only when the plugin is not installed
+   for your user yet.
+4. `claude plugin list --json` again, to say where Claude Code loads the plugin from.
+
+- It lists the commands and asks first. `--yes` answers. `--dry-run` prints the commands and runs
+  none of them. Running it again changes nothing.
+- It says what it ran, or why it stopped: Claude Code is missing (`clientNotFound`), too old
+  (`clientTooOld`) or a command failed (`clientFailed`, with Claude Code's own message), another
+  marketplace is already called `koalacode` (`marketplaceTaken`), or this checkout's plugin is
+  missing (`pluginMissing`). These exit with code 4, except a command that failed while changing
+  something, which exits with 1.
+- Then start a new Claude Code session, or run `/reload-plugins` in an open one, and check `/hooks`.
+  Keep the checkout where it is and run `npm ci` in it after each pull.
+- To undo it: `claude plugin uninstall koala@koalacode --scope user`, then
+  `claude plugin marketplace remove koalacode`.
+- `koala doctor` checks that the plugin is on and loads from this checkout, and warns when Claude
+  Code loads an older copy of it.
+- It refuses to run in an agent session. `koala connect codex` is not built yet.
+
+The choices are in [D-210](../../docs/decisions/D-210-connect-claude-code.md).
 
 ## Watching for approvals and handoffs
 
@@ -169,7 +202,8 @@ bring it back, except from a backup ([privacy](../../docs/privacy.md#how-long-it
   [api-v1](../../docs/api-v1.md). The command adds its own: `usage`, `internal`, `notConnected`,
   `notARepository`, `gitUnavailable`, `configDirUnusable`, `configInRepository`, `configInvalid`,
   `tokenMissing`, `tokenFileExposed`, `keychainUnavailable`, `tokenStoreFailed`, `sessionUnusable`,
-  `agentShell` and `invalidInput`.
+  `agentShell`, `invalidInput`, `pluginMissing`, `clientNotFound`, `clientTooOld`, `clientFailed`
+  and `marketplaceTaken`.
 - Every question can also be answered by a flag. Without a terminal, or with `--json`, a missing
   answer is a usage error that names the flag.
 
@@ -199,7 +233,7 @@ bring it back, except from a backup ([privacy](../../docs/privacy.md#how-long-it
 Inside Claude Code (`CLAUDE_CODE_SESSION_ID`) requests must carry `Koala-Session`. If the id is
 missing or unusable there, commands that talk to the room refuse. In a Codex shell
 (`CODEX_THREAD_ID` or `CODEX_SESSION_ID`, an unverified lead) they always refuse. `init`, `join`,
-`uninstall`, `revoke`, `watch`, `dashboard` and `settings` refuse in any agent session. This guards
+`connect`, `uninstall`, `revoke`, `watch`, `dashboard` and `settings` refuse in any agent session. This guards
 against mistakes and is not a security boundary.
 
 **Owned by the Clients lane.** The other lane does not edit files here. To ask for a change, open an

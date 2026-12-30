@@ -62,8 +62,9 @@ commands, or see the [command's own guide](packages/cli/README.md).
 ## Still missing
 
 - **Packages.** Nothing is published on npm. You run koalacode from a clone.
-- **One-step setup.** `koala join` doesn't connect Claude Code or Codex to the room yet. The quick
-  starts show how to do that by hand.
+- **One-step setup for Codex.** `koala join` offers to connect Claude Code, and
+  `koala connect claude-code` does it later. Codex is still set up by hand, as its
+  [quick start](docs/quickstart-codex.md) shows.
 - **A report of skipped hooks.** No command tells you yet when a member worked with their hooks off.
 - **Proof on a real network.** Automatic tests run on one computer. The
   [check with two people on two computers](docs/manual-checks/kc-900.md) hasn't been done, and how long
