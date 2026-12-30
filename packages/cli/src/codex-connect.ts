@@ -6,7 +6,7 @@
  *
  * Purity: I/O. Runs git, to find the project and to ask whether it ignores `.codex/`. It never
  * starts Codex. Before it reads anything in the project's `.codex`, it refuses when that folder is
- * Codex's own (`CODEX_HOME`, or `~/.codex`) or the project is the home folder, so it never reads or
+ * Codex's own (`CODEX_HOME` or `~/.codex`) or the project is the home folder, so it never reads or
  * writes Codex's own folder, its settings or its sign-in. It only compares that folder's path.
  * Reads: PATH, `HOME` and `CODEX_HOME`, this checkout's Codex templates, and the project's
  * `.codex/hooks.json` and `.codex/config.toml`, which it also writes.
@@ -294,10 +294,14 @@ function findProject(context: Context): Project | CliError {
 
 const homeFolder = (context: Context) => context.env['HOME'] || homedir();
 
-/** The folder Codex keeps its own settings in: `CODEX_HOME` when it is set, else `~/.codex`. */
-export function codexHome(context: Context): string {
+/**
+ * The folders Codex may keep its own settings in: `CODEX_HOME` when it is set, and `~/.codex`
+ * always, which Codex uses again once `CODEX_HOME` is unset.
+ */
+export function codexHomes(context: Context): string[] {
   const set = context.env['CODEX_HOME'];
-  return set ? resolve(context.cwd, set) : join(homeFolder(context), '.codex');
+  const home = join(homeFolder(context), '.codex');
+  return set ? [resolve(context.cwd, set), home] : [home];
 }
 
 /** The path's metadata, following links, or `undefined` when it is not there or cannot be seen. */
@@ -495,11 +499,11 @@ export async function connectCodex(context: Context, options: CodexOptions): Pro
       EXIT.notSetUp,
     );
   }
-  if (sameFolder(folder, codexHome(context))) {
+  if (codexHomes(context).some((home) => sameFolder(folder, home))) {
     return failure(
       'codexHome',
       `${printable(folder)} is Codex's own folder, which holds its settings for every project.`,
-      'Run `koala connect codex` inside a project repository, and check where CODEX_HOME points. Nothing was changed.',
+      'Run `koala connect codex` inside a project repository, and check where CODEX_HOME and ~/.codex point. Nothing was changed.',
       EXIT.notSetUp,
     );
   }

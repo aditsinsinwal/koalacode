@@ -10,6 +10,7 @@ import {
   chmodSync,
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   rmSync,
   statSync,
@@ -332,6 +333,48 @@ describe("koala connect codex never touches Codex's own folder", () => {
     }
     assert.equal(readFileSync(join(folder, 'config.toml'), 'utf8'), 'model = "mine"\n');
     assert.ok(!existsSync(join(folder, 'hooks.json')));
+  });
+
+  test('checks ~/.codex too when CODEX_HOME points elsewhere', async () => {
+    const folder = join(box.repo, '.codex');
+    const elsewhere = join(box.root, 'codex-elsewhere');
+    mkdirSync(elsewhere);
+    symlinkSync(folder, join(box.home, '.codex'));
+    const refused = async (home: string) => {
+      for (const flag of ['--yes', '--dry-run']) {
+        const env = { ...box.env, CODEX_HOME: home };
+        const result = await koala(['connect', 'codex', flag], { env });
+        assert.equal(result.exit, EXIT.notSetUp, `${home} ${flag}`);
+        assert.match(result.stderr, /is Codex's own folder, which holds its settings/);
+        assert.match(result.stderr, /check where CODEX_HOME and ~\/\.codex point/);
+      }
+    };
+    // While the folder does not exist yet, then once it does and no one may read it.
+    await refused(elsewhere);
+    assert.ok(!existsSync(folder));
+    const open = locked(folder);
+    try {
+      await refused(elsewhere);
+      await refused(folder);
+    } finally {
+      open();
+    }
+    assert.equal(readFileSync(join(folder, 'config.toml'), 'utf8'), 'model = "mine"\n');
+    assert.ok(!existsSync(join(folder, 'hooks.json')));
+    assert.deepEqual(readdirSync(elsewhere), []);
+  });
+
+  test('sets the project up when CODEX_HOME and ~/.codex are other folders', async () => {
+    const elsewhere = join(box.root, 'codex-elsewhere');
+    mkdirSync(elsewhere);
+    mkdirSync(join(box.home, '.codex'));
+    const env = { ...box.env, CODEX_HOME: elsewhere };
+    const result = await koala(['connect', 'codex', '--yes'], { env });
+    assert.equal(result.exit, 0, result.stderr);
+    assert.ok(existsSync(join(box.repo, '.codex', 'hooks.json')));
+    assert.ok(existsSync(join(box.repo, '.codex', 'config.toml')));
+    assert.deepEqual(readdirSync(elsewhere), []);
+    assert.deepEqual(readdirSync(join(box.home, '.codex')), []);
   });
 
   test('compares letter case as the disk does', async () => {
