@@ -198,6 +198,9 @@ they refuse, and no flag answers for you, so a script or an agent cannot decide.
 question goes to the terminal and only the result to stdout. The koalacode hooks also stop an agent
 from running them, behind `env`, `sh -c` and other wrappers too.
 
+Codex has no `/koala` commands or koalacode status line yet: its documentation does not say how to
+add them. Run `koala status` in your terminal, and ask the agent to call the `room_status` tool.
+
 ## Switching between Claude Code and Codex
 
 To carry your own work from one client to the other, send the handoff to yourself and name the

@@ -196,6 +196,19 @@ they refuse, and no flag answers for you, so a script or an agent cannot decide.
 question goes to the terminal and only the result to stdout. The koalacode hooks also stop an agent
 from running them, behind `env`, `sh -c` and other wrappers too.
 
+## In Claude Code: `/koala` and the status line
+
+Type `/koala status`, `/koala claim '<glob>'`, `/koala handoff`, `/koala nudge <member> <note>`,
+`/koala approve` or `/koala task` in Claude Code. They use the koalacode tools, and you approve a
+handoff's text before it is sent. `/koala approve` lists what waits for you: you decide in your own
+terminal with `koala approve <id>` or `koala deny <id>`. If another command is already called
+`/koala`, use `/koala:koala`.
+
+To see the room under the prompt, run `koala statusline --setup` and add the block it prints to
+`.claude/settings.local.json` in the project or to your user settings. koalacode does not change
+Claude Code's settings itself. The line shows the room, your role, your leases, pending approvals
+and unread nudges, for example `koala sample · contributor · 1 lease · 0 approvals · 2 nudges`.
+
 ## Switching between Claude Code and Codex
 
 To carry your own work from one client to the other, send the handoff to yourself and name the

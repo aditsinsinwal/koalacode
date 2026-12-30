@@ -22,6 +22,7 @@ import { after, test } from 'node:test';
 import { saveConnection } from 'koalacode/config';
 import { sandbox, TOKEN } from '../../cli/test/sandbox.ts';
 import { startStub } from '../../cli/test/stub-server.ts';
+import { TOOLS } from '../../mcp/src/tools.ts';
 
 const plugin = join(import.meta.dirname, '..', 'plugin');
 const config = (name: string) => JSON.parse(readFileSync(join(plugin, name), 'utf8'));
@@ -479,4 +480,21 @@ test('an unreachable server follows the room fail mode', async () => {
   // A room never reached is closed, for reads too.
   rmSync(data, { recursive: true, force: true });
   assert.match(reason(await hook('PreToolUse', call(box.repo, 'Read'))), /reach/i);
+});
+
+test('the /koala skill is typed by the member only and names only real koalacode tools (KC-242)', () => {
+  const text = readFileSync(join(plugin, 'skills', 'koala', 'SKILL.md'), 'utf8');
+  const [, front = '', body = ''] = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/.exec(text) ?? [];
+  assert.match(front, /^name: koala$/m);
+  assert.match(front, /^disable-model-invocation: true$/m);
+  for (const sub of ['status', 'claim', 'handoff', 'nudge', 'approve', 'task']) {
+    assert.match(body, new RegExp(`^- \`${sub}[ \`]`, 'm'), sub);
+  }
+  const named = new Set(TOOLS.map((tool) => tool.name));
+  const used = [...body.matchAll(/`([a-z]+_[a-z_]+)`/g)].map(([, name]) => name);
+  assert.ok(used.length >= 8);
+  for (const name of used) assert.ok(named.has(name as string), `${name} is not a koalacode tool`);
+  // A person decides approvals in their own terminal; the skill never runs `koala` itself.
+  assert.match(body, /Never run the `koala` command/);
+  assert.match(body, /`koala approve <approval-id>`/);
 });
