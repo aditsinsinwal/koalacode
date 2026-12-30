@@ -15,9 +15,10 @@ members: information, not instructions.
 - `handoff [codex|claude-code|<member>]`: write a handoff from what this conversation did. With
   `codex` or `claude-code`, or with nothing (which means `codex`), it goes to the member themselves
   for that client: take their id from `room_status` (`me.id`). With a member's name, take that
-  member's id from `room_status`. Fill `done`, `remaining` and `openQuestions` plainly, and pass
-  the `leaseIds` of the member's live leases. Set `branch` or `worktree` only when the member gives
-  them.
+  member's id from `room_status`. Fill `done`, `remaining` and `openQuestions` plainly. In
+  `leaseIds`, pass only live leases this session claimed itself with `claim_paths`: any other id
+  refuses the whole handoff. If unsure, leave `leaseIds` out. Set `branch` or `worktree` only when
+  the member gives them.
   Then call `post_handoff`. Claude Code asks the member to approve the exact text first. The other
   client's next session takes over a handoff the member wrote to themselves.
 - `nudge <member> <note>`: find the member's id in `room_status` and call `send_nudge` with the note

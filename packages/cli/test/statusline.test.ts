@@ -17,10 +17,13 @@ const STATUS = {
   room: { id: 'r_1', name: 'Harbour app' },
   me: { id: 'm_sam', name: 'sam', role: 'contributor' },
   leases: [
-    { id: 'l_1', state: 'live', memberId: 'm_sam' },
-    { id: 'l_2', state: 'live', memberId: 'm_ana' },
-    { id: 'l_3', state: 'pending', memberId: 'm_sam' },
-    { id: 'l_4', state: 'released', memberId: 'm_sam' },
+    { id: 'l_1', state: 'live', memberId: 'm_sam', reservedFor: null },
+    { id: 'l_2', state: 'live', memberId: 'm_ana', reservedFor: null },
+    { id: 'l_3', state: 'pending', memberId: 'm_sam', reservedFor: 'm_sam' },
+    { id: 'l_4', state: 'released', memberId: 'm_sam', reservedFor: null },
+    // Being handed over: Ana's lease reserved for Sam is his, and his reserved for Ana is hers.
+    { id: 'l_5', state: 'pending', memberId: 'm_ana', reservedFor: 'm_sam' },
+    { id: 'l_6', state: 'pending', memberId: 'm_sam', reservedFor: 'm_ana' },
   ],
   approvals: [{ id: 'a_1' }],
   unreadNudges: 3,
@@ -49,19 +52,29 @@ async function statusline(cwd: string, env: NodeJS.ProcessEnv, input: string, ..
 test('the line names the room, the role and only the member’s own live and reserved leases (KC-242)', () => {
   assert.equal(
     statusLine(STATUS).line,
-    'koala Harbour app · contributor · 2 leases · 1 approval · 3 nudges',
+    'koala Harbour app · contributor · 3 leases · 1 approval · 3 nudges',
   );
   assert.equal(
     statusLine({ ...STATUS, openHandoffs: 2, unreadNudges: 1, approvals: [] }).line,
-    'koala Harbour app · contributor · 2 leases · 0 approvals · 1 nudge · 2 handoffs',
+    'koala Harbour app · contributor · 3 leases · 0 approvals · 1 nudge · 2 handoffs',
   );
 });
 
 test('a missing or malformed value shows as ?, never as 0 (KC-242)', () => {
   assert.equal(statusLine({}).line, 'koala ? · ? · ? leases · ? approvals · ? nudges · ? handoffs');
   const { line, value } = statusLine({ ...STATUS, me: { role: 'Owner!' }, unreadNudges: -1 });
-  assert.equal(line, 'koala Harbour app · ? · 0 leases · 1 approval · ? nudges');
+  // Without the member's id, whose leases they are cannot be told.
+  assert.equal(line, 'koala Harbour app · ? · ? leases · 1 approval · ? nudges');
   assert.equal(value['unreadNudges'], null);
+  assert.equal(value['leases'], null);
+  for (const odd of [
+    7,
+    { id: 'l_9' },
+    { state: 'live', memberId: 1 },
+    { state: 'live', memberId: 'm_sam', reservedFor: 5 },
+  ]) {
+    assert.match(statusLine({ ...STATUS, leases: [...STATUS.leases, odd] }).line, / \? leases /);
+  }
 });
 
 test('member text in the room name stays on one line, with hidden characters written out (KC-242)', () => {

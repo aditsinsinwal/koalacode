@@ -66,6 +66,28 @@ function shorten(text: string): string {
     : characters.join('');
 }
 
+/**
+ * The member's leases: live or pending, and theirs by the server's rule, `reservedFor ?? memberId`,
+ * so a lease being handed to someone counts for them. `undefined` when it cannot be told.
+ */
+function countLeases(list: unknown, me: unknown): number | undefined {
+  if (!Array.isArray(list) || typeof me !== 'string') return undefined;
+  let mine = 0;
+  for (const lease of list) {
+    if (!isObject(lease) || typeof lease['state'] !== 'string') return undefined;
+    const reserved = lease['reservedFor'] ?? null;
+    if (
+      typeof lease['memberId'] !== 'string' ||
+      (reserved !== null && typeof reserved !== 'string')
+    ) {
+      return undefined;
+    }
+    const owner = reserved ?? lease['memberId'];
+    if ((lease['state'] === 'live' || lease['state'] === 'pending') && owner === me) mine += 1;
+  }
+  return mine;
+}
+
 /** The line for a `GET /v1/status` answer. A value that is missing or malformed shows as `?`. */
 export function statusLine(status: unknown): { line: string; value: Record<string, unknown> } {
   const body = isObject(status) ? status : {};
@@ -73,16 +95,7 @@ export function statusLine(status: unknown): { line: string; value: Record<strin
   const me = isObject(body['me']) ? body['me'] : {};
   const role =
     typeof me['role'] === 'string' && /^[a-z-]{1,32}$/.test(me['role']) ? me['role'] : '?';
-  const leases = Array.isArray(body['leases'])
-    ? body['leases'].filter(
-        (lease) =>
-          isObject(lease) &&
-          // A person's own claim stays pending, reserved for them, until a session takes it.
-          (lease['state'] === 'live' || lease['state'] === 'pending') &&
-          typeof me['id'] === 'string' &&
-          lease['memberId'] === me['id'],
-      ).length
-    : undefined;
+  const leases = countLeases(body['leases'], me['id']);
   const approvals = Array.isArray(body['approvals']) ? body['approvals'].length : undefined;
   const nudges = count(body['unreadNudges']);
   const handoffs = count(body['openHandoffs']);
