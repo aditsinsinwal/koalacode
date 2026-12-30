@@ -210,6 +210,15 @@ quick start shows.
 needed. Run `koala connect codex` when you want it, or set Codex up by hand as its quick start
 shows.
 
+> It is not connected yet. Run `koala connect claude-code` to see why.
+
+> It is not fully set up yet. Run `koala connect codex` to see what to add by hand.
+
+**Cause:** you joined, but connecting Claude Code or setting up Codex failed. `koala join` still
+exits with 0, because the join worked and its invite link is spent
+([D-212](decisions/D-212-join-connect-exit-code.md)). **Fix:** run the command it names, which has
+its own exit codes. A script reads the steps in `koala join --json` instead of the exit code.
+
 ## Connecting Claude Code: `koala connect`
 
 `koala connect claude-code --dry-run` prints the commands it would run, and runs none. Every error
