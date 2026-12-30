@@ -602,3 +602,106 @@ test('invite, setup and dashboard codes are removed, and shorter words are left 
     }
   }
 });
+
+// KC-163, issue #53: a secret that starts inside the match before it, or right after it.
+
+/** The kinds that `PREFIXES` leaves out, each with the length of what follows. */
+const OLDER: [string, number][] = [
+  [`${'sk'}-ant-`, 16],
+  [`${'sk'}-`, 20],
+  [`${'gh'}p_`, 20],
+  [`${'github'}_pat_`, 20],
+  [`${'npm'}_`, 30],
+  [`${'AK'}IA`, 16],
+  [`${'xox'}b-`, 10],
+  [`${'kc'}_`, 32],
+  ['inv_', 32],
+  ['setup_', 32],
+  ['dash_', 32],
+];
+/** Every kind of token that its first characters give away, with a body found nowhere else. */
+const GLUED: [name: string, make: (body: string) => string][] = [
+  ...[...PREFIXES, ...OLDER].map(([prefix, length]): [string, (body: string) => string] => [
+    prefix,
+    (body) => prefix + body.repeat(Math.ceil(length / body.length)),
+  ]),
+  ['JWT', (body) => `${'ey'}J${body}${body}.${body}${body}.${body}${body}`],
+  ['SendGrid', (body) => `SG.${body}${body}.${body}${body}`],
+];
+const BODIES = ['Q7W8E9R0T1', 'Z2X3C4V5B6', 'M9N8L7K6J5'] as const;
+
+test('the examples of issue #53', () => {
+  const github = `${'gh'}p_${mixed(20)}`;
+  const amazon = `${'AK'}IA${'A1B2C3D4'.repeat(2)}`;
+  assertRows([
+    [`a ${github}${'sk'}-ant-${mixed(24)} b`, `a ${MARK} b`],
+    [`a ${amazon}${roomToken()} b`, `a ${MARK}${MARK} b`],
+    [`a ${github}-${jwt} b`, `a ${MARK}-${MARK} b`],
+  ]);
+});
+
+test('no kind of token hides the one that is glued to it, or the one after that', () => {
+  const wrong: string[] = [];
+  for (const [first, one] of GLUED) {
+    for (const [second, two] of GLUED) {
+      for (const between of ['', '-', '_', '--_']) {
+        const [a, b, c] = BODIES;
+        const pair = redact(`a ${one(a)}${between}${two(b)} b`);
+        const three = redact(`a ${one(a)}${between}${two(b)}${between}${one(c)} b`);
+        for (const text of [pair, three]) {
+          // Four characters of a body are enough to tell that a part of it stayed.
+          const kept = BODIES.some((body) => text.includes(body.slice(3, 7)));
+          if (kept || !text.startsWith('a [') || !text.endsWith('] b') || redact(text) !== text) {
+            wrong.push(`${first}${between}${second}: ${text}`);
+          }
+        }
+      }
+    }
+  }
+  assert.deepEqual(wrong, []);
+});
+
+test('an earlier start in the same run does not hide a glued secret', () => {
+  const body = BODIES[1];
+  for (const start of ['xglpat-', `x${'ey'}J`]) {
+    for (const glued of [`glpat-${body}${body}`, `${'ey'}J${body}.${body}.${body}`]) {
+      const text = redact(`${start}_hf_${mixed(30)}${glued} b`);
+      assert.ok(!text.includes(body.slice(3, 7)) && text.endsWith(`${MARK} b`), text);
+    }
+  }
+});
+
+test('a start inside a word counts only next to a secret', () => {
+  const token = roomToken();
+  const web = `${'ey'}J${mixed(20)}.${mixed(20)}`;
+  for (const word of [`ri${'sk'}-${mixed(24)}`, `x${'gh'}p_${mixed(24)}`, `x${web}`]) {
+    assertRows([
+      [word, word],
+      [`${token} ${word}`, `${MARK} ${word}`],
+      [`${token}.${word}`, `${MARK}.${word}`],
+      [`${word} ${token}`, `${word} ${MARK}`],
+    ]);
+  }
+  // Too short to be a token.
+  const amazon = `${'AK'}IA${'A1B2C3D4'.repeat(2)}`;
+  assertRows([[`${amazon}kc_example b`, `${MARK}kc_example b`]]);
+});
+
+test('random runs of tokens, signs and words leave no token behind', () => {
+  let state = 163;
+  const pick = (size: number) => {
+    state = (Math.imul(state, 1_103_515_245) + 12_345) >>> 0;
+    return Math.floor((state / 2 ** 32) * size);
+  };
+  const signs = ['', '', '', '-', '_', '.', ' ', ';', '/', '\n', '\\n'];
+  for (let round = 0; round < 4_000; round++) {
+    // The first starts a word. Each of the others is glued to a secret, or starts a word itself.
+    let text = '';
+    for (let part = 0; part < 2 + pick(4); part++) {
+      const make = GLUED[pick(GLUED.length)]?.[1];
+      text += `${part === 0 ? '' : signs[pick(signs.length)]}${make?.(BODIES[pick(3)] ?? '')}`;
+    }
+    const result = redact(text);
+    assert.ok(!BODIES.some((body) => result.includes(body.slice(3, 7))), `${text}\n${result}`);
+  }
+});
