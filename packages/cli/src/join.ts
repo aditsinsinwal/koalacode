@@ -1,11 +1,14 @@
 /**
- * KC-231. Issue #68. Issue #132. KC-291. `koala join [<invite-link>]`, and `koala uninstall`, which
- * removes what `join` added. Without the link, `join` asks for it at a terminal without showing it.
- * After joining, it offers to connect Claude Code through `./connect.ts`, and asks first.
+ * KC-231. Issue #68. Issue #132. KC-291. KC-292. `koala join [<invite-link>]`, and
+ * `koala uninstall`, which removes what `join` added. Without the link, `join` asks for it at a
+ * terminal without showing it. After joining, it offers to connect Claude Code through
+ * `./connect.ts` and to set Codex up for this project through `./codex-connect.ts`, and asks first
+ * for each.
  *
  * Purity: I/O. Calls the server named in the link, and saves through `./config`.
  * Reads: the link, as an argument or typed, and koalacode's own files and keychain entries. Never
- * a file of Claude Code's or Codex's: only Claude Code's own plugin commands change Claude Code.
+ * a file of Claude Code's or Codex's own: only Claude Code's own plugin commands change Claude
+ * Code, and for Codex only the project's `.codex/hooks.json` and `.codex/config.toml` are written.
  *
  * The invite code and the token are never put in output or errors.
  */
@@ -13,6 +16,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import type { Command, Context, Outcome } from './cli.ts';
 import { createClient } from './client/index.ts';
+import { connectCodex } from './codex-connect.ts';
 import {
   loadConnection,
   prepareConnection,
@@ -36,14 +40,32 @@ const isObject = (value: unknown): value is Record<string, unknown> =>
 const yes = { type: 'boolean', description: 'Make the changes without asking.' } as const;
 const unchanged = (value: object): Outcome => ({ ok: true, value, text: 'Nothing was changed.' });
 
+/** What `join` offers for each client's step, and what it says after. */
+const OFFERS = {
+  'claude adapter': {
+    connect: connectClaudeCode,
+    later: 'Run `koala connect claude-code` to connect it.',
+    passed: 'Claude Code loads the koalacode plugin from this checkout.',
+  },
+  'codex adapter': {
+    connect: connectCodex,
+    later: 'Run `koala connect codex` to set it up for this project.',
+    passed: 'Codex is set up for this project.',
+  },
+} as const;
+
 /**
- * Offers `koala connect claude-code` once the room is joined. `--connect` answers yes. Without a
- * terminal or the flag it is left as a step to do, and nothing in Claude Code changes.
+ * Offers `koala connect claude-code` or `koala connect codex` once the room is joined. `--connect`
+ * answers yes. Without a terminal or the flag it is left as a step to do, and nothing changes.
  */
-async function connectStep(context: Context, step: Step): Promise<{ step: Step; text?: string }> {
+async function connectStep(
+  context: Context,
+  step: Step,
+  offer: (typeof OFFERS)[keyof typeof OFFERS],
+): Promise<{ step: Step; text?: string }> {
   if (!context.prompt.interactive && context.flags['connect'] !== true) return { step };
-  const outcome = await connectClaudeCode(context, { flag: 'connect' });
-  const later = 'Run `koala connect claude-code` to connect it.';
+  const outcome = await offer.connect(context, { flag: 'connect' });
+  const { later } = offer;
   if (!outcome.ok) {
     const { code, message, next } = outcome.error;
     return code === 'usage'
@@ -53,8 +75,7 @@ async function connectStep(context: Context, step: Step): Promise<{ step: Step; 
   if (!('value' in outcome)) return { step };
   const value = outcome.value as { connected?: unknown };
   if (value.connected === true) {
-    const reason = 'Claude Code loads the koalacode plugin from this checkout.';
-    return { step: { ...step, result: 'passed', reason }, text: outcome.text };
+    return { step: { ...step, result: 'passed', reason: offer.passed }, text: outcome.text };
   }
   if (outcome.exit === undefined) {
     return { step: { ...step, reason: `You chose not to connect it. ${later}` } };
@@ -70,7 +91,8 @@ export const joinCommand: Command = {
     yes,
     connect: {
       type: 'boolean',
-      description: 'Also connect Claude Code after joining, without asking.',
+      description:
+        'Also connect Claude Code, and set up Codex for this project, after joining, without asking.',
     },
   },
   maxArgs: 1,
@@ -172,10 +194,11 @@ export const joinCommand: Command = {
     const { tokenStore } = saved.value;
     const steps = remainingSteps(env);
     const shown: string[] = [];
-    const at = steps.findIndex((s) => s.step === 'claude adapter' && s.result === 'not_run');
-    const claude = steps[at];
-    if (claude) {
-      const connected = await connectStep(context, claude);
+    for (const [name, offer] of Object.entries(OFFERS)) {
+      const at = steps.findIndex((s) => s.step === name && s.result === 'not_run');
+      const found = steps[at];
+      if (!found) continue;
+      const connected = await connectStep(context, found, offer);
       steps[at] = connected.step;
       if (connected.text) shown.push(connected.text);
     }
@@ -234,7 +257,7 @@ export const uninstallCommand: Command = {
     return {
       ok: true,
       value: removed.value,
-      text: "Removed this repository's room token and details. The room still lists you as a member.",
+      text: "Removed this repository's room token and details. The room still lists you as a member. Claude Code and Codex were not changed. To undo `koala connect`, follow the undo steps it printed.",
     };
   },
 };

@@ -15,6 +15,7 @@ Your agent sees both on one line. A test checks that every quote here is still i
 - [Setting up a room: `koala init`](#setting-up-a-room-koala-init)
 - [Joining: `koala join`](#joining-koala-join)
 - [Connecting Claude Code: `koala connect`](#connecting-claude-code-koala-connect)
+- [Setting up Codex: `koala connect codex`](#setting-up-codex-koala-connect-codex)
 - [This computer and this folder](#this-computer-and-this-folder)
   - [A lost or exposed token](#a-lost-or-exposed-token)
 - [Typing a command](#typing-a-command)
@@ -203,6 +204,12 @@ of them is older. **Fix:** update both to the same release, then ask for a new l
 Run `koala connect claude-code` when you want it, or start Claude Code with `--plugin-dir` as the
 quick start shows.
 
+> You chose not to connect it. Run `koala connect codex` to set it up for this project.
+
+**Cause:** you answered no when `koala join` offered to set up Codex for this project. **Fix:** none
+needed. Run `koala connect codex` when you want it, or set Codex up by hand as its quick start
+shows.
+
 ## Connecting Claude Code: `koala connect`
 
 `koala connect claude-code --dry-run` prints the commands it would run, and runs none. Every error
@@ -253,11 +260,91 @@ folder. koala never replaces it. **Fix:** if it is yours and old, run
 
 **Cause:** files under `packages/adapter-claude-code` are missing. **Fix:** restore them with git.
 
-> `koala connect` cannot connect Codex yet.
-
 > Name the client to connect.
 
-**Fix:** run `koala connect claude-code`. Set up Codex by hand, as its quick start shows.
+> `{client}` is not a client koala can connect.
+
+> Run `koala connect claude-code` or `koala connect codex`. Add `--dry-run` to see what it would do first.
+
+**Fix:** name `claude-code` or `codex`.
+
+## Setting up Codex: `koala connect codex`
+
+`koala connect codex --dry-run` prints what it would write, and writes nothing. Every error here
+leaves the project's `.codex/` as it was, unless the next step says which file was written first.
+It never starts Codex.
+
+> Codex was not found on PATH.
+
+> Install Codex, check that it starts in this terminal, then try again. Nothing was changed.
+
+**Cause:** no `codex` in a folder on `PATH`. **Fix:** install Codex, or open a terminal where
+`codex --version` works.
+
+> Codex would not find {programs} on PATH, so the koalacode hooks and tools would not start.
+
+> Put the koalacode checkout's node_modules/.bin on PATH, as docs/quickstart-codex.md shows, then try again. Nothing was changed.
+
+**Cause:** the files koala writes start `koalacode-codex-hook` and `koalacode-mcp` by name, and
+Codex would not find them. **Fix:** add the checkout's `node_modules/.bin` to `PATH` in your shell
+profile, as the [quick start](quickstart-codex.md#before-you-start) shows.
+
+> This koalacode checkout's Codex templates are missing or incomplete.
+
+**Cause:** files under `packages/adapter-codex/templates` are missing or changed. **Fix:** restore
+them with git.
+
+> {path} is a link or not a folder, so koala does not write in it.
+
+> Make .codex a plain folder in the project, or set Codex up by hand as docs/quickstart-codex.md shows. Nothing was changed.
+
+> {path} is a link or not a file, so koala does not write it.
+
+> Make it a plain file, or set Codex up by hand as docs/quickstart-codex.md shows. Nothing was changed.
+
+**Cause:** writing through a link could change a file outside the project. **Fix:** replace the link
+with a plain folder or file, or set Codex up by hand.
+
+> {path} changed while koala was asking, so koala did not write it.
+
+> koala could not write {path}.
+
+> Check that you can write in {folder}, then run `koala connect codex` again.
+
+**Cause:** another program changed the file while koala waited for your answer, or the folder is
+read-only. **Fix:** as the next step says. Running it again keeps what it already wrote.
+
+> Codex is not fully set up for this project.
+
+> {file} is left as it is, because {reason}. Add this by hand:
+
+**Cause:** koala could not add to that file with certainty, so it left the file as it was and wrote
+only the other one. The reason is one of: the file is not valid JSON, or would not come back the
+same when written again; it has a `koalacode-codex-hook` hook that differs from koala's; the config
+already has `koalacode` settings that differ from koala's, sets `approvals_reviewer` to another
+value at the top, sets `mcp_servers` as a key, or has a multi-line string or a value over several
+lines; or a block koala added was changed or moved. **Fix:** add the printed lines yourself, then
+run `koala connect codex` again. It finds an exact copy of its lines and changes nothing.
+
+> Git does not ignore .codex/, so these files can be committed and shared. They hold no token and no path of this computer, only the names of commands on PATH.
+
+**Cause:** the project's `.gitignore` does not cover `.codex/`. **Fix:** none needed. Commit the
+files to share the setup with your team, or add `.codex/` to `.gitignore` to keep it yours.
+
+> This is a linked git worktree. Codex may read the hooks from the main checkout instead, so run `koala connect codex` there too.
+
+**Cause:** Codex can read a worktree's project hooks from the main checkout
+([platform notes](platform/codex.md#installation-and-coverage)). **Fix:** run it in the main
+checkout too.
+
+> .codex/config.toml turns hooks off, so Codex will not run the koalacode hooks.
+
+**Cause:** the project's config sets `hooks = false`. **Fix:** remove that line if you want the
+koalacode hooks.
+
+> Nothing was changed. Run `koala connect codex` when you want to set up Codex here.
+
+**Cause:** you answered no. **Fix:** none needed.
 
 ## This computer and this folder
 

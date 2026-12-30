@@ -66,9 +66,11 @@ the link for your room token. `--yes` answers the question. The link must be
 `https://.../join#<code>`, or `http://` to this computer only. It works once.
 
 Then, when Claude Code is on `PATH`, it offers to connect it, as `koala connect claude-code` does,
-and asks again. `--connect` answers that question; `--yes` answers only the first. It does not
-install anything in Codex or run `koala doctor`, and says so in its result. `koala uninstall`
-removes the token and room details for the repository. The empty config folders stay.
+and asks again. When Codex is on `PATH`, it offers to set Codex up for this project, as
+`koala connect codex` does, and asks again. `--connect` answers both questions; `--yes` answers
+only the first. It does not run `koala doctor`, and says so in its result. `koala uninstall`
+removes the token and room details for the repository. The empty config folders stay. It does not
+change Claude Code or Codex: undo `koala connect` as it says.
 
 ## Connecting Claude Code
 
@@ -98,9 +100,48 @@ Claude Code's settings or login files. In order, it runs:
   `claude plugin marketplace remove koalacode`.
 - `koala doctor` checks that the plugin is on and loads from this checkout, and warns when Claude
   Code loads an older copy of it.
-- It refuses to run in an agent session. `koala connect codex` is not built yet.
+- It refuses to run in an agent session.
 
 The choices are in [D-210](../../docs/decisions/D-210-connect-claude-code.md).
+
+## Setting up Codex for a project
+
+`koala connect codex`, run in your own terminal inside the project, does the setup steps of the
+[Codex quick start](../../docs/quickstart-codex.md) for this project only. It writes two files, from
+the templates in `packages/adapter-codex/templates`:
+
+1. `<project>/.codex/hooks.json`: the ten `koalacode-codex-hook` hooks.
+2. `<project>/.codex/config.toml`: `approvals_reviewer = "user"` in a marked block at the top, and
+   the `koalacode` MCP server, with its five tools that ask first, in a marked block at the end.
+   Each block starts with `# koalacode begin` and ends with `# koalacode end`.
+
+- It shows what it will write and where, and asks first. `--yes` answers. Without a terminal and
+  without `--yes` it changes nothing. `--dry-run` prints what it would write and changes nothing.
+  Running it again changes nothing.
+- It adds to files that are already there and keeps every entry in them, in the same order. In
+  `hooks.json` it adds koalacode's hook at the end of each event's list, and rewrites the file as
+  two-space JSON when it was formatted another way, which it says first. A file koala cannot merge
+  with certainty stays as it is, and koala prints the lines to add by hand: JSON that does not
+  parse or would not come back the same, a `koalacode-codex-hook` hook that differs from koala's,
+  a config that already names `koalacode` differently, sets another `approvals_reviewer` at the
+  top, or has a value over several lines. It reads TOML line by line, with no TOML parser.
+- It refuses a `.codex` that is a link or not a folder, and a target that is a link or not a file
+  (`unsafePath`). It needs `codex`, `koalacode-codex-hook` and `koalacode-mcp` on `PATH`
+  (`clientNotFound`, `adapterNotOnPath`), and this checkout's templates (`templateMissing`). These
+  exit with code 4. A file that could not be written, or changed while it asked, exits with 1
+  (`writeFailed`). A file left for you to edit exits with 4 after writing the other.
+- It never starts Codex and never opens Codex's own folder or files: it only checks `PATH`.
+- It says when git does not ignore `.codex/`, so the files could be committed. They hold no token
+  and no path of this computer, only command names. In a linked git worktree it says that Codex may
+  read hooks from the main checkout.
+- Then start Codex in the project, trust it, and review and accept the ten hooks in `/hooks`. Codex
+  skips new or changed hooks until you do. Use interactive approvals: with
+  `approval_policy = "never"` or full access the room cannot ask you before stored text is posted.
+- To undo it, delete each block from `# koalacode begin` to `# koalacode end` in `config.toml`, and
+  the `koalacode-codex-hook` entries from `hooks.json`. Nothing else in them is koala's.
+- It refuses to run in an agent session.
+
+The choices are in [D-211](../../docs/decisions/D-211-connect-codex.md).
 
 ## Watching for approvals and handoffs
 
@@ -202,8 +243,8 @@ bring it back, except from a backup ([privacy](../../docs/privacy.md#how-long-it
   [api-v1](../../docs/api-v1.md). The command adds its own: `usage`, `internal`, `notConnected`,
   `notARepository`, `gitUnavailable`, `configDirUnusable`, `configInRepository`, `configInvalid`,
   `tokenMissing`, `tokenFileExposed`, `keychainUnavailable`, `tokenStoreFailed`, `sessionUnusable`,
-  `agentShell`, `invalidInput`, `pluginMissing`, `clientNotFound`, `clientTooOld`, `clientFailed`
-  and `marketplaceTaken`.
+  `agentShell`, `invalidInput`, `pluginMissing`, `clientNotFound`, `clientTooOld`, `clientFailed`,
+  `marketplaceTaken`, `templateMissing`, `adapterNotOnPath`, `unsafePath` and `writeFailed`.
 - Every question can also be answered by a flag. Without a terminal, or with `--json`, a missing
   answer is a usage error that names the flag.
 

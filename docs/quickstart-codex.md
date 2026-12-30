@@ -68,14 +68,16 @@ Paste the invite link when it asks. It isn't shown, and it stays out of your she
 `koala join '<invite-link>'` also works.
 
 It lists what it will change: the invite it uses, where the room token goes (your keychain, or a
-file only you can read) and where the room's address goes. It changes nothing in Codex. Answer `y`:
+file only you can read) and where the room's address goes. Joining changes nothing in Codex.
+Answer `y`. Then, when Codex is on `PATH`, it offers to set Codex up for this project, as
+[below](#set-up-codex-for-this-project) shows, and asks again. If you answer `n`, it ends like this:
 
 ```text
 You joined "demo-room" as pilot-b (contributor).
 The token is in your keychain.
 Not done:
   - claude adapter: not_applicable. Claude Code was not found on PATH.
-  - codex adapter: not_run. Codex was found, but its adapter cannot be installed yet. Nothing in it was changed.
+  - codex adapter: not_run. You chose not to connect it. Run `koala connect codex` to set it up for this project.
   - koala doctor: not_run. Run `koala doctor` to check this setup.
 ```
 
@@ -112,16 +114,44 @@ file." and the fail mode line says it was not checked; both are fine too. If the
 
 ## Set up Codex for this project
 
-`koala join` does not change Codex yet. In your project:
+In your project, in your own terminal, run:
+
+```sh
+koala connect codex
+```
+
+If you said yes when `koala join` offered it, this is done already, and running it again changes
+nothing. It shows what it will write and asks first. `--dry-run` only shows it. It writes, for this
+project only:
+
+- `.codex/hooks.json`, with the ten `koalacode-codex-hook` hooks;
+- `.codex/config.toml`, with `approvals_reviewer = "user"` at the top and the `koalacode` MCP
+  server at the end, each in a block from `# koalacode begin` to `# koalacode end`.
+
+It keeps everything already in those files. If it cannot add to a file with certainty, it leaves
+that file as it is and prints the lines to add by hand. It says when git does not ignore `.codex/`:
+the files hold no token and no path of your computer, so you may commit them for your team. To
+undo it, delete the koalacode blocks from `config.toml` and the `koalacode-codex-hook` entries from
+`hooks.json`.
+
+Then, by hand, because koala cannot do these for you:
+
+1. Use interactive approvals. With `approval_policy = "never"` or full access, Codex cannot ask you
+   before stored text is posted.
+2. Start Codex in the project, trust the project if asked, and run `/hooks`. Codex **skips** new or
+   changed hooks until you review them there, so review and accept the ten `koalacode-codex-hook`
+   commands. Do this again after any koalacode update that changes them. If `/hooks` does not list
+   them, or `[features] hooks = false` is set, nothing is checked.
+
+### Without `koala connect codex`
+
+To set it up by hand instead:
 
 1. Merge [the hook template](../packages/adapter-codex/templates/hooks.json) into
    `.codex/hooks.json`, and [the MCP template](../packages/adapter-codex/templates/config.toml)
    into `.codex/config.toml`. Keep the server name `koalacode`.
-2. Use interactive approvals, with `approvals_reviewer = "user"`.
-3. Start Codex in the project, trust the project if asked, and run `/hooks`. Codex **skips** new or
-   changed hooks until you review them there, so review and accept the ten `koalacode-codex-hook`
-   commands. Do this again after any koalacode update that changes them. If `/hooks` does not list
-   them, or `[features] hooks = false` is set, nothing is checked.
+2. Add `approvals_reviewer = "user"` at the top of `.codex/config.toml`, before any `[table]`.
+3. Then do the two steps above.
 
 More detail is in [the Codex notes](platform/codex.md#installing-kc-221-and-differences-from-claude-code).
 

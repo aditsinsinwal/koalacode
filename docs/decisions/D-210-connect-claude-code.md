@@ -19,7 +19,8 @@ path in it: that one loads in place from the folder (platform notes §6).
 ## Decision
 
 - **The command** is `koala connect claude-code` (D-203). `koala connect codex` is kept for Codex,
-  and says it cannot connect Codex yet.
+  and says it cannot connect Codex yet. KC-292 has since built it
+  ([D-211](D-211-connect-codex.md)).
 - **A marketplace in the adapter.** `packages/adapter-claude-code/.claude-plugin/marketplace.json`
   names the marketplace `koalacode`, with one plugin, `koala`, at `./plugin`. It has only the
   required fields. It sits in the Clients lane's adapter, not at the repository root.

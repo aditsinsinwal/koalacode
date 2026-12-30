@@ -19,7 +19,10 @@ supports global MCP hooks only, and no command hooks or `SessionEnd`. Its statem
 
 ## Installing KC-221 and differences from Claude Code
 
-With the workspace executables on PATH, merge the [hook template](../../packages/adapter-codex/templates/hooks.json)
+`koala connect codex` (KC-292, [D-211](../decisions/D-211-connect-codex.md)) does the two merges
+below for the project at the git top level, after asking, and prints the rest as next steps. It
+never starts Codex. By hand:
+with the workspace executables on PATH, merge the [hook template](../../packages/adapter-codex/templates/hooks.json)
 into the trusted project's `.codex/hooks.json` and the [MCP template](../../packages/adapter-codex/templates/config.toml)
 into `.codex/config.toml`. Review the commands in `/hooks`. Keep the server name
 `koalacode` and use interactive approvals with `approvals_reviewer = "user"`.
