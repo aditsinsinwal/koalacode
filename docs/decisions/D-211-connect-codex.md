@@ -2,7 +2,8 @@
 
 - **Status:** Open, 2026-12-29 (KC-292). Proposed by the Clients lane, for the Clients lead to
   decide when the pull request is verified. The scope decision below (writing no
-  `approvals_reviewer`) was made by the Room lead during verification.
+  `approvals_reviewer`) was made by the owner, on the Room lead's recommendation in the review of
+  #164.
 
 ## Context
 
@@ -26,9 +27,10 @@ in these files, and the files may be committed.
 - **This project only, never Codex's own folder.** The project is the git top level. Before it reads
   anything in `<project>/.codex`, in a dry run too, it refuses (`codexHome`) when the project is the
   home folder, as with dotfiles kept in git, or when `<project>/.codex` is Codex's own folder:
-  `CODEX_HOME` when set, else `~/.codex`. Paths are compared by device and inode where they exist,
-  so links and letter case on a disk that ignores case do not hide it, and otherwise by where their
-  links point, their names ignoring case, and their parents. Only the paths are looked at.
+  `CODEX_HOME` when set, and `~/.codex` always, since Codex uses it again once `CODEX_HOME` is
+  unset (KC-293). Paths are compared by device and inode where they exist, so links and letter
+  case on a disk that ignores case do not hide it, and otherwise by where their links point, their
+  names ignoring case, and their parents. Only the paths are looked at.
 - **No Codex process.** It never starts `codex`, not even `codex --version`: it only checks that
   `codex`, `koalacode-codex-hook` and `koalacode-mcp` are on `PATH`, because the files start those
   two programs by name. `--dry-run` works without them and says it would stop.
@@ -82,11 +84,12 @@ in these files, and the files may be committed.
 
 ## No `approvals_reviewer`
 
-The first draft of this pull request wrote `approvals_reviewer = "user"` in a second block at the
-top of `config.toml`. The Room lead decided during verification that it must not: brief §2.2 lets
-an installer edit only koalacode's own hook, MCP and status-line config, and `approvals_reviewer` is
-Codex's setting for every approval in the project, not only koalacode's. In a committed file it
-would also reach teammates who chose another reviewer. `"user"` is the CLI default
+The first draft of KC-292's pull request (#164) wrote `approvals_reviewer = "user"` in a second
+block at the top of `config.toml`. The Room lead's review recommended that it must not, and the
+owner decided to keep it as a printed step. The reason: brief §2.2 lets an installer edit only
+koalacode's own hook, MCP and status-line config, and `approvals_reviewer` is Codex's setting for
+every approval in the project, not only koalacode's. In a committed file it would also reach
+teammates who chose another reviewer. `"user"` is the CLI default
 (platform notes, Tool approval), so the setting becomes a printed step, with the reason. A member's
 own `approvals_reviewer` no longer stops the merge; it gives a note instead.
 

@@ -295,12 +295,14 @@ profile, as the [quick start](quickstart-codex.md#before-you-start) shows.
 
 > Run `koala connect codex` inside a project repository. Nothing was changed.
 
-> Run `koala connect codex` inside a project repository, and check where CODEX_HOME points. Nothing was changed.
+> Run `koala connect codex` inside a project repository, and check where CODEX_HOME and ~/.codex point. Nothing was changed.
 
 **Cause:** the repository's top level is your home folder, as with dotfiles kept in git, or
-`CODEX_HOME` names the project's `.codex`, through a link too. Writing there would change Codex for
-every project, so koala stops before it reads anything in the folder, in a dry run too. **Fix:** run
-it inside the project's own repository, and point `CODEX_HOME` somewhere else.
+`CODEX_HOME` or `~/.codex` names the project's `.codex`, through a link too. koala checks
+`~/.codex` even when `CODEX_HOME` is set, because Codex uses it again once `CODEX_HOME` is unset.
+Writing there would change Codex for every project, so koala stops before it reads anything in the
+folder, in a dry run too. **Fix:** run it inside the project's own repository, and make sure neither
+`CODEX_HOME` nor `~/.codex` points at the project's `.codex`.
 
 > This koalacode checkout's Codex templates are missing or incomplete.
 

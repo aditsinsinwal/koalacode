@@ -129,8 +129,8 @@ steps for you, printed with every result.
   names `koalacode` differently, sets `mcp_servers` as a key, or has a value over several lines.
   It reads TOML line by line, with no TOML parser.
 - It refuses, before it reads anything in the folder, when the project's `.codex` is Codex's own
-  folder (`CODEX_HOME`, or `~/.codex`), compared by real path, or when the repository is your home
-  folder, as with dotfiles kept in git (`codexHome`). It also refuses a `.codex` that is a link or
+  folder (`CODEX_HOME`, and `~/.codex` whether or not `CODEX_HOME` is set), compared by real
+  path, or when the repository is your home folder, as with dotfiles kept in git (`codexHome`). It also refuses a `.codex` that is a link or
   not a folder, and a target that is a link or not a file (`unsafePath`). It needs `codex`,
   `koalacode-codex-hook` and `koalacode-mcp` on `PATH` (`clientNotFound`, `adapterNotOnPath`), this
   checkout's templates (`templateMissing`), and files it can read (`readFailed`). These exit with
