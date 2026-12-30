@@ -637,6 +637,8 @@ test('the examples of issue #53', () => {
     [`a ${github}${'sk'}-ant-${mixed(24)} b`, `a ${MARK} b`],
     [`a ${amazon}${roomToken()} b`, `a ${MARK}${MARK} b`],
     [`a ${github}-${jwt} b`, `a ${MARK}-${MARK} b`],
+    // KC-164: found only because it is glued. The room token above is also found without that.
+    [`a ${github}${'xox'}b-${mixed(24)} b`, `a ${MARK} b`],
   ]);
 });
 
@@ -682,8 +684,16 @@ test('a start inside a word counts only next to a secret', () => {
       [`${word} ${token}`, `${word} ${MARK}`],
     ]);
   }
-  // Too short to be a token.
   const amazon = `${'AK'}IA${'A1B2C3D4'.repeat(2)}`;
+  // KC-164: the known limits of D-133. One ordinary letter in between, so the second one stays. And a
+  // start inside a secret takes the words with hyphens after it along.
+  const github = `${'gh'}p_${mixed(20)}`;
+  assertRows([
+    [`${amazon}x${github} b`, `${MARK}x${github} b`],
+    [`${amazon}-x${github} b`, `${MARK}-x${github} b`],
+    [`${github}${'xox'}b-release-notes-draft b`, `${MARK} b`],
+  ]);
+  // Too short to be a token.
   assertRows([[`${amazon}kc_example b`, `${MARK}kc_example b`]]);
 });
 

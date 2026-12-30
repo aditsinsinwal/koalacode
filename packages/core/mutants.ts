@@ -1,5 +1,5 @@
 /**
- * KC-120. KC-122. KC-123. KC-127. Pure data. Reads only the literal changes below, one per fresh copy.
+ * KC-120. KC-122. KC-123. KC-127. KC-164. Pure data. Reads only the literal changes below, one per fresh copy.
  */
 import type { Mutant } from '../../scripts/kit/mutants.ts';
 
@@ -253,6 +253,14 @@ export const coreMutants = [
     'runEnd - body >= least',
     'runEnd > body',
     'Remove a glued word that is too short to be a token.',
+  ),
+  change(
+    'redact.glued-chain',
+    'redaction',
+    'redact',
+    '    reach(token.to);\n',
+    '',
+    'Leave a third secret that is glued to the second one.',
   ),
   change('redact.cookie', 'redaction', 'redact', '  COOKIE,\n', '', 'Leave cookie headers intact.'),
   change(
