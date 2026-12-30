@@ -53,3 +53,23 @@ test('hostile text for the newer rules takes less than a second', () => {
     }
   }
 });
+
+test('hostile text for glued secrets takes less than a second', () => {
+  const size = 262_144;
+  const units = PREFIXES.map(([prefix]) => prefix);
+  units.push(...PREFIXES.map(([prefix, length]) => prefix + mixed(length)));
+  units.push(`${'ey'}J`, `${'ey'}J.`, `${'ey'}J${mixed(10)}.`, `SG.${mixed(16)}`, 'SG.', '-', '_');
+  units.push(`-${'ey'}J`, `x${'ey'}J${mixed(10)}.a`, `${'AK'}IA${'A1B2C3D4'.repeat(2)}-`);
+  const [prefix, length] = PREFIXES[0] ?? ['', 0];
+  const token = prefix + mixed(length);
+  for (const unit of units) {
+    // Also with a long gap after a secret, which must be read once only.
+    for (const before of ['', token, `${token}${'-'.repeat(size / 2)}x `]) {
+      const text = (before + unit.repeat(Math.ceil(size / unit.length))).slice(0, size);
+      const started = performance.now();
+      redact(text);
+      const taken = performance.now() - started;
+      assert.ok(taken < 1_000, `${(before + unit).slice(0, 60)}: ${taken} ms`);
+    }
+  }
+});

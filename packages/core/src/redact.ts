@@ -1,5 +1,5 @@
 /**
- * KC-101. Removes the common forms of credentials. Used before every write (D-103).
+ * KC-101. KC-163. Removes the common forms of credentials. Used before every write (D-103).
  *
  * Purity: pure.
  * Reads: only its arguments.
@@ -9,7 +9,8 @@
  * password in a sentence, a token of a kind not listed here, or one that is split or encoded.
  *
  * It prefers to remove too much. Each rule reads the text twice: as the rules before it left it, and as
- * it was. So a rule never hides a secret from another one by removing its name.
+ * it was. So a rule never hides a secret from another one by removing its name. Last, it looks for tokens
+ * that are glued to a secret, where the start of a word is missing (D-133).
  *
  * Every pattern takes linear time: a failed attempt stops after a fixed number of characters, or can't
  * start again inside the text it has already scanned. A million characters take about 0.1 to 0.2 seconds.
@@ -44,43 +45,58 @@ const PRIVATE_KEY =
 /** The name and password in `scheme://name:password@host`. */
 const URL_LOGIN = /(?<=:\/\/)[^\s/"@:]*:[^\s/"]*(?=@)/g;
 
+/**
+ * A kind of token: how it starts, the characters after that, how many it needs, and what follows them.
+ * `tail` starts with a character that `run` doesn't have, and it reads a fixed number of runs.
+ */
+type Kind = { start: string; run: string; least: number; tail: string };
+const kind = (start: string, run: string, least: number, tail = ''): Kind => {
+  return { start, run, least, tail };
+};
+const patternOf = ({ start, run, least, tail }: Kind) => `${start}${run}{${least},}${tail}`;
+const anyOf = (kinds: readonly Kind[]) => kinds.map(patternOf).join('|');
+
 /** Credentials that their first characters give away. */
 const TOKENS = [
-  'sk-(?:ant|proj|svcacct|admin)-[\\w-]{16,}',
-  'sk-[A-Za-z0-9]{20,}',
-  'gh[pousr]_\\w{20,}',
-  'github_pat_\\w{20,}',
-  'npm_[A-Za-z0-9]{30,}',
-  '(?:AKIA|ASIA)[A-Z0-9]{16,}',
-  'xox[a-z]-[\\w-]{10,}',
-  'kc_[\\w-]{32,}',
+  kind('sk-(?:ant|proj|svcacct|admin)-', '[\\w-]', 16),
+  kind('sk-', '[A-Za-z0-9]', 20),
+  kind('gh[pousr]_', '\\w', 20),
+  kind('github_pat_', '\\w', 20),
+  kind('npm_', '[A-Za-z0-9]', 30),
+  kind('(?:AKIA|ASIA)', '[A-Z0-9]', 16),
+  kind('xox[a-z]-', '[\\w-]', 10),
+  kind('kc_', '[\\w-]', 32),
 ];
-const KNOWN_TOKEN = new RegExp(`(?<![A-Za-z0-9])(?:${TOKENS.join('|')})`, 'g');
+const KNOWN_TOKEN = new RegExp(`(?<![A-Za-z0-9])(?:${anyOf(TOKENS)})`, 'g');
 
-const JWT_TEXT = 'eyJ[\\w-]{10,}\\.[\\w-]*(?:\\.[\\w-]+){0,3}';
+const JWT_KIND = kind('eyJ', '[\\w-]', 10, '\\.[\\w-]*(?:\\.[\\w-]+){0,3}');
+const JWT_TEXT = patternOf(JWT_KIND);
 /** The lookbehind lets it start only once in a run of these characters. */
 const JWT = new RegExp(`(?<![\\w-])${JWT_TEXT}`, 'g');
 
-const SENDGRID = 'SG\\.[\\w-]{16,}\\.[\\w-]{16,}';
+const SENDGRID_KIND = kind('SG\\.', '[\\w-]', 16, '\\.[\\w-]{16,}');
 const MORE_TOKENS = [
-  'glpat-[\\w-]{20,}',
-  '[sr]k_(?:live|test)_[A-Za-z0-9]{16,}',
-  'AIza[\\w-]{35,}',
-  'hf_[A-Za-z0-9]{30,}',
-  'xapp-[\\w-]{10,}',
-  SENDGRID,
-  'inv_[\\w-]{32,}',
-  'setup_[\\w-]{32,}',
-  'dash_[\\w-]{32,}',
+  kind('glpat-', '[\\w-]', 20),
+  kind('[sr]k_(?:live|test)_', '[A-Za-z0-9]', 16),
+  kind('AIza', '[\\w-]', 35),
+  kind('hf_', '[A-Za-z0-9]', 30),
+  kind('xapp-', '[\\w-]', 10),
+  SENDGRID_KIND,
+  kind('inv_', '[\\w-]', 32),
+  kind('setup_', '[\\w-]', 32),
+  kind('dash_', '[\\w-]', 32),
 ];
 /** Also right after the `n` of an escaped line break. The older kinds run twice, before and after the names. */
 const LATER_TOKEN = new RegExp(
-  `(?:(?<![A-Za-z0-9])|(?<=\\\\[nrt]))(?:${[...TOKENS, ...MORE_TOKENS].join('|')})`,
+  `(?:(?<![A-Za-z0-9])|(?<=\\\\[nrt]))(?:${anyOf([...TOKENS, ...MORE_TOKENS])})`,
   'g',
 );
 /** Its dots end every other kind of token, so its start can be the end of one. */
-const SENDGRID_TOKEN = new RegExp(`(?<![A-Za-z0-9])${SENDGRID}`, 'g');
+const SENDGRID_TOKEN = new RegExp(`(?<![A-Za-z0-9])${patternOf(SENDGRID_KIND)}`, 'g');
 const LATER_JWT = new RegExp(`${WORD_START}${JWT_TEXT}`, 'g');
+
+/** The kinds that count without the start of a word when they are glued to a secret. */
+const GLUED_KINDS = [...TOKENS, ...MORE_TOKENS, JWT_KIND];
 
 const BEARER = /(?<name>\bbearer[ \t]+)[\w.~+/=-]{20,}/gi;
 /** Right after the `n` of an escaped line break. */
@@ -187,12 +203,72 @@ function removeSecrets(text: string): string {
   }
   // Then each rule reads the text as it was, and finds the secrets whose name was removed above.
   const { secrets, names } = findAll(text);
-  // Only a letter or digit that is still there, and not in a name, makes one of them count. So a text
-  // from which everything was removed above stays readable.
-  const blank = ({ from, to }: Span) => ' '.repeat(to - from);
-  const rest = replaceSpans(text, join([...removed, ...names]), blank);
-  const missed = secrets.filter(({ from, to }) => /[\p{L}\p{N}]/u.test(rest.slice(from, to)));
-  return replaceSpans(text, join(removed, missed), () => MARK);
+  const known = join(removed, stillThere(text, secrets, [...removed, ...names]));
+  if (known.length === 0) return text;
+  const glued = stillThere(text, findGlued(text, known), [...known, ...names]);
+  return replaceSpans(text, join(known, glued), () => MARK);
+}
+
+/**
+ * The secrets with a letter or digit outside `gone`, which holds what was removed and the names. So a
+ * text from which everything was removed before stays readable.
+ */
+function stillThere(text: string, secrets: Span[], gone: Span[]): Span[] {
+  const rest = replaceSpans(text, join(gone), ({ from, to }) => ' '.repeat(to - from));
+  return secrets.filter(({ from, to }) => /[\p{L}\p{N}]/u.test(rest.slice(from, to)));
+}
+
+/**
+ * The tokens that start inside one of the `known` secrets, or right after it with at most `-` and `_`
+ * between them, and those that are glued to such a token. Only the part that nothing before it covers, so
+ * the spans don't overlap each other. `known` is in order.
+ */
+function findGlued(text: string, known: Span[]): Span[] {
+  const result: Span[] = [];
+  let next = 0;
+  /** A token that starts at or before this place is glued. It only grows, so each sign is read once. */
+  let end = -1;
+  let covered = 0;
+  const reach = (to: number) => {
+    covered = Math.max(covered, to);
+    if (to <= end) return;
+    end = to;
+    while (text[end] === '-' || text[end] === '_') end++;
+  };
+  const tokens = GLUED_KINDS.flatMap((each) => tokensOf(text, each));
+  for (const token of tokens.sort((a, b) => a.from - b.from)) {
+    for (let span = known[next]; span && span.from <= token.from; span = known[++next]) {
+      reach(span.to);
+    }
+    if (token.from > end || token.to <= covered) continue;
+    result.push({ from: Math.max(token.from, covered), to: token.to });
+    reach(token.to);
+  }
+  return result;
+}
+
+/**
+ * Every token of one kind, also inside a word or inside another one. Starts in the same run end at the
+ * same place, so that place is looked for once.
+ */
+function tokensOf(text: string, { start, run, least, tail }: Kind): Span[] {
+  const result: Span[] = [];
+  const runs = new RegExp(`${run}*`, 'y');
+  const tails = new RegExp(tail, 'y');
+  let runEnd = -1;
+  let to: number | undefined;
+  for (const match of text.matchAll(new RegExp(start, 'g'))) {
+    const body = match.index + match[0].length;
+    if (body > runEnd) {
+      runs.lastIndex = body;
+      runEnd = body + (runs.exec(text)?.[0].length ?? 0);
+      tails.lastIndex = runEnd;
+      const rest = tails.exec(text);
+      to = rest === null ? undefined : runEnd + rest[0].length;
+    }
+    if (to !== undefined && runEnd - body >= least) result.push({ from: match.index, to });
+  }
+  return result;
 }
 
 /** Where the secret is in a match. Empty when it is none. */
