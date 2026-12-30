@@ -266,17 +266,18 @@ function findProject(context: Context): Project | CliError {
   return { root, git, linked };
 }
 
-/** `true` when git ignores `.codex/`, `false` when it does not, `null` when git cannot say. */
+/** `true` when git ignores both files, `false` when it does not, `null` when git cannot say. */
 function ignored(project: Project, env: NodeJS.ProcessEnv): boolean | null {
-  const args = ['check-ignore', '-q', '--', HOOKS_FILE, CONFIG_FILE];
+  const args = ['check-ignore', '--', HOOKS_FILE, CONFIG_FILE];
   const ran = runProgram(project.git, args, env, { cwd: project.root, timeoutMs: GIT_MS });
-  return ran.status === 0 ? true : ran.status === 1 ? false : null;
+  if (ran.status === 1) return false;
+  if (ran.status !== 0) return null;
+  const listed = ran.stdout.split('\n');
+  return listed.includes(HOOKS_FILE) && listed.includes(CONFIG_FILE);
 }
 
 type Found =
-  | { state: 'missing' }
-  | { state: 'unsafe' }
-  | { state: 'read'; text: string; mode: number };
+  { state: 'missing' } | { state: 'unsafe' } | { state: 'read'; text: string; mode: number };
 
 function readTarget(path: string): Found {
   const found = stat(path);
