@@ -68,9 +68,12 @@ the link for your room token. `--yes` answers the question. The link must be
 Then, when Claude Code is on `PATH`, it offers to connect it, as `koala connect claude-code` does,
 and asks again. When Codex is on `PATH`, it offers to set Codex up for this project, as
 `koala connect codex` does, and asks again. `--connect` answers both questions; `--yes` answers
-only the first. It does not run `koala doctor`, and says so in its result. `koala uninstall`
-removes the token and room details for the repository. The empty config folders stay. It does not
-change Claude Code or Codex: undo `koala connect` as it says.
+only the first. If the join works but a connect step fails, it still exits with 0, because the
+invite link is spent, and reports the step as `failed` with its reason, in `--json` too
+([D-212](../../docs/decisions/D-212-join-connect-exit-code.md)). It does not run `koala doctor`,
+and says so in its result. `koala uninstall` removes the token and room details for the
+repository. The empty config folders stay. It does not change Claude Code or Codex: undo
+`koala connect` as it says.
 
 ## Connecting Claude Code
 

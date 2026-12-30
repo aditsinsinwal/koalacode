@@ -1,5 +1,5 @@
 /**
- * KC-231. KC-291. `koala join` and `koala uninstall`, against the stub server.
+ * KC-231. KC-291. KC-294. `koala join` and `koala uninstall`, against the stub server.
  *
  * Purity: I/O. A temporary HOME, fake keychain and `claude` tools, and loopback only.
  * Reads: only its fixtures.
@@ -279,6 +279,17 @@ describe('koala join', () => {
     const step = steps.find((each) => each['step'] === 'codex adapter');
     assert.equal(step?.['result'], 'failed');
     assert.match(step?.['reason'] ?? '', /is a link or not a folder/);
+    assert.ok(connection().ok);
+  });
+
+  test('exits with 0 when the join worked and a connect step failed (D-212)', async () => {
+    fakeCodex(box);
+    mkdirSync(join(box.root, 'elsewhere'));
+    symlinkSync(join(box.root, 'elsewhere'), join(box.repo, '.codex'));
+    const result = await koala(['join', link(), '--yes', '--connect']);
+    assert.equal(result.exit, 0, result.stderr);
+    assert.match(result.stdout, /You joined "/);
+    assert.match(result.stdout, /codex adapter: failed\. .*is a link or not a folder/);
     assert.ok(connection().ok);
   });
 
