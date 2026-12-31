@@ -460,6 +460,7 @@ describe('koala uninstall', () => {
     }
     await koala(['uninstall'], { ask: answering('n') });
     assert.match(asked.at(-1) ?? '', /hook state.*queued unsent events/);
+    assert.match(asked.at(-1) ?? '', /Hook state remains.*git worktree remove/);
     assert.match(asked.at(-1) ?? '', /owner runs .koala revoke/);
     for (const file of mine) assert.ok(existsSync(file));
     const result = await koala(['uninstall', '--yes'], { cwd: otherTree });
@@ -470,6 +471,28 @@ describe('koala uninstall', () => {
       assert.ok(existsSync(file), file);
       assert.equal(readFileSync(file, 'utf8'), '{}');
     }
+  });
+
+  test('signs out without following a linked plugins folder', async () => {
+    await koala(['join', link(), '--yes']);
+    assert.ok(connection().ok);
+    const plugins = join(box.root, 'plugins');
+    const root = createHash('sha256').update(realpathSync.native(box.repo)).digest('hex');
+    const file = join(plugins, 'data', 'koala-koalacode', 'rooms', root);
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, '{}');
+    mkdirSync(join(box.home, '.claude'), { recursive: true });
+    symlinkSync(plugins, join(box.home, '.claude', 'plugins'));
+
+    const result = await koala(['uninstall', '--yes']);
+    assert.deepEqual(connection(), { ok: false, code: 'notConnected' });
+    assert.deepEqual(box.written(), []);
+    assert.deepEqual(JSON.parse(readFileSync(join(box.root, 'vault.json'), 'utf8')), {});
+    assert.equal(result.exit, 1, result.stderr);
+    assert.match(result.stderr, /Removed the token and connection details.*hook state/);
+    assert.ok(result.stderr.includes('~/.koalacode/hooks/codex'));
+    assert.ok(result.stderr.includes('~/.claude/plugins/data/koala-koalacode'));
+    assert.equal(readFileSync(file, 'utf8'), '{}');
   });
 
   test('can remove leftover hook state after the connection is gone', async () => {

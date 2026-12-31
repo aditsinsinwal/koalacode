@@ -191,7 +191,25 @@ export const sendMutants = [
   ),
 ];
 
+const removeConnection = `    const removed = removeConnection(cwd, system);
+    if (!removed.ok) return { ok: false, error: localError(removed.code) };`;
+const clearHooks = `    let cleared: boolean;
+    try {
+      cleared = hookState(cwd, env, store.value.account, true);
+    } catch {
+      return incompleteCleanup();
+    }`;
+
 export const joinMutants: Mutant[] = [
+  {
+    id: 'cli.uninstall.order',
+    gate: 'sign out even when hook cleanup fails',
+    file: 'packages/cli/src/join.ts',
+    search: `${removeConnection}\n${clearHooks}`,
+    replacement: `${clearHooks}\n${removeConnection}`,
+    description: 'Clear hook state before removing the connection.',
+    test: 'packages/cli/test/join.test.ts',
+  },
   {
     id: 'cli.uninstall.state',
     gate: 'remove hook state',

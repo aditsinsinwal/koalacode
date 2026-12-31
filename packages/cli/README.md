@@ -74,7 +74,8 @@ invite link is spent, and reports the step as `failed` with its reason, in `--js
 and says so in its result.
 
 `koala uninstall` asks before removing the token, room details and hook state for this repository
-and its linked worktrees. Both clients lose the room salt, session IDs, the hash of the server URL
+and its linked worktrees. Hook state remains for worktrees you already removed with
+`git worktree remove`. Both clients lose the room salt, session IDs, the hash of the server URL
 and token, and queued unsent events. Other repositories keep their state. Empty config folders
 and installed integrations stay. Follow the undo steps from `koala connect` to remove integrations.
 Your membership stays active on the server until an owner runs `koala revoke`.

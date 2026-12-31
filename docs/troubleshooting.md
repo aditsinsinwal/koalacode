@@ -86,7 +86,8 @@ the next step. "Preserve the old store" means keep the old `--file` aside rather
 
 Stop active sessions first. `koala uninstall` also deletes this repository's hook state across its
 worktrees, including the room salt, session IDs, the hash of the server URL and token, and queued
-unsent events. Let the hooks send pending events first if you need them. Installed integrations
+unsent events. Hook state remains for worktrees you already removed with `git worktree remove`.
+Let the hooks send pending events first if you need them. Installed integrations
 stay in place. Your server membership stays active until an owner runs `koala revoke`.
 
 > Could not clear this repository’s hook state.

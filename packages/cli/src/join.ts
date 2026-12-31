@@ -26,7 +26,7 @@ import {
 } from './config/index.ts';
 import { findKeychain } from './config/keychain.ts';
 import { connectClaudeCode } from './connect.ts';
-import { localError, roomError, usageError } from './errors.ts';
+import { EXIT, localError, roomError, usageError } from './errors.ts';
 import { hookState } from './hook-state.ts';
 import { parseInvite } from './invite.ts';
 import { bullets, describeStore, remainingSteps, type Step } from './setup.ts';
@@ -230,12 +230,24 @@ export const joinCommand: Command = {
 };
 
 const membership = 'Your server membership stays active until an owner runs `koala revoke`.';
+const removedWorktrees =
+  'Hook state remains for worktrees you already removed with `git worktree remove`.';
 const hookFailure = (): Outcome => ({
   ok: false,
   error: {
     ...localError('configDirUnusable'),
     message: 'Could not clear this repository’s hook state.',
     next: 'Check your worktrees and hook folder permissions, then run `koala uninstall` again.',
+  },
+});
+
+const incompleteCleanup = (): Outcome => ({
+  ok: false,
+  error: {
+    ...localError('configDirUnusable'),
+    exit: EXIT.refused,
+    message: 'Removed the token and connection details, but could not clear all hook state.',
+    next: 'Delete only this repository’s remaining files and folders by hand under ~/.koalacode/hooks/codex and ~/.claude/plugins/data/koala-koalacode (use CLAUDE_CONFIG_DIR instead of ~/.claude if set).',
   },
 });
 
@@ -268,22 +280,22 @@ export const uninstallCommand: Command = {
     );
     const agreed = await prompt.confirm(
       'yes',
-      `koala uninstall will remove:\n${bullets(changes)}\n${membership}\nRemove them?`,
+      `koala uninstall will remove:\n${bullets(changes)}\n${removedWorktrees}\n${membership}\nRemove them?`,
     );
     if (!agreed.ok) return agreed;
     if (!agreed.value) return unchanged({ removed: false });
+    const removed = removeConnection(cwd, system);
+    if (!removed.ok) return { ok: false, error: localError(removed.code) };
     let cleared: boolean;
     try {
       cleared = hookState(cwd, env, store.value.account, true);
     } catch {
-      return hookFailure();
+      return incompleteCleanup();
     }
-    const removed = removeConnection(cwd, system);
-    if (!removed.ok) return { ok: false, error: localError(removed.code) };
     return {
       ok: true,
       value: { removed: removed.value.removed || cleared, notice: membership },
-      text: `Removed this repository’s room token, details and hook state. ${membership} Claude Code and Codex integrations stay installed. To undo koala connect, follow the undo steps it printed.`,
+      text: `Removed this repository’s room token, details and hook state for current worktrees. ${membership} Claude Code and Codex integrations stay installed. To undo koala connect, follow the undo steps it printed.`,
     };
   },
 };
