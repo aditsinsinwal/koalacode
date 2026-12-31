@@ -317,16 +317,16 @@ test('an unreachable room is retried with growing waits; a refusal ends the watc
   // Once the room answers, the waits start again from the interval.
   sleeps.length = 0;
   const down = { status: 500, body: 'not json' };
-  const replies = [{ body: STATUS }, down];
+  const replies = [{ body: STATUS }, { body: STATUS }, down];
   const recovered = await watch([], {
-    maxPolls: 4,
+    maxPolls: 5,
     sleep: async (ms) => {
       sleeps.push(ms);
       const next = replies.shift();
       if (next) stub.replies.set('GET /v1/status', next);
     },
   });
-  assert.deepEqual(sleeps, [60000, 30000, 60000]);
+  assert.deepEqual(sleeps, [60000, 30000, 30000, 60000]);
   assert.equal(recovered.stderr.match(/The room is reachable again\./g)?.length, 1);
   assert.equal(recovered.stderr.match(/cannot be reached/g)?.length, 2);
 
@@ -337,6 +337,27 @@ test('an unreachable room is retried with growing waits; a refusal ends the watc
   const ended = await watch([]);
   assert.equal(ended.exit, 4);
   assert.match(ended.stderr, /No\.\nRejoin\./);
+});
+
+test('a failed handoffs read leaves the approval for the next complete read', async (t) => {
+  const { stub, notices, watch } = await setup(t);
+  stub.replies.set('GET /v1/status', {
+    body: { ...STATUS, approvals: [fromAna('a_retry')], openHandoffs: 1 },
+  });
+  stub.replies.set('GET /v1/handoffs', { status: 500, body: 'not json' });
+  const result = await watch([], {
+    sleep: async () => {
+      stub.replies.set('GET /v1/handoffs', {
+        body: { ...EXAMPLES['GET /v1/handoffs'].response, items: [] },
+      });
+    },
+  });
+  assert.equal(result.exit, 0, result.stderr);
+  assert.match(result.stderr, /cannot be reached/);
+  assert.deepEqual(
+    notices.map(({ id }) => id),
+    ['a_retry'],
+  );
 });
 
 test('agent sessions are refused before anything is read', async (t) => {
@@ -430,8 +451,8 @@ test('a notifier in the current folder is never run, whatever PATH says', async 
 test('a notifier that hangs is stopped by its timeout, and by the end of the watch', async (t) => {
   const pid = join(fakeBin(t, {}), 'pid');
   const bin = fakeBin(t, {
-    osascript: `echo $$ > '${pid}'\nexec /bin/sleep 5`,
-    'notify-send': `echo $$ > '${pid}'\nexec /bin/sleep 5`,
+    osascript: `trap '' TERM\necho $$ > '${pid}'\nexec /bin/sleep 5`,
+    'notify-send': `trap '' TERM\necho $$ > '${pid}'\nexec /bin/sleep 5`,
   });
   const started = Date.now();
   const timed = systemNotifier('darwin', { PATH: bin }, 50);
