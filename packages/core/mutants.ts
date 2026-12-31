@@ -1,5 +1,5 @@
 /**
- * KC-120. KC-122. KC-123. KC-127. Pure data. Reads only the literal changes below, one per fresh copy.
+ * KC-120. KC-122. KC-123. KC-127. KC-164. Pure data. Reads only the literal changes below, one per fresh copy.
  */
 import type { Mutant } from '../../scripts/kit/mutants.ts';
 
@@ -150,14 +150,6 @@ export const coreMutants = [
     'Skip a name that is inside the value before it.',
   ),
   change(
-    'redact.order',
-    'redaction',
-    'redact',
-    '  NAMED_VALUE,\n  LATER_TOKEN,\n  LATER_JWT,\n',
-    '  LATER_JWT,\n  NAMED_VALUE,\n  LATER_TOKEN,\n',
-    'Look for later JSON Web Tokens too early.',
-  ),
-  change(
     'redact.join',
     'redaction',
     'redact',
@@ -229,6 +221,46 @@ export const coreMutants = [
     '  PASSWORD,\n',
     '',
     'Skip redaction of short unquoted passwords.',
+  ),
+  change(
+    'redact.glued',
+    'redaction',
+    'redact',
+    'join(known, glued)',
+    'known',
+    'Leave a secret that is glued to the one before it.',
+  ),
+  change(
+    'redact.glued-sign',
+    'redaction',
+    'redact',
+    "    while (text[end] === '-' || text[end] === '_') end++;\n",
+    '',
+    'Leave a secret that has only a sign between it and the one before it.',
+  ),
+  change(
+    'redact.glued-word',
+    'redaction',
+    'redact',
+    'if (token.from > end || token.to <= covered) continue;',
+    'if (token.to <= covered) continue;',
+    'Remove a token inside a word that is not next to a secret.',
+  ),
+  change(
+    'redact.glued-length',
+    'redaction',
+    'redact',
+    'runEnd - body >= least',
+    'runEnd > body',
+    'Remove a glued word that is too short to be a token.',
+  ),
+  change(
+    'redact.glued-chain',
+    'redaction',
+    'redact',
+    '    reach(token.to);\n',
+    '',
+    'Leave a third secret that is glued to the second one.',
   ),
   change('redact.cookie', 'redaction', 'redact', '  COOKIE,\n', '', 'Leave cookie headers intact.'),
   change(

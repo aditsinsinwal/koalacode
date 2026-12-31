@@ -1,5 +1,5 @@
 /**
- * KC-211. KC-240. KC-265. KC-267. KC-291. The `koala` command framework: commands, flags, output
+ * KC-211. KC-240. KC-242. KC-265. KC-267. KC-291. The `koala` command framework: commands, flags, output
  * and exit codes.
  *
  * Purity: I/O through the `Io` it is given.
@@ -33,6 +33,7 @@ import { type Ask, createPrompt, type Prompt } from './prompt.ts';
 import { revokeCommand } from './revoke.ts';
 import { detectSession, type Session } from './session.ts';
 import { settingsCommand } from './settings.ts';
+import { statuslineCommand } from './statusline.ts';
 import { taskCommand } from './task.ts';
 import { transferCommands } from './transfer.ts';
 import { watchCommands } from './watch.ts';
@@ -48,6 +49,8 @@ export interface Io {
   columns?: number | undefined;
   /** How long a command waits for the room, when not its own default. Tests set it (issue #68). */
   timeoutMs?: number | undefined;
+  /** What was piped in, read only by a command that asks for it (`koala statusline`). */
+  input?: (() => Promise<string>) | undefined;
 }
 
 export interface Flag {
@@ -79,6 +82,8 @@ export interface Context {
   stderr?: ((text: string) => void) | undefined;
   /** How long to wait for the room, when not the command's own default. */
   timeoutMs?: number | undefined;
+  /** What was piped in. Only `koala statusline` reads it. */
+  input?: (() => Promise<string>) | undefined;
 }
 
 export type Outcome =
@@ -200,6 +205,7 @@ export const COMMANDS: readonly Command[] = [
   dashboardCommand,
   settingsCommand,
   ...everydayCommands,
+  statuslineCommand,
   ...decideCommands,
   ...memoryCommands,
   ...transferCommands,
@@ -285,6 +291,7 @@ async function dispatch(argv: string[], io: Io, commands: Command[]): Promise<Ou
     stdout: (text) => io.stdout(redact(text)),
     stderr: (text) => io.stderr(redact(text)),
     timeoutMs: io.timeoutMs,
+    input: io.input,
   });
 }
 

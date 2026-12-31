@@ -36,13 +36,14 @@ The command is `koala`, with `koalacode` as an alias.
 | `koala task finish`             | Hand off and release the claims                     | KC-240 |
 | `koala watch`                   | Desktop notifications                               | KC-243 |
 | `koala connect claude-code`     | Install the koalacode plugin in Claude Code         | KC-291 |
+| `koala connect codex`           | Set Codex up for this project                       | KC-292 |
 
 `koala tasks` lists. `koala task` acts on one task.
 
 `koala dashboard` was first listed under KC-233. KC-265 built it, after the dashboard (D-124).
 
-`koala connect claude-code` was added by KC-291 (D-210). `koala connect codex` is the name kept for
-Codex.
+`koala connect claude-code` was added by KC-291 (D-210), and `koala connect codex` by KC-292
+(D-211).
 
 ## Considered
 

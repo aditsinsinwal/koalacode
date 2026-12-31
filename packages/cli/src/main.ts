@@ -52,12 +52,33 @@ const ask: Ask = (question, hidden) =>
         });
       });
 
+/** Claude Code's JSON for the status line: read when asked, at most 64 KiB, for at most 500 ms. */
+const input = () =>
+  new Promise<string>((resolve) => {
+    if (process.stdin.isTTY) return resolve('');
+    let text = '';
+    const done = () => {
+      clearTimeout(timer);
+      process.stdin.pause();
+      resolve(text);
+    };
+    const timer = setTimeout(done, 500);
+    process.stdin.setEncoding('utf8');
+    process.stdin.on('data', (chunk: string) => {
+      text += chunk;
+      if (text.length > 65_536) done();
+    });
+    process.stdin.once('end', done);
+    process.stdin.once('error', done);
+  });
+
 process.exitCode = await run(process.argv.slice(2), {
   env: process.env,
   cwd: process.cwd(),
   stdout: (text) => process.stdout.write(text),
   stderr: (text) => process.stderr.write(text),
   ask: process.stdin.isTTY && process.stderr.isTTY ? ask : null,
+  input,
   // Output piped to a pager still meets the terminal, so stderr gives its width then.
   columns: process.stdout.isTTY
     ? process.stdout.columns

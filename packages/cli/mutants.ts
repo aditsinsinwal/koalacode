@@ -1,5 +1,5 @@
 /**
- * KC-224. KC-226. KC-233. KC-240. KC-265. KC-267. Issue #81. Issue #85. Issue #131. Issue #132.
+ * KC-224. KC-226. KC-233. KC-240. KC-265. KC-267. KC-293. Issue #81. Issue #85. Issue #131. Issue #132.
  * Pure data. Reads only the literal changes below, one per fresh copy.
  */
 import type { Mutant } from '../../scripts/kit/mutants.ts';
@@ -200,6 +200,60 @@ export const joinMutants: Mutant[] = [
     description: 'Ignore the deadline the command was given (issue #68).',
     test: 'packages/cli/test/join.test.ts',
   },
+];
+
+const codex = (
+  id: string,
+  gate: string,
+  search: string,
+  replacement: string,
+  description: string,
+): Mutant => ({
+  id: `cli.connect-codex.${id}`,
+  gate,
+  file: 'packages/cli/src/codex-connect.ts',
+  search,
+  replacement,
+  description,
+  test: 'packages/cli/test/codex-connect.test.ts',
+});
+
+export const connectCodexMutants = [
+  codex(
+    'home-folder',
+    "never Codex's own folder",
+    'if (sameFolder(project.root, homeFolder(context))) {',
+    'if (false) {',
+    "Set up a repository at the home folder, whose .codex is Codex's own.",
+  ),
+  codex(
+    'codex-home',
+    "never Codex's own folder",
+    'if (codexHomes(context).some((home) => sameFolder(folder, home))) {',
+    'if (false) {',
+    'Write in the .codex folder that CODEX_HOME or ~/.codex names.',
+  ),
+  codex(
+    'one-home',
+    "never Codex's own folder",
+    'return set ? [resolve(context.cwd, set), home] : [home];',
+    'return set ? [resolve(context.cwd, set)] : [home];',
+    'Check only CODEX_HOME when it is set, and not ~/.codex.',
+  ),
+  codex(
+    'lenient-decoder',
+    'files read as strict UTF-8',
+    "new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })",
+    "new TextDecoder('utf-8', { fatal: false, ignoreBOM: true })",
+    'Replace bytes that are not UTF-8, and write the file back changed.',
+  ),
+  codex(
+    'byte-order-mark',
+    'files read as strict UTF-8',
+    "return text.startsWith('\\uFEFF') ? undefined : text;",
+    'return text;',
+    'Merge into a file that starts with a byte order mark.',
+  ),
 ];
 
 export const idMutants = [

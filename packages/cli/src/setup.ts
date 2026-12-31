@@ -1,5 +1,5 @@
 /**
- * KC-231. KC-291. The parts of setting up a computer that `join` and, later, `init` share.
+ * KC-231. KC-291. KC-292. The parts of setting up a computer that `join` and, later, `init` share.
  *
  * Purity: I/O. Looks for programs on PATH. It starts no agent client and reads none of their files.
  * Reads: PATH from the environment it is given.
@@ -25,7 +25,7 @@ export function detectClients(env: NodeJS.ProcessEnv) {
   return CLIENTS.map((c) => ({ ...c, found: findProgram(c.program, env) !== undefined }));
 }
 
-/** What `koala join` leaves to do. Claude Code is connected by `koala connect claude-code`. */
+/** What `koala join` leaves to do. `koala connect` connects Claude Code and sets up Codex. */
 export function remainingSteps(env: NodeJS.ProcessEnv): Step[] {
   const adapters: Step[] = detectClients(env).map(({ program, name, found }) =>
     found
@@ -35,7 +35,7 @@ export function remainingSteps(env: NodeJS.ProcessEnv): Step[] {
           reason:
             program === 'claude'
               ? `${name} was found. Run \`koala connect claude-code\` to install the koalacode plugin in it. Nothing in it was changed.`
-              : `${name} was found, but its adapter cannot be installed yet. Nothing in it was changed.`,
+              : `${name} was found. Run \`koala connect codex\` to set it up for this project. Nothing in it was changed.`,
         }
       : {
           step: `${program} adapter`,
