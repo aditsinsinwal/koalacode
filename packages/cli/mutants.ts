@@ -191,6 +191,36 @@ export const sendMutants = [
   ),
 ];
 
+export const initMembersMutants: Mutant[] = [
+  {
+    id: 'cli.init.empty-members',
+    gate: 'owner-only room setup',
+    file: 'packages/cli/src/init.ts',
+    search: '/^[\\s,]*$/.test(list.value)',
+    replacement: "list.value === ''",
+    description: 'Reject lists of just commas and spaces during owner setup.',
+    test: 'packages/cli/test/init.test.ts',
+  },
+  {
+    id: 'cli.init.empty-members-resume',
+    gate: 'resume requires invitations',
+    file: 'packages/cli/src/init.ts',
+    search: "!flags['resume'] && ",
+    replacement: '',
+    description: 'Treat empty resume input as a new owner-only room.',
+    test: 'packages/cli/test/init.test.ts',
+  },
+  {
+    id: 'cli.init.empty-members-mixed',
+    gate: 'member list validation',
+    file: 'packages/cli/src/init.ts',
+    search: "for (const entry of list.value.split(',')) {",
+    replacement: "for (const entry of list.value.split(',')) { if (!entry.trim()) continue;",
+    description: 'Skip an empty entry in a nonempty list.',
+    test: 'packages/cli/test/init.test.ts',
+  },
+];
+
 export const joinMutants: Mutant[] = [
   {
     id: 'cli.join.timeout',
