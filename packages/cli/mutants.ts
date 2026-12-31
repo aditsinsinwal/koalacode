@@ -1118,6 +1118,24 @@ function watching(id: string, search: string, replacement: string, description: 
 }
 export const watchMutants = [
   watching(
+    'notifier-kill',
+    "killSignal: 'SIGKILL'",
+    "killSignal: 'SIGTERM'",
+    'Let a notifier ignore its timeout.',
+  ),
+  watching(
+    'recovered-once',
+    'if (failures > 0) err(',
+    'err(',
+    'Announce recovery on every good read.',
+  ),
+  watching(
+    'handoff-retry',
+    'if (!handoffs.ok) return handoffs;',
+    "if (!handoffs.ok) { for (const n of found) seen.add(n.kind + ':' + n.id); return handoffs; }",
+    'Mark approvals as seen on a failed handoffs request.',
+  ),
+  watching(
     'people',
     '    peopleOnly: true,',
     '    peopleOnly: false,',
@@ -1175,7 +1193,7 @@ export const watchMutants = [
   ),
   watching(
     'shell',
-    'execFile(program, args, {',
+    'execFile(\n        program,\n        args,\n        {',
     "execFile('/bin/sh', ['-c', [program, ...args].join(' ')], {",
     'Run the notifier through a shell.',
   ),
@@ -1225,14 +1243,14 @@ export const watchMutants = [
   ),
   watching(
     'notifier-timeout',
-    'signal, timeout: timeoutMs, windowsHide',
-    'signal, windowsHide',
+    'timeout: timeoutMs, windowsHide',
+    'windowsHide',
     'Wait for a hanging notifier for ever.',
   ),
   watching(
     'notifier-stop',
-    '{ env, signal, timeout',
-    '{ env, timeout',
+    "child.kill('SIGKILL')",
+    "child.kill('SIGTERM')",
     'Leave a running notifier behind when the watch ends.',
   ),
   watching(

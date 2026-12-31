@@ -1,5 +1,5 @@
 /**
- * KC-243. `koala watch`: desktop notifications for approvals and handoffs addressed to you.
+ * KC-243. Issue #110. `koala watch`: desktop notifications for approvals and handoffs addressed to you.
  *
  * Purity: I/O. Reads the room through its client, waits between reads, and runs the system's
  * notification tool (`osascript` on macOS, `notify-send` on Linux) without a shell.
@@ -114,9 +114,18 @@ export function systemNotifier(
     const program = findProgram(tool, env);
     if (program === undefined) return Promise.resolve('missing');
     return new Promise((resolve) => {
-      execFile(program, args, { env, signal, timeout: timeoutMs, windowsHide: true }, (error) => {
-        resolve(error === null ? 'shown' : 'failed');
-      });
+      const child = execFile(
+        program,
+        args,
+        { env, timeout: timeoutMs, windowsHide: true, killSignal: 'SIGKILL' },
+        (error) => {
+          signal.removeEventListener('abort', stop);
+          resolve(error === null ? 'shown' : 'failed');
+        },
+      );
+      const stop = () => child.kill('SIGKILL');
+      if (signal.aborted) stop();
+      else signal.addEventListener('abort', stop, { once: true });
     });
   };
 }
