@@ -1806,6 +1806,27 @@ function settings(id: string, search: string, replacement: string, description: 
   };
 }
 export const settingsMutants = [
+  change(
+    'settings.status',
+    'retention distinguishes server failures from unreadable answers',
+    'index',
+    'if (status !== 200) return denial(body)',
+    'if (false) return denial(body)',
+    'Treat a server failure as a successful settings response.',
+    'settings',
+  ),
+  settings(
+    'unreadable',
+    'error.unreadableAnswer',
+    'false',
+    'Hide the unreadable reply behind a generic server failure.',
+  ),
+  settings(
+    'missing',
+    'isRetention(events) && isRetention(content)',
+    'isRetention(events)',
+    'Accept a reply without content retention.',
+  ),
   settings(
     'people',
     '  peopleOnly: true,',

@@ -16,7 +16,7 @@ import {
   type RetentionSettings,
 } from '@koalacode/core';
 import type { Command, Outcome } from './cli.ts';
-import { createClient } from './client/index.ts';
+import { type ClientError, createClient } from './client/index.ts';
 import { loadConnection } from './config/index.ts';
 import { type CliError, EXIT, localError, printable, roomError, usageError } from './errors.ts';
 import { retention as parseRetention } from './init.ts';
@@ -83,6 +83,10 @@ const BAD_ANSWER: CliError = {
   exit: EXIT.refused,
 };
 
+function settingsError(error: ClientError): CliError {
+  return error.unreadableAnswer ? BAD_ANSWER : roomError(error);
+}
+
 /** Without a terminal, or with `--json`, the prompt cannot ask. */
 const NEEDS_YES = (shown: string): CliError =>
   usageError(
@@ -146,7 +150,7 @@ export const settingsCommand: Command = {
 
     // Owners only: the room refuses anyone else here, before anything changes.
     const current = await client.call('GET /v1/settings');
-    if (!current.ok) return { ok: false, error: roomError(current.error) };
+    if (!current.ok) return { ok: false, error: settingsError(current.error) };
     const now = readRetention(current.value);
     if (!now) return { ok: false, error: BAD_ANSWER };
 
@@ -192,7 +196,7 @@ export const settingsCommand: Command = {
     }
 
     const changed = await client.call('PATCH /v1/settings', { body: { retention: next } });
-    if (!changed.ok) return { ok: false, error: roomError(changed.error) };
+    if (!changed.ok) return { ok: false, error: settingsError(changed.error) };
     const after = readRetention(changed.value);
     if (!after) return { ok: false, error: BAD_ANSWER };
     const lines = [`The room now keeps data this long:\n${listed(after)}`];

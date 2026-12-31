@@ -26,6 +26,7 @@ import { AnswerTooLarge, createSend, type Send } from './http.ts';
 export { ANSWER_BYTES, AnswerTooLarge, createSend, type Send } from './http.ts';
 
 export interface ClientError {
+  unreadableAnswer?: true;
   /** A newer server may send a code we do not know. It is still a denial. */
   code: ErrorCode | (string & {});
   params: object;
@@ -200,10 +201,13 @@ export function createClient(options: ClientOptions): Client {
     try {
       body = parse(text, options.token);
     } catch {
-      return unreachable('server-error');
+      body = undefined;
     }
-    if (status === 200 && isObject(body)) return { ok: true, value: body };
-    return (status === 200 ? undefined : denial(body)) ?? unreachable('server-error');
+    if (status !== 200) return denial(body) ?? unreachable('server-error');
+    if (isObject(body)) return { ok: true, value: body };
+    const failure = unreachable('server-error');
+    failure.error.unreadableAnswer = true;
+    return failure;
   }
 
   return { call: call as Client['call'] };
