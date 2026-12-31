@@ -1888,9 +1888,16 @@ export const ownerCommandMutants = [
   ownerCommand(
     'export',
     'size',
-    'createSend(128 * 1024 * 1024)',
+    'createSend(maxBytes)',
     'createSend()',
     'Keep the ordinary 4 MiB reply limit.',
+  ),
+  ownerCommand(
+    'export',
+    'too-large',
+    'if (tooLarge)',
+    'if (false)',
+    'Hide an oversized export behind a generic server failure.',
   ),
   ownerCommand('export', 'timeout', '120_000', '10_000', 'Keep the ordinary request timeout.'),
   ownerCommand(
