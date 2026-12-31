@@ -131,18 +131,22 @@ kept. Nothing is chosen for them.
 
 ## How to delete it
 
-| What                                          | How                                                                                                                          |
-| --------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| Everything in the room                        | stop the server and delete `room.sqlite`, the `-wal` and `-shm` files beside it, and any copies                              |
-| The room's token and address on your computer | run `koala uninstall` in the repository                                                                                      |
-| The hooks' state on your computer             | delete it by hand, for all rooms at once: `~/.koalacode/hooks/codex` for Codex, and the plugin's data folder for Claude Code |
-| One member's content                          | the owner runs `koala forget <member>`                                                                                       |
+| What                                          | How                                                                                                                                                                                   |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Everything in the room                        | stop the server and delete `room.sqlite`, the `-wal` and `-shm` files beside it, and any copies                                                                                       |
+| The room's token and address on your computer | run `koala uninstall` in the repository                                                                                                                                               |
+| The hooks' state on your computer             | `koala uninstall` deletes this repository's. For all rooms at once, close every session and delete `~/.koalacode/hooks/codex` for Codex, and the plugin's data folder for Claude Code |
+| One member's content                          | the owner runs `koala forget <member>`                                                                                                                                                |
 
 - **Test for `koala uninstall`:** `packages/cli/test/join.test.ts`,
   `packages/cli/test/config.test.ts`
 
 `koala uninstall` doesn't remove the hooks, the plugin or the MCP setup, and you stay a member of
 the room.
+
+It deletes the hooks' state for the repository's current worktrees only. What the hooks kept for a
+worktree that you removed earlier stays, and so does the hooks' state when `koala uninstall` says
+that it couldn't clear it. Your token is gone by then. Delete the two folders in the table for that.
 
 `koala revoke <member>` cancels a member's tokens. It deletes nothing that they wrote.
 
