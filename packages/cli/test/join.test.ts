@@ -466,7 +466,10 @@ describe('koala uninstall', () => {
     assert.equal(result.exit, 0, result.stderr);
     assert.match(result.stdout, /membership.*owner runs .koala revoke/);
     for (const file of mine) assert.ok(!existsSync(file), file);
-    for (const file of keep) assert.equal(readFileSync(file, 'utf8'), '{}');
+    for (const file of keep) {
+      assert.ok(existsSync(file), file);
+      assert.equal(readFileSync(file, 'utf8'), '{}');
+    }
   });
 
   test('can remove leftover hook state after the connection is gone', async () => {
