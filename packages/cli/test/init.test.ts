@@ -193,12 +193,39 @@ test('neither retention question can be accepted by pressing Enter', async () =>
   );
 });
 
+for (const value of ['', '  , ,  ']) {
+  test(`owner-only setup accepts --members ${JSON.stringify(value)}`, async () => {
+    const json = value !== '';
+    const result = await init({ ...required, '--members': value }, undefined, json);
+    assert.equal(result.exit, 0, result.stderr);
+    assert.deepEqual(
+      seen.map(({ endpoint }) => endpoint),
+      ['POST /v1/room'],
+    );
+    const saved = loadConnection(box.repo, { env: box.env, platform: process.platform });
+    assert.ok(saved.ok && saved.value.member.id === owner.id);
+    assert.match(result.stdout, /just the owner/);
+    assert.doesNotMatch(result.stdout, /join#/);
+    if (json) assert.deepEqual(JSON.parse(result.stdout).invites, []);
+    const resume = await command(['init', '--resume', '--members', value]);
+    assert.equal(resume.exit, 2);
+    assert.match(resume.stderr, /Each entry in --members/);
+    assert.equal(seen.length, 1);
+  });
+}
+
 test('invalid or incomplete choices cannot consume the setup code', async () => {
   for (const value of ['', '7,', ',90', '0,30', '1.2,30', '7,3651', '7,30,90']) {
     const result = await init({ ...required, '--retention': value });
     assert.equal(result.exit, 2, value);
   }
-  for (const value of ['sam:viewer,sam:operator', 'alex:viewer', 'sam:admin', 'sam']) {
+  for (const value of [
+    'sam:viewer,sam:operator',
+    'alex:viewer',
+    'sam:admin',
+    'sam',
+    'sam:viewer,',
+  ]) {
     const result = await init({ ...required, '--members': value });
     assert.equal(result.exit, 2, value);
   }

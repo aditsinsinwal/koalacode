@@ -22,14 +22,14 @@ Share each link privately. It works once and expires after 72 hours.
 
 For scripts, supply all six required flags. Run `koala help init` for the full list.
 
-| Required flag  | Value                                                                                                                       |
-| -------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `--server`     | The server's loopback URL on this computer                                                                                  |
-| `--setup-code` | The one-time code from the server terminal                                                                                  |
-| `--name`       | Room name                                                                                                                   |
-| `--owner`      | Your member name                                                                                                            |
-| `--members`    | Comma-separated names and roles, such as `sam:contributor,pat:operator`. Roles are owner, operator, contributor and viewer. |
-| `--retention`  | Events first, then content, such as `30,until-deleted`. Choose each explicitly.                                             |
+| Required flag  | Value                                                                                                                                                                                                                                 |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--server`     | The server's loopback URL on this computer                                                                                                                                                                                            |
+| `--setup-code` | The one-time code from the server terminal                                                                                                                                                                                            |
+| `--name`       | Room name                                                                                                                                                                                                                             |
+| `--owner`      | Your member name                                                                                                                                                                                                                      |
+| `--members`    | Comma-separated names and roles, such as `sam:contributor,pat:operator`. Roles are owner, operator, contributor and viewer. An empty list starts the room with just the owner. Add people later with `koala init --resume --members`. |
+| `--retention`  | Events first, then content, such as `30,until-deleted`. Choose each explicitly.                                                                                                                                                       |
 
 Retention offers 7, 30, 90, 180 or 365 days, a custom 1 to 3,650 days, or `until-deleted`.
 Neither question has a default. The remaining flags have suggestions.
