@@ -6,11 +6,14 @@
  */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { describeFailure } from '@koalacode/core';
 import { run } from '../src/cli.ts';
+import { saveConnection } from '../src/config/index.ts';
 import type { Ask } from '../src/prompt.ts';
 import { DELETED, FOR_GOOD } from '../src/settings.ts';
 import { room } from './everyday-room.ts';
-import { sandbox } from './sandbox.ts';
+import { sandbox, TOKEN } from './sandbox.ts';
+import { startStub } from './stub-server.ts';
 
 /** `koala init` in the room helper chose 7 days of events and 30 days of content. */
 const START = { events: { keep: 'days', days: 7 }, content: { keep: 'days', days: 30 } };
@@ -33,6 +36,7 @@ async function atTerminal(repo: string, env: NodeJS.ProcessEnv, answer: string, 
   const exit = await run(['settings', 'retention', ...args], {
     cwd: repo,
     env,
+    timeoutMs: 30_000,
     ask,
     stdout: (text) => {
       stdout += text;
@@ -198,4 +202,49 @@ test('an agent session is refused, as for koala revoke and koala watch', async (
     delete env[key];
   }
   assert.deepEqual(await kept(client), START);
+});
+
+test('unreadable retention replies disclose neither the body nor a stack', async (t) => {
+  const box = sandbox();
+  t.after(box.remove);
+  const stub = await startStub({ keepAlive: false });
+  t.after(stub.close);
+  const saved = saveConnection(
+    box.repo,
+    {
+      serverUrl: stub.url,
+      token: TOKEN,
+      room: { id: 'r_1', name: 'Harbour' },
+      member: { id: 'm_1', name: 'owner' },
+      expiresAt: null,
+    },
+    { env: box.env, platform: process.platform },
+  );
+  assert.ok(saved.ok);
+  const serverError = {
+    code: 'roomUnreachable',
+    params: { reason: 'server-error', failMode: null },
+  } as const;
+  for (const method of ['GET', 'PATCH']) {
+    for (const reply of [
+      { status: 500, body: { error: { ...serverError, ...describeFailure(serverError) } } },
+      { status: 502, body: '<html>canary</html>' },
+      { status: 200, body: '{canary' },
+      { status: 200, body: ['canary'] },
+      { status: 200, body: { retention: { events: START.events }, detail: 'canary' } },
+      { status: 200, body: { retention: { ...START, events: { keep: 'days', days: 'canary' } } } },
+    ]) {
+      stub.replies.set('GET /v1/settings', { body: { retention: START } });
+      stub.replies.set(`${method} /v1/settings`, reply);
+      stub.seen.length = 0;
+      const result = await atTerminal(box.repo, box.env, 'y', ['--events', '90']);
+      assert.equal(result.exit, reply.status === 200 ? 1 : 3, result.stderr);
+      assert.equal(result.stdout, '');
+      if (reply.status === 200)
+        assert.match(result.stderr, /retention settings that koala cannot read/);
+      else assert.match(result.stderr, /The room server ran into a problem\./);
+      assert.doesNotMatch(result.stderr, /canary|SyntaxError|TypeError|\n\s*at /);
+      assert.equal(stub.seen.length, method === 'GET' ? 1 : 2);
+    }
+  }
 });
