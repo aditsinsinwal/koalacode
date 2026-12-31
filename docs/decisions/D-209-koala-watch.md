@@ -30,7 +30,8 @@ everything it shows is room text, which is untrusted.
 - **Notifications.** `osascript` on macOS and `notify-send` on Linux, run with `execFile`, never a
   shell. The program is looked up only on absolute `PATH` entries, with `findProgram`, and run by
   its full path, so a file in the repository is never run by its name. Each call has a 5-second
-  timeout, and ending the watch stops a call that is still running. The text goes to `osascript`
+  timeout. A timeout or the end of the watch sends `SIGKILL` to a running notifier, even if it
+  ignores `SIGTERM`. The text goes to `osascript`
   as arguments to an `on run argv` script, and never into the script. Every title and body starts
   with koalacode's own words, such as `Asked by` or `From`, never with room text, so neither can be
   read as an option.
@@ -41,7 +42,8 @@ everything it shows is room text, which is untrusted.
 - **Private handoffs show no text.** A notification can show on a locked screen, and its text is
   briefly in the notifier's process arguments. So a `private` handoff shows only who it is from and
   that it is private. A `shared` handoff shows up to 120 characters of what remains, which every
-  member can already read.
+  member can already read. An approval notice can also show a path on the lock screen and in
+  the notifier's arguments.
 - **Printing instead.** With `--print`, on another system, when the tool is missing or when it
   fails, the notice is printed to stdout. When the tool is missing, or the system has none, it says
   so once. With `--json` each printed notice is one line of JSON. Printed text has room tokens
