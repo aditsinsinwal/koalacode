@@ -12,7 +12,7 @@ import { after, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { describeFailure, ERROR_CODES, HEADERS } from '@koalacode/core';
 import { type Command, type Io, run } from '../src/cli.ts';
-import { localError, printable, roomError } from '../src/errors.ts';
+import { localError, printable, printableText, roomError, visible } from '../src/errors.ts';
 import { detectSession, sessionHeaders } from '../src/session.ts';
 import { sandbox, TOKEN } from './sandbox.ts';
 
@@ -263,6 +263,20 @@ describe('errors', () => {
     assert.ok(!text.stderr.includes('somethingNew'));
     const json = JSON.parse((await koala(['try', '--json'], [deny])).stdout) as { code: string };
     assert.equal(json.code, 'somethingNew');
+  });
+
+  test('write out hidden characters only once and preserve paths in retries', () => {
+    for (const show of [printable, printableText]) {
+      const once = show('a b\u00a0c\u2009d\u200b\\path');
+      assert.equal(once, 'a b\\u{a0}c\\u{2009}d\\u{200b}\\path');
+      assert.equal(show(once), once);
+    }
+    assert.equal(visible('a b\u00a0\\u{A0}'), 'a b\\u{A0}\\\\u{A0}');
+  });
+
+  test('an unknown command shows a zero-width space with a single backslash', async () => {
+    const { stderr } = await koala(['sta\u200btus']);
+    assert.equal(stderr.split('\n')[0], 'There is no `koala sta\\u{200b}tus` command.');
   });
 
   test('write hidden characters out, so one path cannot pass for another', () => {
