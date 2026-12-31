@@ -1117,6 +1117,24 @@ function watching(id: string, search: string, replacement: string, description: 
 }
 export const watchMutants = [
   watching(
+    'notifier-kill',
+    "killSignal: 'SIGKILL'",
+    "killSignal: 'SIGTERM'",
+    'Let a notifier ignore the timeout and the end of the watch.',
+  ),
+  watching(
+    'repeat-recovery',
+    'if (failures > 0) err(',
+    'err(',
+    'Report recovery on every good read.',
+  ),
+  watching(
+    'lost-approval',
+    'if (!handoffs.ok) return handoffs;',
+    "if (!handoffs.ok) { for (const a of found) seen.add('approval:' + a.id); return handoffs; }",
+    'Mark approvals as seen when the handoffs request fails.',
+  ),
+  watching(
     'people',
     '    peopleOnly: true,',
     '    peopleOnly: false,',
@@ -1174,8 +1192,8 @@ export const watchMutants = [
   ),
   watching(
     'shell',
-    'execFile(program, args, {',
-    "execFile('/bin/sh', ['-c', [program, ...args].join(' ')], {",
+    'spawn(program, args, {',
+    "spawn('/bin/sh', ['-c', [program, ...args].join(' ')], {",
     'Run the notifier through a shell.',
   ),
   watching(

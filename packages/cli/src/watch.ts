@@ -9,7 +9,7 @@
  * turn (brief §2.3). People only: an agent session is refused, because this is a loop that never
  * ends on its own.
  */
-import { execFile } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { Approval, ApprovalSubject, Handoff } from '@koalacode/core';
@@ -114,9 +114,10 @@ export function systemNotifier(
     const program = findProgram(tool, env);
     if (program === undefined) return Promise.resolve('missing');
     return new Promise((resolve) => {
-      execFile(program, args, { env, signal, timeout: timeoutMs, windowsHide: true }, (error) => {
-        resolve(error === null ? 'shown' : 'failed');
-      });
+      const options = { env, signal, timeout: timeoutMs, windowsHide: true };
+      const child = spawn(program, args, { ...options, killSignal: 'SIGKILL', stdio: 'ignore' });
+      child.once('error', () => resolve('failed'));
+      child.once('close', (code) => resolve(code === 0 ? 'shown' : 'failed'));
     });
   };
 }

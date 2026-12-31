@@ -27,10 +27,11 @@ everything it shows is room text, which is untrusted.
   to 5 minutes, well inside the 30 minutes a handoff's leases stay pending. It says once that the
   room cannot be reached, and once that it is reachable again. Any other refusal, such as
   `tokenInvalid`, ends the watch with that error.
-- **Notifications.** `osascript` on macOS and `notify-send` on Linux, run with `execFile`, never a
+- **Notifications.** `osascript` on macOS and `notify-send` on Linux, run with `spawn`, never a
   shell. The program is looked up only on absolute `PATH` entries, with `findProgram`, and run by
   its full path, so a file in the repository is never run by its name. Each call has a 5-second
-  timeout, and ending the watch stops a call that is still running. The text goes to `osascript`
+  timeout. A timeout or the end of the watch sends `SIGKILL` to a running notifier. On Node 22,
+  `execFile` uses that signal on timeout but ignores it on abort. The text goes to `osascript`
   as arguments to an `on run argv` script, and never into the script. Every title and body starts
   with koalacode's own words, such as `Asked by` or `From`, never with room text, so neither can be
   read as an option.
@@ -41,7 +42,7 @@ everything it shows is room text, which is untrusted.
 - **Private handoffs show no text.** A notification can show on a locked screen, and its text is
   briefly in the notifier's process arguments. So a `private` handoff shows only who it is from and
   that it is private. A `shared` handoff shows up to 120 characters of what remains, which every
-  member can already read.
+  member can already read. Approval notifications can also show a requested path on a locked screen.
 - **Printing instead.** With `--print`, on another system, when the tool is missing or when it
   fails, the notice is printed to stdout. When the tool is missing, or the system has none, it says
   so once. With `--json` each printed notice is one line of JSON. Printed text has room tokens

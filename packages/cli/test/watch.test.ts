@@ -122,6 +122,27 @@ test('an approval and a handoff addressed to you are each shown once', async (t)
   assert.equal(handoffs?.path, '/v1/handoffs?state=open&to=me');
 });
 
+test('a failed handoffs read leaves the approval unseen until the next good read', async (t) => {
+  const { stub, notices, watch } = await setup(t);
+  stub.replies.set('GET /v1/status', {
+    body: { ...STATUS, approvals: [fromAna('a_2')], openHandoffs: 1 },
+  });
+  stub.replies.set('GET /v1/handoffs', { status: 500, body: 'not json' });
+  const { exit } = await watch([], {
+    maxPolls: 2,
+    sleep: async (ms) => {
+      assert.equal(ms, 60000);
+      assert.deepEqual(notices, []);
+      stub.replies.set('GET /v1/handoffs', { body: { items: [HANDOFF], nextCursor: null } });
+    },
+  });
+  assert.equal(exit, 0);
+  assert.deepEqual(
+    notices.map(({ id }) => id),
+    ['a_2', 'h_1'],
+  );
+});
+
 test('your own request and handoffs to others are not shown, unless you are alone', async (t) => {
   const { stub, notices, watch } = await setup(t);
   stub.replies.set('GET /v1/status', { body: { ...STATUS, approvals: [OWN], openHandoffs: 1 } });
@@ -317,16 +338,16 @@ test('an unreachable room is retried with growing waits; a refusal ends the watc
   // Once the room answers, the waits start again from the interval.
   sleeps.length = 0;
   const down = { status: 500, body: 'not json' };
-  const replies = [{ body: STATUS }, down];
+  const replies = [{ body: STATUS }, { body: STATUS }, down];
   const recovered = await watch([], {
-    maxPolls: 4,
+    maxPolls: 5,
     sleep: async (ms) => {
       sleeps.push(ms);
       const next = replies.shift();
       if (next) stub.replies.set('GET /v1/status', next);
     },
   });
-  assert.deepEqual(sleeps, [60000, 30000, 60000]);
+  assert.deepEqual(sleeps, [60000, 30000, 30000, 60000]);
   assert.equal(recovered.stderr.match(/The room is reachable again\./g)?.length, 1);
   assert.equal(recovered.stderr.match(/cannot be reached/g)?.length, 2);
 
@@ -427,12 +448,10 @@ test('a notifier in the current folder is never run, whatever PATH says', async 
   assert.equal(existsSync(marker), true);
 });
 
-test('a notifier that hangs is stopped by its timeout, and by the end of the watch', async (t) => {
+test('a notifier ignoring SIGTERM stops on timeout and when the watch ends', async (t) => {
   const pid = join(fakeBin(t, {}), 'pid');
-  const bin = fakeBin(t, {
-    osascript: `echo $$ > '${pid}'\nexec /bin/sleep 5`,
-    'notify-send': `echo $$ > '${pid}'\nexec /bin/sleep 5`,
-  });
+  const hang = `trap '' TERM\necho $$ > '${pid}'\nexec /bin/sleep 5`;
+  const bin = fakeBin(t, { osascript: hang, 'notify-send': hang });
   const started = Date.now();
   const timed = systemNotifier('darwin', { PATH: bin }, 50);
   assert.equal(await timed?.(NOTICE, new AbortController().signal), 'failed');
