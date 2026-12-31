@@ -181,6 +181,23 @@ Ctrl-C to stop, or send SIGTERM. It exits with code 0.
 
 The choices are in [D-209](../../docs/decisions/D-209-koala-watch.md).
 
+## The Claude Code status line
+
+`koala statusline` prints one line for Claude Code's status line: the room, your role, your live
+and reserved leases, pending approvals, unread nudges, and open handoffs when there are any. A value
+the room did not send shows as `?`.
+
+- `koala statusline --setup` prints the `statusLine` block to add to `.claude/settings.local.json`
+  or your user settings. koalacode never writes Claude Code's settings. Claude Code shows one status
+  line, so it replaces any you have. Delete the entry to remove it.
+- It reads Claude Code's input only for the session's folder, and asks the room as you, read only,
+  within 3 seconds.
+- It always exits with 0, because Claude Code blanks the line otherwise. A repository with no room
+  shows nothing, and a room that does not answer shows one short line.
+
+The `/koala` commands come with the Claude Code plugin. The choices are in
+[D-213](../../docs/decisions/D-213-slash-commands-and-status-line.md).
+
 ## Signing in to the dashboard
 
 `koala dashboard`, run in your own terminal inside the repository, prints a link such as

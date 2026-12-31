@@ -2,5 +2,5 @@
   "$schema": "../../node_modules/@biomejs/biome/configuration_schema.json",
   "root": false,
   "extends": "//",
-  "files": { "includes": ["**", "!plugin/hooks/koala-hook.mjs"] }
+  "files": { "includes": ["**", "!plugin/hooks/koala-hook.mjs", "!plugin/skills/**/SKILL.md"] }
 }

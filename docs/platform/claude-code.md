@@ -630,7 +630,8 @@ a skill named `koala` that reads `$ARGUMENTS`:
 
 **koalacode:** ship `skills/koala/SKILL.md` with `name: koala` and
 `disable-model-invocation: true`. It is then `/koala:koala`, with `/koala` while no other command
-takes that name. `/koala status` passes `status` in `$ARGUMENTS`. Confirm by hand.
+takes that name. `/koala status` passes `status` in `$ARGUMENTS`. Shipped by KC-242 (D-213). Confirm
+by hand.
 
 ### Install and commands
 
@@ -800,9 +801,9 @@ Several are absent or `null` at times.
 ```
 
 **Can a plugin set it?** The manifest reference lists no `statusLine` key and no file for one in the
-standard layout (<https://code.claude.com/docs/en/plugins/manifest-reference>). **koalacode:** plan
-for `koala join` to write `statusLine` into user settings with consent, without replacing an existing
-one. A member has only one status line.
+standard layout (<https://code.claude.com/docs/en/plugins/manifest-reference>). **koalacode:**
+`koala statusline --setup` prints the block, and the member adds it. koalacode never writes Claude
+Code's settings (brief §2.2, D-210, D-213). A member has only one status line.
 
 ## 9. Slash commands
 
