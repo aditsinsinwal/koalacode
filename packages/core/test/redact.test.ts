@@ -639,6 +639,8 @@ test('the examples of issue #53', () => {
     [`a ${github}-${jwt} b`, `a ${MARK}-${MARK} b`],
     // KC-164: found only because it is glued. The room token above is also found without that.
     [`a ${github}${'xox'}b-${mixed(24)} b`, `a ${MARK} b`],
+    // KC-165: the third is found only because the second is glued to the first.
+    [`a ${github}${'sk'}-${mixed(20)}${github} b`, `a ${MARK} b`],
   ]);
 });
 
