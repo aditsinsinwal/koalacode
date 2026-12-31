@@ -5,8 +5,17 @@
  * Reads: only its fixtures.
  */
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { createHash } from 'node:crypto';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { dirname, join } from 'node:path';
 import { after, afterEach, beforeEach, describe, test } from 'node:test';
 import { type Io, run } from '../src/cli.ts';
 import { loadConnection } from '../src/config/index.ts';
@@ -417,6 +426,63 @@ describe('koala join', () => {
 });
 
 describe('koala uninstall', () => {
+  test('removes only this repository’s hook state across worktrees and clients', async () => {
+    await koala(['join', link(), '--yes']);
+    const otherTree = join(box.root, 'worktree');
+    box.git(['worktree', 'add', '-q', '--detach', otherTree]);
+    const hash = (text: string) => createHash('sha256').update(text).digest('hex');
+    const root = hash(realpathSync.native(box.repo));
+    const linked = hash(realpathSync.native(otherTree));
+    const other = hash('another repository');
+    const mine: string[] = [];
+    const keep: string[] = [];
+    function seed(path: string, files: string[]) {
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, '{}');
+      files.push(path);
+    }
+    for (const store of [
+      join(box.home, '.koalacode', 'hooks', 'codex'),
+      join(box.home, '.claude', 'plugins', 'data', 'koala-koalacode'),
+    ]) {
+      const session = join(store, 'sessions', hash('session'));
+      const shared = join(session, hash('room'));
+      const solo = join(store, 'sessions', hash('solo'));
+      seed(join(store, 'rooms', root), mine);
+      seed(join(store, 'rooms', other), keep);
+      seed(join(shared, 'roots', root, 'session'), mine);
+      seed(join(shared, 'roots', linked, 'queue', hash('event')), mine);
+      seed(join(shared, 'roots', other, 'session'), keep);
+      seed(join(shared, 'started'), keep);
+      seed(join(session, hash('other room'), 'roots', other, 'session'), keep);
+      seed(join(solo, hash('room'), 'roots', root, 'session'), mine);
+      mine.push(solo);
+    }
+    await koala(['uninstall'], { ask: answering('n') });
+    assert.match(asked.at(-1) ?? '', /hook state.*queued unsent events/);
+    assert.match(asked.at(-1) ?? '', /owner runs .koala revoke/);
+    for (const file of mine) assert.ok(existsSync(file));
+    const result = await koala(['uninstall', '--yes'], { cwd: otherTree });
+    assert.equal(result.exit, 0, result.stderr);
+    assert.match(result.stdout, /membership.*owner runs .koala revoke/);
+    for (const file of mine) assert.ok(!existsSync(file), file);
+    for (const file of keep) assert.equal(readFileSync(file, 'utf8'), '{}');
+  });
+
+  test('can remove leftover hook state after the connection is gone', async () => {
+    const rooms = join(box.home, '.koalacode', 'hooks', 'codex', 'rooms');
+    mkdirSync(rooms, { recursive: true });
+    const file = join(
+      rooms,
+      createHash('sha256').update(realpathSync.native(box.repo)).digest('hex'),
+    );
+    writeFileSync(file, '{}');
+    const result = await koala(['uninstall', '--yes', '--json']);
+    assert.equal(result.exit, 0, result.stderr);
+    assert.equal(JSON.parse(result.stdout).removed, true);
+    assert.ok(!existsSync(file));
+  });
+
   test('removes the token and the record, only after consent', async () => {
     await koala(['join', link(), '--yes']);
     await koala(['uninstall'], { ask: answering('n') });

@@ -84,6 +84,19 @@ the next step. "Preserve the old store" means keep the old `--file` aside rather
 **Cause:** this repository (and its worktrees, which share it) already holds a sign-in.
 **Fix:** use a separate disposable admin repository for the owner, or remove the old connection.
 
+Stop active sessions first. `koala uninstall` also deletes this repository's hook state across its
+worktrees, including the room salt, session IDs, the hash of the server URL and token, and queued
+unsent events. Let the hooks send pending events first if you need them. Installed integrations
+stay in place. Your server membership stays active until an owner runs `koala revoke`.
+
+> Could not clear this repository’s hook state.
+
+> Check your worktrees and hook folder permissions, then run `koala uninstall` again.
+
+Check that Git can list your worktrees and that you can write to the Koala plugin data folder
+and `~/.koalacode/hooks/codex`. Run the command with the same home and Claude config directory
+you used for the hooks.
+
 > Choose retention for both events and content.
 
 > Pass `--retention EVENTS,CONTENT` using days or until-deleted for each.

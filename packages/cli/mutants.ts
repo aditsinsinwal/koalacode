@@ -192,6 +192,24 @@ export const sendMutants = [
 
 export const joinMutants: Mutant[] = [
   {
+    id: 'cli.uninstall.state',
+    gate: 'remove hook state',
+    file: 'packages/cli/src/join.ts',
+    search: 'cleared = hookState(cwd, env, store.value.account, true)',
+    replacement: 'cleared = false',
+    description: 'Keep hook state after removing the repository connection.',
+    test: 'packages/cli/test/join.test.ts',
+  },
+  {
+    id: 'cli.uninstall.other-rooms',
+    gate: 'preserve other repositories',
+    file: 'packages/cli/src/hook-state.ts',
+    search: '.filter((root) => roots.has(root))',
+    replacement: '',
+    description: 'Delete session roots belonging to other repositories too.',
+    test: 'packages/cli/test/join.test.ts',
+  },
+  {
     id: 'cli.join.timeout',
     gate: 'join deadline',
     file: 'packages/cli/src/join.ts',
