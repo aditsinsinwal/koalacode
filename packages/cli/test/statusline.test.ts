@@ -58,6 +58,10 @@ test('the line names the room, the role and only the member’s own live and res
     statusLine({ ...STATUS, openHandoffs: 2, unreadNudges: 1, approvals: [] }).line,
     'koala Harbour app · contributor · 3 leases · 0 approvals · 1 nudge · 2 handoffs',
   );
+  // Each handover case on its own, so counting by `memberId` alone cannot balance out.
+  const [, , , , toSam, toAna] = STATUS.leases;
+  assert.match(statusLine({ ...STATUS, leases: [toSam] }).line, / · 1 lease · /);
+  assert.match(statusLine({ ...STATUS, leases: [toAna] }).line, / · 0 leases · /);
 });
 
 test('a missing or malformed value shows as ?, never as 0 (KC-242)', () => {
