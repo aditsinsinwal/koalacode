@@ -1685,6 +1685,15 @@ export const securityMutants: Mutant[] = [
     test: 'packages/cli/test/framework.test.ts',
   },
   {
+    id: 'cli.printable.shell-quote',
+    gate: 'hidden characters written out',
+    file: 'packages/cli/src/errors.ts',
+    search: "mode !== 'approval' && ",
+    replacement: '',
+    description: 'Leave the shell apostrophe escape unchanged inside an approval.',
+    test: 'packages/cli/test/framework.test.ts',
+  },
+  {
     id: 'cli.printable.backslash',
     gate: 'hidden characters written out',
     file: 'packages/cli/src/errors.ts',

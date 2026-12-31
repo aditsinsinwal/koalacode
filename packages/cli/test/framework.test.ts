@@ -12,7 +12,7 @@ import { after, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { describeFailure, ERROR_CODES, HEADERS } from '@koalacode/core';
 import { type Command, type Io, run } from '../src/cli.ts';
-import { localError, printable, printableText, roomError } from '../src/errors.ts';
+import { localError, printable, printableText, roomError, visible } from '../src/errors.ts';
 import { detectSession, sessionHeaders } from '../src/session.ts';
 import { sandbox, TOKEN } from './sandbox.ts';
 
@@ -269,6 +269,13 @@ describe('errors', () => {
     for (const show of [printable, printableText]) {
       assert.equal(show('a b\u00a0c\u2009d\\u{a0}'), 'a b\\u{a0}c\\u{2009}d\\\\u{a0}');
     }
+  });
+
+  test('preserve shell apostrophes in retries but show every backslash in approvals', () => {
+    const quoted = "it'\\''s";
+    assert.equal(printable(quoted), quoted);
+    assert.equal(printableText(quoted), quoted);
+    assert.equal(visible(quoted), "it'\\\\''s");
   });
 
   test('write hidden characters out, so one path cannot pass for another', () => {

@@ -13,9 +13,14 @@ const HIDDEN = /[\\\p{C}\p{Z}\p{Default_Ignorable_Code_Point}]/gu;
 const EMOJI_PARTS = /[\u200d\ufe00-\ufe0f\u{e0100}-\u{e01ef}]/u;
 
 function escapeHidden(text: string, mode: 'strict' | 'approval' | 'free'): string {
-  return text.replace(HIDDEN, (character) => {
+  return text.replace(HIDDEN, (character, offset: number) => {
     if (character === ' ') return character;
-    if (character === '\\') return '\\\\';
+    if (character === '\\') {
+      if (mode !== 'approval' && text[offset - 1] === "'" && text.startsWith("''", offset + 1)) {
+        return character;
+      }
+      return '\\\\';
+    }
     if (mode === 'free' && EMOJI_PARTS.test(character)) return character;
     const hex = (character.codePointAt(0) ?? 0).toString(16);
     return `\\u{${mode === 'approval' ? hex.toUpperCase() : hex}}`;
