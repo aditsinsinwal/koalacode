@@ -1,5 +1,5 @@
 /**
- * KC-230. KC-267. Create a room and invite its members.
+ * KC-230. KC-267. Issue #133. Create a room and invite its members.
  * Purity: I/O through prompts, the local server and koalacode's private files.
  * Reads: flags, terminal answers, git metadata and server replies.
  */
@@ -66,13 +66,15 @@ async function askRetention({ flags, prompt }: Context): Promise<Answer<Retentio
 
 const flag = (description: string) => ({ type: 'string', description }) as const;
 const membersHelp = `Members as name:role separated by commas. Roles: ${ROLES.join(', ')}.`;
+const membersSetupHelp = `${membersHelp} Leave empty to start with just the owner.`;
 export const loopback = /^(localhost|127\.\d+\.\d+\.\d+|\[::1\])$/;
 
 type NewMember = RequestOf<'POST /v1/members'>;
 
-async function askMembers({ prompt }: Context, owner: string): Promise<Answer<NewMember[]>> {
-  const list = await prompt.answer('members', membersHelp);
+async function askMembers({ prompt, flags }: Context, owner: string): Promise<Answer<NewMember[]>> {
+  const list = await prompt.answer('members', flags['resume'] ? membersHelp : membersSetupHelp);
   if (!list.ok) return list;
+  if (!flags['resume'] && /^[\s,]*$/.test(list.value)) return { ok: true, value: [] };
   const members: NewMember[] = [];
   const names = new Set([owner]);
   for (const entry of list.value.split(',')) {
@@ -147,7 +149,10 @@ async function issueInvites(
     tokenStore,
     invites: [],
     remaining: [],
-    notice: `Each invite link works once and expires after ${LIMITS.inviteHours} hours.${local ? ' These links work only on this computer.' : ''}`,
+    notice:
+      members.length === 0
+        ? 'The room is ready with just the owner. No invitations were created.'
+        : `Each invite link works once and expires after ${LIMITS.inviteHours} hours.${local ? ' These links work only on this computer.' : ''}`,
   };
   function failed(error: CliError, reason: string, next?: string): Outcome {
     const pending = members.slice(invitations.invites.length);
@@ -225,7 +230,7 @@ export const initCommand: Command = {
     ),
     name: flag('Room name.'),
     owner: flag('Your member name.'),
-    members: flag(membersHelp),
+    members: flag(membersSetupHelp),
     retention: flag(`Required EVENTS,CONTENT. For each choose ${choices}.`),
     'fail-mode': flag(`When offline: ${FAIL_MODES.join(', ')}. Suggested: open-reads.`),
     'protected-paths': flag('Comma-separated protected globs, or none.'),
