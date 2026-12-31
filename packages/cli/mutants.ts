@@ -192,6 +192,24 @@ export const sendMutants = [
 
 export const joinMutants: Mutant[] = [
   {
+    id: 'cli.uninstall.state',
+    gate: 'uninstall deletes local hook state',
+    file: 'packages/cli/src/join.ts',
+    search: 'hookState(cwd, env, true);',
+    replacement: 'hookState(cwd, env, false);',
+    description: 'Leave queued events and salts behind.',
+    test: 'packages/cli/test/join.test.ts',
+  },
+  {
+    id: 'cli.uninstall.isolation',
+    gate: 'uninstall keeps other repositories in a shared session',
+    file: 'packages/cli/src/hook-state.ts',
+    search: 'readdirSync(roots).filter((key) => keys.has(key))',
+    replacement: 'readdirSync(roots)',
+    description: 'Delete state for all roots in a session.',
+    test: 'packages/cli/test/join.test.ts',
+  },
+  {
     id: 'cli.join.timeout',
     gate: 'join deadline',
     file: 'packages/cli/src/join.ts',

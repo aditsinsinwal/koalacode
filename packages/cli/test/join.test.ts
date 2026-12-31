@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import { chmodSync, existsSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { after, afterEach, beforeEach, describe, test } from 'node:test';
+import { fileName, openStore } from '../../adapter-shared/src/state.ts';
 import { type Io, run } from '../src/cli.ts';
 import { loadConnection } from '../src/config/index.ts';
 import { parseInvite } from '../src/invite.ts';
@@ -417,6 +418,56 @@ describe('koala join', () => {
 });
 
 describe('koala uninstall', () => {
+  test('removes only this repository’s hook state after confirmation', async () => {
+    await koala(['join', link(), '--yes']);
+    const linked = join(box.root, 'linked');
+    box.git(['worktree', 'add', '--detach', linked]);
+    const stores = [
+      openStore(join(box.home, '.koalacode', 'hooks', 'codex')),
+      openStore(join(box.home, '.claude', 'plugins', 'data', 'koala-koalacode')),
+    ];
+    const ours = fileName(box.repo);
+    const other = fileName(join(box.root, 'elsewhere'));
+    const shared = join('sessions', fileName('session'), fileName('connection'));
+    const alone = join('sessions', fileName('older'), fileName('prior'));
+    for (const store of stores) {
+      for (const key of [ours, fileName(linked), other]) {
+        store.write({ joined: fileName('synthetic') }, 'rooms', key);
+        store.write({ hashSalt: 'sample' }, shared, 'roots', key, 'session');
+        store.write({ sessionId: 'test' }, shared, 'roots', key, 'queue', 'event');
+      }
+      store.write({}, shared, 'started');
+      store.write({}, alone, 'started');
+      store.write({}, alone, 'roots', ours, 'session');
+    }
+    await koala(['uninstall'], { ask: answering('n') });
+    assert.match(
+      asked.at(-1) ?? '',
+      /Hook state.*room salt.*session ids.*hash.*queued unsent events/,
+    );
+    assert.match(asked.at(-1) ?? '', /owner runs .koala revoke/);
+    for (const store of stores) assert.ok(store.read(shared, 'roots', ours, 'session'));
+    const result = await koala(['uninstall', '--yes']);
+    assert.equal(result.exit, 0, result.stderr);
+    assert.match(result.stdout, /membership stays on the server until an owner runs .koala revoke/);
+    for (const store of stores) {
+      assert.deepEqual(store.list('rooms'), [other]);
+      assert.deepEqual(store.list('sessions'), [fileName('session')]);
+      assert.deepEqual(store.list(join(shared, 'roots')), [other]);
+      assert.ok(store.read(shared, 'started'));
+      assert.deepEqual(store.read(shared, 'roots', other, 'queue', 'event'), { sessionId: 'test' });
+    }
+  });
+
+  test('cleans up leftover hook state even without a local sign-in', async () => {
+    const store = openStore(join(box.home, '.koalacode', 'hooks', 'codex'));
+    store.write({}, 'rooms', fileName(box.repo));
+    const result = await koala(['uninstall', '--yes', '--json']);
+    assert.equal(result.exit, 0, result.stderr);
+    assert.equal(JSON.parse(result.stdout).removed, true);
+    assert.deepEqual(store.list('rooms'), []);
+  });
+
   test('removes the token and the record, only after consent', async () => {
     await koala(['join', link(), '--yes']);
     await koala(['uninstall'], { ask: answering('n') });

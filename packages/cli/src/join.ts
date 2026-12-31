@@ -1,5 +1,5 @@
 /**
- * KC-231. Issue #68. Issue #132. KC-291. KC-292. `koala join [<invite-link>]`, and
+ * KC-231. Issue #115. Issue #68. Issue #132. KC-291. KC-292. `koala join [<invite-link>]`, and
  * `koala uninstall`, which removes what `join` added. Without the link, `join` asks for it at a
  * terminal without showing it. After joining, it offers to connect Claude Code through
  * `./connect.ts` and to set Codex up for this project through `./codex-connect.ts`, and asks first
@@ -27,6 +27,7 @@ import {
 import { findKeychain } from './config/keychain.ts';
 import { connectClaudeCode } from './connect.ts';
 import { localError, roomError, usageError } from './errors.ts';
+import { hookState } from './hook-state.ts';
 import { parseInvite } from './invite.ts';
 import { bullets, describeStore, remainingSteps, type Step } from './setup.ts';
 
@@ -228,6 +229,16 @@ export const joinCommand: Command = {
   },
 };
 
+const membership = 'Your membership stays on the server until an owner runs `koala revoke`.';
+const stateError = {
+  ok: false,
+  error: {
+    ...localError('configDirUnusable'),
+    message: 'koalacode could not clean up the local hook state.',
+    next: 'Check permissions on the hook and plugin data folders, then run `koala uninstall` again.',
+  },
+} as const;
+
 export const uninstallCommand: Command = {
   name: 'uninstall',
   summary: 'Remove the room connection for this repository.',
@@ -244,21 +255,34 @@ export const uninstallCommand: Command = {
       current.code === 'notConnected' &&
       !existsSync(store.value.tokenFile) &&
       !findKeychain(system)?.load(store.value.account).ok
-    )
-      return unchanged({ removed: false });
+    ) {
+      try {
+        if (!hookState(cwd, env, false)) return unchanged({ removed: false });
+      } catch {
+        return stateError;
+      }
+    }
     const changes = describeStore(store.value);
+    changes.push(
+      'Hook state for this repository, including room salt, session ids, the server and token hash, and queued unsent events.',
+    );
     const agreed = await prompt.confirm(
       'yes',
-      `koala uninstall will remove:\n${bullets(changes)}\nRemove them?`,
+      `koala uninstall will remove:\n${bullets(changes)}\n${membership}\nRemove them?`,
     );
     if (!agreed.ok) return agreed;
     if (!agreed.value) return unchanged({ removed: false });
+    try {
+      hookState(cwd, env, true);
+    } catch {
+      return stateError;
+    }
     const removed = removeConnection(cwd, system);
     if (!removed.ok) return { ok: false, error: localError(removed.code) };
     return {
       ok: true,
-      value: removed.value,
-      text: "Removed this repository's room token and details. The room still lists you as a member. Claude Code and Codex were not changed. To undo `koala connect`, follow the undo steps it printed.",
+      value: { removed: true, membership },
+      text: `Removed this repository's room token, details and hook state. ${membership} Installed hooks, plugins and MCP setup remain. To undo \`koala connect\`, follow the undo steps it printed.`,
     };
   },
 };

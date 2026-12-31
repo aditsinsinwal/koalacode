@@ -71,9 +71,13 @@ and asks again. When Codex is on `PATH`, it offers to set Codex up for this proj
 only the first. If the join works but a connect step fails, it still exits with 0, because the
 invite link is spent, and reports the step as `failed` with its reason, in `--json` too
 ([D-212](../../docs/decisions/D-212-join-connect-exit-code.md)). It does not run `koala doctor`,
-and says so in its result. `koala uninstall` removes the token and room details for the
-repository. The empty config folders stay. It does not change Claude Code or Codex: undo
-`koala connect` as it says.
+and says so in its result.
+
+`koala uninstall` asks before removing this repository's token, room details and local hook state
+across its worktrees. This discards the room salt, session ids, the hash of the server address and
+token, and queued unsent events. Empty config folders stay. Your membership stays on the server
+until an owner runs `koala revoke`. Installed hooks, plugins and MCP setup stay in place. To undo
+`koala connect`, follow the steps it printed.
 
 ## Connecting Claude Code
 

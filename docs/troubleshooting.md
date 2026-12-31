@@ -82,7 +82,12 @@ the next step. "Preserve the old store" means keep the old `--file` aside rather
 > Use a different repository or run `koala uninstall` first.
 
 **Cause:** this repository (and its worktrees, which share it) already holds a sign-in.
-**Fix:** use a separate disposable admin repository for the owner, or remove the old connection.
+**Fix:** use a separate disposable admin repository for the owner, or run
+`koala uninstall` in the old repository. Close its sessions first. After confirmation, this removes
+the local token, room details and hook state for the repository and its worktrees. It discards
+the room salt, session ids, the hash of the server address and token, and queued unsent events.
+Installed hooks, plugins and MCP setup stay in place. Your membership stays on the server until
+an owner runs `koala revoke`.
 
 > Choose retention for both events and content.
 
