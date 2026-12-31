@@ -5263,10 +5263,13 @@ function createClient(options               )         {
     try {
       body = parse(text, options.token);
     } catch {
-      return unreachable('server-error');
+      body = undefined;
     }
-    if (status === 200 && isObject(body)) return { ok: true, value: body };
-    return (status === 200 ? undefined : denial(body)) ?? unreachable('server-error');
+    if (status !== 200) return denial(body) ?? unreachable('server-error');
+    if (isObject(body)) return { ok: true, value: body };
+    const failure = unreachable('server-error');
+    failure.error.unreadableAnswer = true;
+    return failure;
   }
 
   return { call: call                   };
