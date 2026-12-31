@@ -1,5 +1,5 @@
 /**
- * KC-280. I/O confined to synthetic rooms on loopback and temporary files.
+ * KC-280, KC-296. I/O confined to synthetic rooms on loopback and temporary files.
  * Reads CLI output, exported JSON and room state.
  */
 import assert from 'node:assert/strict';
@@ -9,6 +9,7 @@ import { test } from 'node:test';
 import { run } from '../src/cli.ts';
 import { saveConnection } from '../src/config/index.ts';
 import { EXIT } from '../src/errors.ts';
+import { exportCommand } from '../src/export.ts';
 import { room } from './everyday-room.ts';
 import { sandbox, TOKEN } from './sandbox.ts';
 import { startStub } from './stub-server.ts';
@@ -152,6 +153,39 @@ test('export accepts more than 4 MiB over loopback with a two-minute timeout', a
   assert.equal(await invoke('export', '--out', file), 0);
   assert.ok(timeout.mock.calls.some(({ arguments: args }) => args[0] === 120_000));
   assert.ok(statSync(file).size > 4 * 1024 * 1024);
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), body);
+});
+
+test('export writes nothing above the byte limit and accepts the exact limit', async (t) => {
+  const { box, stub } = await ownerStub(t);
+  const body = { format: 'koalacode-export-1', events: ['private-🌱'] };
+  stub.replies.set('GET /v1/export', { body });
+  const bytes = Buffer.byteLength(JSON.stringify(body));
+  const file = join(box.root, 'limited.json');
+  let output = '';
+  const invoke = (cap: number) =>
+    run(
+      ['export', '--out', file],
+      {
+        cwd: box.repo,
+        env: box.env,
+        ask: null,
+        timeoutMs: 30_000,
+        stdout: (text) => {
+          output += text;
+        },
+        stderr: (text) => {
+          output += text;
+        },
+      },
+      [{ ...exportCommand, run: (context) => exportCommand.run(context, cap) }],
+    );
+  assert.equal(await invoke(bytes - 1), EXIT.refused);
+  assert.match(output, /room's export is larger than 128 MiB. Nothing was written/);
+  assert.match(output, /server operator.*back up/);
+  assert.doesNotMatch(output, /private-🌱/);
+  assert.ok(!existsSync(file));
+  assert.equal(await invoke(bytes), EXIT.ok);
   assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), body);
 });
 
