@@ -1,5 +1,5 @@
 /**
- * KC-233. Issue #131. `koala approve` and `koala deny`: a person reads the request at a terminal
+ * KC-233. KC-295. Issue #131. `koala approve` and `koala deny`: a person reads the request at a terminal
  * and says yes there (api-v1, `POST /v1/approvals/{id}/decision`).
  *
  * Purity: I/O through the saved connection, the room client and the terminal.
@@ -13,22 +13,9 @@ import { randomUUID } from 'node:crypto';
 import type { Command, Context, Outcome } from './cli.ts';
 import { createClient } from './client/index.ts';
 import { loadConnection } from './config/index.ts';
-import { EXIT, localError, roomError, usageError } from './errors.ts';
+import { EXIT, localError, roomError, usageError, visible } from './errors.ts';
 
-/**
- * Writes every character that could hide or rewrite text as a `\u{…}` escape, and a backslash as
- * two, so the person sees exactly what the room sent: a right-to-left mark or a zero-width space
- * cannot make one path look like another.
- */
-export function visible(text: string): string {
-  return text.replace(/[\\\p{C}\p{Z}\p{Default_Ignorable_Code_Point}]/gu, (character) =>
-    character === ' '
-      ? ' '
-      : character === '\\'
-        ? '\\\\'
-        : `\\u{${(character.codePointAt(0) ?? 0).toString(16).toUpperCase()}}`,
-  );
-}
+export { visible };
 
 const text = (value: unknown) => visible(typeof value === 'string' ? value : String(value));
 const isRecord = (value: unknown): value is Record<string, unknown> =>

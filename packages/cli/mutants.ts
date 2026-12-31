@@ -1,5 +1,6 @@
 /**
- * KC-224. KC-226. KC-233. KC-240. KC-265. KC-267. KC-293. Issue #81. Issue #85. Issue #131. Issue #132.
+ * KC-224. KC-226. KC-233. KC-240. KC-265. KC-267. KC-293. KC-295.
+ * Issue #81. Issue #85. Issue #131. Issue #132.
  * Pure data. Reads only the literal changes below, one per fresh copy.
  */
 import type { Mutant } from '../../scripts/kit/mutants.ts';
@@ -1147,6 +1148,24 @@ function watching(id: string, search: string, replacement: string, description: 
 }
 export const watchMutants = [
   watching(
+    'notifier-kill',
+    "killSignal: 'SIGKILL'",
+    "killSignal: 'SIGTERM'",
+    'Let a notifier ignore its timeout.',
+  ),
+  watching(
+    'recovered-once',
+    'if (failures > 0) err(',
+    'err(',
+    'Announce recovery on every good read.',
+  ),
+  watching(
+    'handoff-retry',
+    'if (!handoffs.ok) return handoffs;',
+    "if (!handoffs.ok) { for (const n of found) seen.add(n.kind + ':' + n.id); return handoffs; }",
+    'Mark approvals as seen on a failed handoffs request.',
+  ),
+  watching(
     'people',
     '    peopleOnly: true,',
     '    peopleOnly: false,',
@@ -1204,7 +1223,7 @@ export const watchMutants = [
   ),
   watching(
     'shell',
-    'execFile(program, args, {',
+    'execFile(\n        program,\n        args,\n        {',
     "execFile('/bin/sh', ['-c', [program, ...args].join(' ')], {",
     'Run the notifier through a shell.',
   ),
@@ -1254,14 +1273,14 @@ export const watchMutants = [
   ),
   watching(
     'notifier-timeout',
-    'signal, timeout: timeoutMs, windowsHide',
-    'signal, windowsHide',
+    'timeout: timeoutMs, windowsHide',
+    'windowsHide',
     'Wait for a hanging notifier for ever.',
   ),
   watching(
     'notifier-stop',
-    '{ env, signal, timeout',
-    '{ env, timeout',
+    "child.kill('SIGKILL')",
+    "child.kill('SIGTERM')",
     'Leave a running notifier behind when the watch ends.',
   ),
   watching(
@@ -1681,7 +1700,7 @@ export const securityMutants: Mutant[] = [
     id: 'cli.printable.drop',
     gate: 'hidden characters written out',
     file: 'packages/cli/src/errors.ts',
-    search: 'text.replace(HIDDEN, spelled)',
+    search: "escapeHidden(text, 'strict')",
     replacement: "text.replace(HIDDEN, '')",
     description: 'Leave hidden characters out of a path instead of writing them out.',
     test: 'packages/cli/test/framework.test.ts',
@@ -1690,17 +1709,62 @@ export const securityMutants: Mutant[] = [
     id: 'cli.printable.ignorable',
     gate: 'hidden characters written out',
     file: 'packages/cli/src/errors.ts',
-    search: '\\p{Zp}\\p{Default_Ignorable_Code_Point}]',
-    replacement: '\\p{Zp}]',
+    search: '\\p{Z}\\p{Default_Ignorable_Code_Point}]',
+    replacement: '\\p{Z}]',
     description: 'Print a Hangul filler and other invisible letters as they are.',
+    test: 'packages/cli/test/framework.test.ts',
+  },
+  {
+    id: 'cli.printable.ascii-space',
+    gate: 'hidden characters written out',
+    file: 'packages/cli/src/errors.ts',
+    search: "if (character === ' ') return character;",
+    replacement: '',
+    description: 'Escape ordinary spaces in words.',
+    test: 'packages/cli/test/framework.test.ts',
+  },
+  {
+    id: 'cli.printable.spaces',
+    gate: 'hidden characters written out',
+    file: 'packages/cli/src/errors.ts',
+    search: '\\p{Z}',
+    replacement: '\\p{Zl}\\p{Zp}',
+    description: 'Print nonbreaking spaces as they are.',
+    test: 'packages/cli/test/framework.test.ts',
+  },
+  {
+    id: 'cli.printable.backslash',
+    gate: 'hidden characters written out',
+    file: 'packages/cli/src/errors.ts',
+    search: "mode === 'approval' ? '\\\\\\\\' : character",
+    replacement: "mode !== 'free' ? '\\\\\\\\' : character",
+    description: 'Double backslashes again in an already escaped error.',
+    test: 'packages/cli/test/framework.test.ts',
+  },
+  {
+    id: 'cli.printable.text-backslash',
+    gate: 'hidden characters written out',
+    file: 'packages/cli/src/errors.ts',
+    search: "mode === 'approval' ? '\\\\\\\\' : character",
+    replacement: "mode !== 'strict' ? '\\\\\\\\' : character",
+    description: 'Double backslashes again in a note.',
+    test: 'packages/cli/test/framework.test.ts',
+  },
+  {
+    id: 'cli.decide.backslash',
+    gate: 'hidden characters written out',
+    file: 'packages/cli/src/errors.ts',
+    search: "mode === 'approval' ? '\\\\\\\\' : character",
+    replacement: 'character',
+    description: 'Let a literal escape look like a hidden character in an approval.',
     test: 'packages/cli/test/framework.test.ts',
   },
   {
     id: 'cli.printable.text-emoji',
     gate: 'hidden characters written out',
     file: 'packages/cli/src/errors.ts',
-    search: 'EMOJI_PARTS.test(character) ? character : spelled(character)',
-    replacement: 'spelled(character)',
+    search: "mode === 'free' && EMOJI_PARTS.test(character)",
+    replacement: 'false',
     description: 'Write out the joiners and variation selectors of emoji in a note.',
     test: 'packages/cli/test/everyday.test.ts',
   },
@@ -1708,8 +1772,8 @@ export const securityMutants: Mutant[] = [
     id: 'cli.printable.text-bidi',
     gate: 'hidden characters written out',
     file: 'packages/cli/src/errors.ts',
-    search: 'EMOJI_PARTS.test(character) ? character : spelled(character)',
-    replacement: 'character',
+    search: "mode === 'free' && EMOJI_PARTS.test(character)",
+    replacement: "mode === 'free'",
     description: 'Print bidirectional and control characters in a note as they are.',
     test: 'packages/cli/test/everyday.test.ts',
   },
@@ -1788,12 +1852,15 @@ export const decideMutants: Mutant[] = [
     'const text = (value: unknown) => (',
     'Show the request with its hidden characters as they came.',
   ),
-  decideCheck(
-    'ignorable',
-    '\\p{Z}\\p{Default_Ignorable_Code_Point}]',
-    '\\p{Z}]',
-    'Show a request with letters that print as nothing, such as U+3164, as they came.',
-  ),
+  {
+    id: 'cli.decide.ignorable',
+    gate: 'approve and deny need a person at a terminal',
+    file: 'packages/cli/src/errors.ts',
+    search: '\\p{Z}\\p{Default_Ignorable_Code_Point}]',
+    replacement: '\\p{Z}]',
+    description: 'Show a request with letters that print as nothing, such as U+3164, as they came.',
+    test: 'packages/cli/test/decide.test.ts',
+  },
   decideCheck(
     'who-asks',
     // biome-ignore lint/suspicious/noTemplateCurlyInString: the source text the mutant changes
