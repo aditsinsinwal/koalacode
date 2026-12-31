@@ -1,5 +1,5 @@
 /**
- * KC-230. KC-267. Create a room and invite its members.
+ * KC-230. KC-267. KC-297. Create a room and invite its members.
  * Purity: I/O through prompts, the local server and koalacode's private files.
  * Reads: flags, terminal answers, git metadata and server replies.
  */
@@ -65,7 +65,7 @@ async function askRetention({ flags, prompt }: Context): Promise<Answer<Retentio
 }
 
 const flag = (description: string) => ({ type: 'string', description }) as const;
-const membersHelp = `Members as name:role separated by commas. Roles: ${ROLES.join(', ')}.`;
+const membersHelp = `Members as name:role separated by commas. Leave empty for no invitations. Roles: ${ROLES.join(', ')}.`;
 export const loopback = /^(localhost|127\.\d+\.\d+\.\d+|\[::1\])$/;
 
 type NewMember = RequestOf<'POST /v1/members'>;
@@ -73,6 +73,7 @@ type NewMember = RequestOf<'POST /v1/members'>;
 async function askMembers({ prompt }: Context, owner: string): Promise<Answer<NewMember[]>> {
   const list = await prompt.answer('members', membersHelp);
   if (!list.ok) return list;
+  if (/^[\s,]*$/.test(list.value)) return { ok: true, value: [] };
   const members: NewMember[] = [];
   const names = new Set([owner]);
   for (const entry of list.value.split(',')) {
@@ -147,7 +148,10 @@ async function issueInvites(
     tokenStore,
     invites: [],
     remaining: [],
-    notice: `Each invite link works once and expires after ${LIMITS.inviteHours} hours.${local ? ' These links work only on this computer.' : ''}`,
+    notice:
+      members.length === 0
+        ? 'No invitations requested.'
+        : `Each invite link works once and expires after ${LIMITS.inviteHours} hours.${local ? ' These links work only on this computer.' : ''}`,
   };
   function failed(error: CliError, reason: string, next?: string): Outcome {
     const pending = members.slice(invitations.invites.length);

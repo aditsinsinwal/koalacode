@@ -190,6 +190,18 @@ export const sendMutants = [
   ),
 ];
 
+export const initMembersMutants: Mutant[] = [
+  {
+    id: 'cli.init.empty-members',
+    gate: 'explicit empty member list creates an owner without invitations',
+    file: 'packages/cli/src/init.ts',
+    search: 'if (/^[\\s,]*$/.test(list.value))',
+    replacement: 'if (false)',
+    description: 'Require an invitation to create a room.',
+    test: 'packages/cli/test/init.test.ts',
+  },
+];
+
 export const joinMutants: Mutant[] = [
   {
     id: 'cli.join.timeout',

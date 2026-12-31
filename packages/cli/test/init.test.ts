@@ -193,12 +193,35 @@ test('neither retention question can be accepted by pressing Enter', async () =>
   );
 });
 
+for (const value of ['', ' , ,  ']) {
+  test(`init with --members ${JSON.stringify(value)} creates just the owner`, async () => {
+    const result = await init({ ...required, '--members': value }, undefined, true);
+    assert.equal(result.exit, 0, result.stderr);
+    assert.deepEqual(
+      seen.map(({ endpoint }) => endpoint),
+      ['POST /v1/room'],
+    );
+    assert.ok(loadConnection(box.repo, system()).ok);
+    const output = JSON.parse(result.stdout);
+    assert.deepEqual(output.invites, []);
+    assert.deepEqual(output.remaining, []);
+    assert.equal(output.notice, 'No invitations requested.');
+  });
+}
+
 test('invalid or incomplete choices cannot consume the setup code', async () => {
   for (const value of ['', '7,', ',90', '0,30', '1.2,30', '7,3651', '7,30,90']) {
     const result = await init({ ...required, '--retention': value });
     assert.equal(result.exit, 2, value);
   }
-  for (const value of ['sam:viewer,sam:operator', 'alex:viewer', 'sam:admin', 'sam']) {
+  for (const value of [
+    'sam:viewer,sam:operator',
+    'alex:viewer',
+    'sam:admin',
+    'sam',
+    'sam:viewer,',
+    ',sam:viewer',
+  ]) {
     const result = await init({ ...required, '--members': value });
     assert.equal(result.exit, 2, value);
   }
