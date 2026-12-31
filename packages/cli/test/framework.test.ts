@@ -12,7 +12,7 @@ import { after, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { describeFailure, ERROR_CODES, HEADERS } from '@koalacode/core';
 import { type Command, type Io, run } from '../src/cli.ts';
-import { localError, printable, roomError } from '../src/errors.ts';
+import { localError, printable, printableText, roomError } from '../src/errors.ts';
 import { detectSession, sessionHeaders } from '../src/session.ts';
 import { sandbox, TOKEN } from './sandbox.ts';
 
@@ -263,6 +263,12 @@ describe('errors', () => {
     assert.ok(!text.stderr.includes('somethingNew'));
     const json = JSON.parse((await koala(['try', '--json'], [deny])).stdout) as { code: string };
     assert.equal(json.code, 'somethingNew');
+  });
+
+  test('distinguish space separators from ordinary spaces and literal escapes', () => {
+    for (const show of [printable, printableText]) {
+      assert.equal(show('a b\u00a0c\u2009d\\u{a0}'), 'a b\\u{a0}c\\u{2009}d\\\\u{a0}');
+    }
   });
 
   test('write hidden characters out, so one path cannot pass for another', () => {

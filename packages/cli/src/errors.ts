@@ -1,5 +1,5 @@
 /**
- * KC-211. Errors as the `koala` command shows them: a sentence, a next step and an exit code.
+ * KC-211. KC-295. Errors as the `koala` command shows them: a sentence, a next step and an exit code.
  *
  * Purity: pure.
  * Reads: only its arguments.
@@ -8,28 +8,34 @@ import { describeFailure, ERROR_CODES, type Failure, type Message } from '@koala
 import type { ConfigCode } from './config/index.ts';
 
 /** Control, bidirectional, zero-width, separator and other invisible characters. */
-const HIDDEN = /[\p{C}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/gu;
+const HIDDEN = /[\\\p{C}\p{Z}\p{Default_Ignorable_Code_Point}]/gu;
 /** The joiner and the variation selectors, which emoji such as a red heart are made of. */
 const EMOJI_PARTS = /[\u200d\ufe00-\ufe0f\u{e0100}-\u{e01ef}]/u;
 
-/** Writes one character out, such as `\u{200b}`. */
-const spelled = (character: string) => `\\u{${character.codePointAt(0)?.toString(16)}}`;
+function escapeHidden(text: string, mode: 'strict' | 'approval' | 'free'): string {
+  return text.replace(HIDDEN, (character) => {
+    if (character === ' ') return character;
+    if (character === '\\') return '\\\\';
+    if (mode === 'free' && EMOJI_PARTS.test(character)) return character;
+    const hex = (character.codePointAt(0) ?? 0).toString(16);
+    return `\\u{${mode === 'approval' ? hex.toUpperCase() : hex}}`;
+  });
+}
+
+export const visible = (text: string) => escapeHidden(text, 'approval');
 
 /**
  * For a path, glob, command, id or name: anything someone claims or approves. Writes every hidden
  * character out, such as `\u{200b}`, as the dashboard does in a path (D-124, 10). They could
  * rewrite a terminal, and without them one path could pass for another.
  */
-export const printable = (text: string) => text.replace(HIDDEN, spelled);
+export const printable = (text: string) => escapeHidden(text, 'strict');
 
 /**
  * For free text such as notes and titles. As `printable`, but emoji keep their joiners and variation
  * selectors, so ❤️ stays as it is. Controls and bidirectional characters are still written out.
  */
-export const printableText = (text: string) =>
-  text.replace(HIDDEN, (character) =>
-    EMOJI_PARTS.test(character) ? character : spelled(character),
-  );
+export const printableText = (text: string) => escapeHidden(text, 'free');
 
 export const EXIT = {
   ok: 0,
