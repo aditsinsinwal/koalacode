@@ -13,20 +13,20 @@ const HIDDEN = /[\\\p{C}\p{Z}\p{Default_Ignorable_Code_Point}]/gu;
 const EMOJI_PARTS = /[\u200d\ufe00-\ufe0f\u{e0100}-\u{e01ef}]/u;
 
 function escapeHidden(text: string, mode: 'strict' | 'approval' | 'free'): string {
-  return text.replace(HIDDEN, (character, offset: number) => {
+  return text.replace(HIDDEN, (character) => {
     if (character === ' ') return character;
-    if (character === '\\') {
-      if (mode !== 'approval' && text[offset - 1] === "'" && text.startsWith("''", offset + 1)) {
-        return character;
-      }
-      return '\\\\';
-    }
+    if (character === '\\') return mode === 'approval' ? '\\\\' : character;
     if (mode === 'free' && EMOJI_PARTS.test(character)) return character;
     const hex = (character.codePointAt(0) ?? 0).toString(16);
     return `\\u{${mode === 'approval' ? hex.toUpperCase() : hex}}`;
   });
 }
 
+/**
+ * Writes every character that could hide or rewrite text as a `\u{…}` escape, and a backslash as
+ * two, so the person sees exactly what the room sent: a right-to-left mark or a zero-width space
+ * cannot make one path look like another.
+ */
 export const visible = (text: string) => escapeHidden(text, 'approval');
 
 /**

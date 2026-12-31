@@ -265,17 +265,18 @@ describe('errors', () => {
     assert.equal(json.code, 'somethingNew');
   });
 
-  test('distinguish space separators from ordinary spaces and literal escapes', () => {
+  test('write out hidden characters only once and preserve paths in retries', () => {
     for (const show of [printable, printableText]) {
-      assert.equal(show('a b\u00a0c\u2009d\\u{a0}'), 'a b\\u{a0}c\\u{2009}d\\\\u{a0}');
+      const once = show('a b\u00a0c\u2009d\u200b\\path');
+      assert.equal(once, 'a b\\u{a0}c\\u{2009}d\\u{200b}\\path');
+      assert.equal(show(once), once);
     }
+    assert.equal(visible('a b\u00a0\\u{A0}'), 'a b\\u{A0}\\\\u{A0}');
   });
 
-  test('preserve shell apostrophes in retries but show every backslash in approvals', () => {
-    const quoted = "it'\\''s";
-    assert.equal(printable(quoted), quoted);
-    assert.equal(printableText(quoted), quoted);
-    assert.equal(visible(quoted), "it'\\\\''s");
+  test('an unknown command shows a zero-width space with a single backslash', async () => {
+    const { stderr } = await koala(['sta\u200btus']);
+    assert.equal(stderr.split('\n')[0], 'There is no `koala sta\\u{200b}tus` command.');
   });
 
   test('write hidden characters out, so one path cannot pass for another', () => {
