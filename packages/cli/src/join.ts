@@ -1,5 +1,5 @@
 /**
- * KC-231. Issue #115. Issue #68. Issue #132. KC-291. KC-292. `koala join [<invite-link>]`, and
+ * KC-231. Issue #115. Issue #68. Issue #132. KC-291. KC-292. KC-297. `koala join [<invite-link>]`, and
  * `koala uninstall`, which removes what `join` added. Without the link, `join` asks for it at a
  * terminal without showing it. After joining, it offers to connect Claude Code through
  * `./connect.ts` and to set Codex up for this project through `./codex-connect.ts`, and asks first
@@ -247,7 +247,7 @@ const incompleteCleanup = (): Outcome => ({
     ...localError('configDirUnusable'),
     exit: EXIT.refused,
     message: 'Removed the token and connection details, but could not clear all hook state.',
-    next: 'Delete only this repository’s remaining files and folders by hand under ~/.koalacode/hooks/codex and ~/.claude/plugins/data/koala-koalacode (use CLAUDE_CONFIG_DIR instead of ~/.claude if set).',
+    next: 'The remaining files are named by hashes, so delete whole folders: close every Claude Code and Codex session, then delete ~/.koalacode/hooks/codex and ~/.claude/plugins/data/koala-koalacode (under CLAUDE_CONFIG_DIR instead of ~/.claude if it is set). That clears the hook state of every room on this computer, including events not sent yet.',
   },
 });
 

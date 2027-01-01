@@ -98,6 +98,16 @@ Check that Git can list your worktrees and that you can write to the Koala plugi
 and `~/.koalacode/hooks/codex`. Run the command with the same home and Claude config directory
 you used for the hooks.
 
+> Removed the token and connection details, but could not clear all hook state.
+
+**Cause:** `koala uninstall` signed you out first, then could not clear this repository's hook
+state, for example because `~/.claude/plugins` is a link, Git is older than 2.36, or `HOME` is
+not set. **Fix:** the files left behind are named by hashes, so you can't pick out this
+repository's. Close every Claude Code and Codex session, then delete both folders:
+`~/.koalacode/hooks/codex` and `~/.claude/plugins/data/koala-koalacode` (under
+`CLAUDE_CONFIG_DIR` instead of `~/.claude` if it is set). That clears the hook state of every room
+on this computer, including events not sent yet. The hooks start afresh in the next session.
+
 > Choose retention for both events and content.
 
 > Pass `--retention EVENTS,CONTENT` using days or until-deleted for each.

@@ -1,5 +1,5 @@
 /**
- * KC-231. KC-291. KC-294. `koala join` and `koala uninstall`, against the stub server.
+ * KC-231. KC-291. KC-294. KC-297. `koala join` and `koala uninstall`, against the stub server.
  *
  * Purity: I/O. A temporary HOME, fake keychain and `claude` tools, and loopback only.
  * Reads: only its fixtures.
@@ -492,6 +492,11 @@ describe('koala uninstall', () => {
     assert.match(result.stderr, /Removed the token and connection details.*hook state/);
     assert.ok(result.stderr.includes('~/.koalacode/hooks/codex'));
     assert.ok(result.stderr.includes('~/.claude/plugins/data/koala-koalacode'));
+    // KC-297: the files are named by hashes, so the advice is whole folders, with what that costs.
+    assert.match(result.stderr, /delete whole folders/);
+    assert.match(result.stderr, /close every Claude Code and Codex session/);
+    assert.match(result.stderr, /every room on this computer/);
+    assert.doesNotMatch(result.stderr, /only this repository’s remaining files/);
     assert.equal(readFileSync(file, 'utf8'), '{}');
   });
 
